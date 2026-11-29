@@ -2312,7 +2312,7 @@ export default function TechnicalExamEvaluatorCore({
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
                         <tr className="bg-slate-950/70 border-b border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                          <th className="py-2.5 px-3 min-w-[175px] sm:min-w-[200px] max-w-[210px] align-middle sticky left-0 z-30 bg-slate-950 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
+                          <th className="py-2.5 px-3 min-w-[210px] sm:min-w-[240px] align-middle sticky left-0 z-30 bg-slate-950 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
                             Karateca
                           </th>
                           {displayedCriteria.map((criterion, cIdx) => (
@@ -2374,7 +2374,7 @@ export default function TechnicalExamEvaluatorCore({
                               key={sId}
                               className="hover:bg-slate-800/40 transition-colors group"
                             >
-                              <td className="py-2.5 px-3 min-w-[175px] sm:min-w-[200px] max-w-[210px] align-middle sticky left-0 z-20 bg-slate-900 group-hover:bg-slate-800 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
+                              <td className="py-2.5 px-3 min-w-[210px] sm:min-w-[240px] align-middle sticky left-0 z-20 bg-slate-900 group-hover:bg-slate-800 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
                                 <div className="flex items-center gap-2">
                                   {isDirectorRoy && (
                                     <button
@@ -2413,11 +2413,11 @@ export default function TechnicalExamEvaluatorCore({
                                   </div>
 
                                   <div className="leading-snug min-w-0 flex-1">
-                                    <div className="text-xs font-black text-white truncate max-w-[130px] sm:max-w-[150px]" title={student.name}>
+                                    <div className="text-xs font-black text-white whitespace-normal break-words leading-tight" title={student.name}>
                                       {student.name}
                                     </div>
                                     <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                      <span className="text-[10px] text-slate-400 font-mono truncate max-w-[90px]">
+                                      <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">
                                         {student.currentRank}
                                       </span>
                                       <button
