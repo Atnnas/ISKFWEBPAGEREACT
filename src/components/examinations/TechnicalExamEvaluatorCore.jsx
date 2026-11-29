@@ -1221,9 +1221,12 @@ export default function TechnicalExamEvaluatorCore({
     const prevEval = evaluationsByStudent[sId] || {
       scores: {},
       techniqueAverages: {},
+      phaseAverages: {},
+      phaseScores: {},
+      phaseAdjustments: {},
       observations: {},
-      percentage: 0,
-      isPassed: false,
+      percentage: 100,
+      isPassed: true,
       notes: ''
     };
     const prevScores = { ...(prevEval.scores || {}) };
@@ -1232,9 +1235,14 @@ export default function TechnicalExamEvaluatorCore({
 
     const scoreValues = Object.values(prevScores).filter(v => typeof v === 'number' && v > 0);
     const sum = scoreValues.reduce((acc, v) => acc + v, 0);
-    const avg = scoreValues.length > 0 ? (sum / scoreValues.length) : 0;
 
-    // Determinar con precisión qué técnica se está calificando a partir de criterionKey
+    // Determinar con precisión a qué fase corresponde este criterio
+    let currentPhase = (effectivePhase || 'kihon').toLowerCase();
+    if (criterionKey.startsWith('kihon_')) currentPhase = 'kihon';
+    else if (criterionKey.startsWith('kata_')) currentPhase = 'kata';
+    else if (criterionKey.startsWith('kumite_')) currentPhase = 'kumite';
+
+    // Determinar técnica objetivo
     let targetTechKey = activeTechKey;
     if (criterionKey.startsWith('aspect_')) {
       const parts = criterionKey.split('_');
@@ -1246,62 +1254,78 @@ export default function TechnicalExamEvaluatorCore({
       targetTechKey = criterionKey.substring(0, lastUnderscore);
     }
 
-    // Calcular promedio específico de esta técnica (1 a 10)
-    const targetTechScores = Object.entries(prevScores)
-      .filter(([k, v]) => {
-        if (typeof v !== 'number' || v <= 0) return false;
-        if (criterionKey.startsWith('aspect_')) {
-          return k.startsWith(`aspect_${targetTechKey}_`);
+    const updatedPhaseAverages = { ...(prevEval.phaseAverages || {}) };
+    const updatedPhaseScores = { ...(prevEval.phaseScores || {}) };
+    const updatedTechniqueAverages = { ...(prevEval.techniqueAverages || {}) };
+
+    // Calcular la nota base y nota final directamente de las estrellas de la fase actual
+    const phaseCriteria = getStudentCriteriaForPhase(student, currentPhase);
+    if (Array.isArray(phaseCriteria) && phaseCriteria.length > 0) {
+      let totalStars = 0;
+      phaseCriteria.forEach(c => {
+        const ck = `${currentPhase}_${c.key}`;
+        if (prevScores[ck] !== undefined) {
+          totalStars += Number(prevScores[ck]);
+        } else if (prevScores[`${currentPhase}_rubric_${c.key}`] !== undefined) {
+          totalStars += Number(prevScores[`${currentPhase}_rubric_${c.key}`]);
+        } else if (prevScores[c.key] !== undefined) {
+          totalStars += Number(prevScores[c.key]);
+        } else {
+          totalStars += 10; // Las estrellas no modificadas inician al 100% (10/10)
         }
-        return k.startsWith(`${targetTechKey}_`) || k === targetTechKey;
-      })
-      .map(([, v]) => v);
+      });
+      const starAvg = totalStars / phaseCriteria.length;
+      const phaseBase = Math.round(starAvg * 10);
+      const phaseAdj = Number(prevEval.phaseAdjustments?.[currentPhase] || 0);
+      const phaseFinal = Math.min(100, Math.max(0, phaseBase + phaseAdj));
 
-    const techAvg = targetTechScores.length > 0
-      ? (targetTechScores.reduce((acc, v) => acc + v, 0) / targetTechScores.length)
-      : Number(scoreVal);
+      updatedPhaseAverages[currentPhase] = phaseBase;
+      updatedPhaseScores[currentPhase] = phaseFinal;
+      updatedTechniqueAverages[currentPhase] = Number(starAvg.toFixed(1));
+      updatedTechniqueAverages[targetTechKey] = Number(starAvg.toFixed(1));
+    }
 
-    const updatedTechniqueAverages = {
-      ...(prevEval.techniqueAverages || {}),
-      [targetTechKey]: Number(techAvg.toFixed(1))
-    };
+    // Calcular promedio general equilibrado entre las fases evaluadas
+    const phases = ['kihon', 'kata', 'kumite'];
+    const activePhasesScores = [];
 
-    // Calcular promedio general equilibrado estrictamente entre las tres fases finales: Kihon, Kata y Kumite
-    const resolvePhaseForTech = (tKey) => {
-      if (!tKey) return 'kihon';
-      const tk = String(tKey).toLowerCase();
-      if (tk.includes('-ka') || tk.includes('kata') || tk.includes('heian') || tk.includes('tekki') || tk.includes('bassai')) return 'kata';
-      if (tk.includes('-ku') || tk.includes('kumite') || tk.includes('sambon') || tk.includes('gohon')) return 'kumite';
-      if (tk.startsWith('aspect')) return 'aspectos';
-      for (const syl of syllabi || []) {
-        const found = (syl.techniques || []).find(t => t.id === tKey || getCanonicalTechKey(t.name) === getCanonicalTechKey(tKey));
-        if (found) return (found.group || found.phase || 'kihon').toLowerCase();
-      }
-      return 'kihon';
-    };
+    phases.forEach(p => {
+      const pCriteria = getStudentCriteriaForPhase(student, p);
+      if (!Array.isArray(pCriteria) || pCriteria.length === 0) return;
 
-    const phaseSums = { kihon: 0, kata: 0, kumite: 0 };
-    const phaseCounts = { kihon: 0, kata: 0, kumite: 0 };
+      let hasMod = false;
+      let pTotal = 0;
+      pCriteria.forEach(c => {
+        const ck = `${p}_${c.key}`;
+        if (prevScores[ck] !== undefined) {
+          hasMod = true;
+          pTotal += Number(prevScores[ck]);
+        } else if (prevScores[`${p}_rubric_${c.key}`] !== undefined) {
+          hasMod = true;
+          pTotal += Number(prevScores[`${p}_rubric_${c.key}`]);
+        } else if (prevScores[c.key] !== undefined) {
+          hasMod = true;
+          pTotal += Number(prevScores[c.key]);
+        } else {
+          pTotal += 10;
+        }
+      });
 
-    Object.entries(updatedTechniqueAverages).forEach(([tKey, tAvg]) => {
-      if (typeof tAvg !== 'number' || tAvg <= 0) return;
-      const ph = resolvePhaseForTech(tKey);
-      if (phaseSums[ph] !== undefined) {
-        const norm = tAvg <= 10 ? tAvg * 10 : tAvg;
-        phaseSums[ph] += norm;
-        phaseCounts[ph]++;
+      const pStarAvg = pTotal / pCriteria.length;
+      const pBase = Math.round(pStarAvg * 10);
+      const pAdj = Number(prevEval.phaseAdjustments?.[p] || 0);
+      const pFinal = Math.min(100, Math.max(0, pBase + pAdj));
+
+      // Se considera activa si es la fase actual evaluada, si tiene modificación o si ya tenía nota previa guardada
+      if (p === currentPhase || hasMod || prevEval.phaseScores?.[p] !== undefined) {
+        activePhasesScores.push(pFinal);
       }
     });
 
-    const evaluatedPhases = [
-      phaseCounts.kihon > 0 ? (phaseSums.kihon / phaseCounts.kihon) : null,
-      phaseCounts.kata > 0 ? (phaseSums.kata / phaseCounts.kata) : null,
-      phaseCounts.kumite > 0 ? (phaseSums.kumite / phaseCounts.kumite) : null,
-    ].filter(v => v !== null);
+    const percentage = activePhasesScores.length > 0
+      ? Math.round(activePhasesScores.reduce((acc, v) => acc + v, 0) / activePhasesScores.length)
+      : (updatedPhaseScores[currentPhase] || 100);
 
-    const percentage = evaluatedPhases.length > 0
-      ? Math.round(evaluatedPhases.reduce((acc, v) => acc + v, 0) / evaluatedPhases.length)
-      : (scoreValues.length > 0 ? Math.round((avg / 10) * 100) : 0);
     const targetKyu = student?.targetRank || student?.currentRank;
     const minPassing = getMinPassingScore(targetKyu, gradeConfig);
     const isPassed = percentage >= minPassing;
@@ -1310,6 +1334,8 @@ export default function TechnicalExamEvaluatorCore({
       ...prevEval,
       scores: prevScores,
       techniqueAverages: updatedTechniqueAverages,
+      phaseAverages: updatedPhaseAverages,
+      phaseScores: updatedPhaseScores,
       percentage,
       pointsEarned: sum,
       pointsPossible: scoreValues.length * 10,
@@ -1571,48 +1597,51 @@ export default function TechnicalExamEvaluatorCore({
     }
   };
 
-  // Resumen numérico de la fase para un karateca (nota base de estrellas, ajuste ▲/▼ y nota final)
+  // Resumen numérico de la fase para un karateca (nota base calculada directamente de estrellas, ajuste ▲/▼ y nota final)
   const getStudentPhaseSummary = useCallback((student, phase = effectivePhase) => {
-    if (!student) return { baseScore: 80, adjustment: 0, finalScore: 80, isEvaluated: false };
+    if (!student) return { baseScore: 100, adjustment: 0, finalScore: 100, isEvaluated: false, count: 0 };
     const sId = String(student._id || student.id);
     const ev = evaluationsByStudent[sId] || {};
-    const techAverages = ev.techniqueAverages || {};
+    const scores = ev.scores || {};
 
-    const resolvePhaseForTech = (tKey) => {
-      if (!tKey) return 'kihon';
-      const tk = String(tKey).toLowerCase();
-      if (tk.includes('-ka') || tk.includes('kata') || tk.includes('heian') || tk.includes('tekki') || tk.includes('bassai')) return 'kata';
-      if (tk.includes('-ku') || tk.includes('kumite') || tk.includes('sambon') || tk.includes('gohon')) return 'kumite';
-      if (tk.startsWith('aspect')) return 'aspectos';
-      for (const syl of syllabi || []) {
-        const found = (syl.techniques || []).find(t => t.id === tKey || getCanonicalTechKey(t.name) === getCanonicalTechKey(tKey));
-        if (found) return (found.group || found.phase || 'kihon').toLowerCase();
+    const p = (phase || effectivePhase || 'kihon').toLowerCase();
+    const criteria = getStudentCriteriaForPhase(student, p);
+
+    let baseScore = 100;
+    let isEvaluated = false;
+
+    if (Array.isArray(criteria) && criteria.length > 0) {
+      let totalStars = 0;
+      criteria.forEach(c => {
+        const ck = `${p}_${c.key}`;
+        if (scores[ck] !== undefined) {
+          totalStars += Number(scores[ck]);
+          isEvaluated = true;
+        } else if (scores[`${p}_rubric_${c.key}`] !== undefined) {
+          totalStars += Number(scores[`${p}_rubric_${c.key}`]);
+          isEvaluated = true;
+        } else if (scores[c.key] !== undefined) {
+          totalStars += Number(scores[c.key]);
+          isEvaluated = true;
+        } else {
+          totalStars += 10; // Las estrellas no modificadas inician al 100% (10/10)
+        }
+      });
+      const starAvg = totalStars / criteria.length;
+      baseScore = Math.round(starAvg * 10);
+    } else {
+      const savedBase = ev.phaseAverages?.[p] ?? ev.phaseScores?.[p];
+      if (typeof savedBase === 'number' && savedBase > 0) {
+        baseScore = savedBase;
+        isEvaluated = true;
       }
-      return 'kihon';
-    };
+    }
 
-    let sum = 0;
-    let count = 0;
-    Object.entries(techAverages).forEach(([tKey, avgVal]) => {
-      if (typeof avgVal !== 'number' || avgVal <= 0) return;
-      if (resolvePhaseForTech(tKey) === phase.toLowerCase()) {
-        const normalized = avgVal <= 10 ? avgVal * 10 : avgVal;
-        sum += normalized;
-        count++;
-      }
-    });
-
-    const isEvaluated = count > 0;
-    const savedBase = ev.phaseAverages?.[phase];
-    const baseScore = isEvaluated
-      ? Math.round(sum / count)
-      : (typeof savedBase === 'number' ? savedBase : 80);
-
-    const adjustment = Number(ev.phaseAdjustments?.[phase] || 0);
+    const adjustment = Number(ev.phaseAdjustments?.[p] || 0);
     const finalScore = Math.min(100, Math.max(0, baseScore + adjustment));
 
-    return { baseScore, adjustment, finalScore, isEvaluated, count };
-  }, [evaluationsByStudent, effectivePhase, syllabi]);
+    return { baseScore, adjustment, finalScore, isEvaluated, count: criteria?.length || 0 };
+  }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase]);
 
   // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase
   const handleAdjustStudentPhase = useCallback((student, phase, delta) => {
@@ -1659,7 +1688,7 @@ export default function TechnicalExamEvaluatorCore({
 
     const newPercentage = activeScores.length > 0
       ? Math.round(activeScores.reduce((a, b) => a + b, 0) / activeScores.length)
-      : (prevEval.percentage || 80);
+      : (nextAdjustedScore || 100);
 
     const targetKyu = student?.targetRank || student?.currentRank;
     const minPassing = getMinPassingScore(targetKyu, gradeConfig);
@@ -1916,9 +1945,23 @@ export default function TechnicalExamEvaluatorCore({
     setSaveStatus('saving');
     Promise.all(tandaStudents.map(async (student) => {
       const sId = String(student._id || student.id);
-      const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId];
-      if (!evalData) return;
+      const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
       const stSyllabus = getStudentSyllabus(student);
+      const phaseSum = getStudentPhaseSummary(student, phaseToReview);
+
+      const mergedPhaseAverages = {
+        ...(evalData.phaseAverages || {}),
+        [phaseToReview]: phaseSum.baseScore
+      };
+      const mergedPhaseScores = {
+        ...(evalData.phaseScores || {}),
+        [phaseToReview]: phaseSum.finalScore
+      };
+      const mergedPhaseAdjustments = {
+        ...(evalData.phaseAdjustments || {}),
+        [phaseToReview]: phaseSum.adjustment
+      };
+
       return saveEvaluatorAtomicGrade({
         callId: String(callId || call?._id || call?.id || '').trim() || null,
         studentId: sId,
@@ -1929,14 +1972,14 @@ export default function TechnicalExamEvaluatorCore({
         scores: evalData.scores || {},
         techniqueAverages: evalData.techniqueAverages || {},
         observations: evalData.observations || {},
-        percentage: Number(evalData.percentage) || 0,
+        percentage: Number(evalData.percentage) || phaseSum.finalScore,
         pointsEarned: Number(evalData.pointsEarned) || 0,
         pointsPossible: Number(evalData.pointsPossible) || 0,
-        isPassed: Boolean(evalData.isPassed),
+        isPassed: Boolean(evalData.isPassed !== undefined ? evalData.isPassed : (phaseSum.finalScore >= 70)),
         phaseNotes: evalData.phaseNotes || {},
-        phaseAverages: evalData.phaseAverages || {},
-        phaseAdjustments: evalData.phaseAdjustments || {},
-        phaseScores: evalData.phaseScores || {},
+        phaseAverages: mergedPhaseAverages,
+        phaseAdjustments: mergedPhaseAdjustments,
+        phaseScores: mergedPhaseScores,
         finalComments: evalData.finalComments || '',
         notes: evalData.notes || ''
       });
@@ -2534,13 +2577,16 @@ export default function TechnicalExamEvaluatorCore({
                               <td className="py-2 px-2 text-center align-middle border-l border-slate-800">
                                 <div className="flex flex-col items-center justify-center">
                                   <span
-                                    className={`text-xs font-black font-mono px-2 py-1 rounded-lg ${
+                                    className={`text-xs font-black font-mono px-2 py-0.5 rounded-lg border ${
                                       techAvg >= 7
-                                        ? 'text-emerald-300 bg-emerald-950/60 border border-emerald-500/30'
-                                        : 'text-amber-300 bg-amber-950/60 border border-amber-500/30'
+                                        ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/30'
+                                        : 'text-amber-300 bg-amber-950/60 border-amber-500/30'
                                     }`}
                                   >
-                                    {techAvg.toFixed(1)}
+                                    {Math.round(techAvg * 10)}%
+                                  </span>
+                                  <span className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                    {techAvg.toFixed(1)}/10
                                   </span>
                                 </div>
                               </td>
