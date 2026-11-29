@@ -353,16 +353,28 @@ export default function TechnicalExamEvaluatorCore({
                 ...(merged[sId] || {}),
                 ...ev,
                 scores: {
-                  ...(ev.scores || {}),
-                  ...(merged[sId]?.scores || {})
+                  ...(merged[sId]?.scores || {}),
+                  ...(ev.scores || {})
                 },
                 techniqueAverages: {
-                  ...(ev.techniqueAverages || {}),
-                  ...(merged[sId]?.techniqueAverages || {})
+                  ...(merged[sId]?.techniqueAverages || {}),
+                  ...(ev.techniqueAverages || {})
+                },
+                phaseAverages: {
+                  ...(merged[sId]?.phaseAverages || {}),
+                  ...(ev.phaseAverages || {})
+                },
+                phaseScores: {
+                  ...(merged[sId]?.phaseScores || {}),
+                  ...(ev.phaseScores || {})
+                },
+                phaseAdjustments: {
+                  ...(merged[sId]?.phaseAdjustments || {}),
+                  ...(ev.phaseAdjustments || {})
                 },
                 phaseNotes: {
-                  ...(ev.phaseNotes || {}),
-                  ...(merged[sId]?.phaseNotes || {})
+                  ...(merged[sId]?.phaseNotes || {}),
+                  ...(ev.phaseNotes || {})
                 }
               };
             });
@@ -3198,6 +3210,19 @@ export default function TechnicalExamEvaluatorCore({
                 const minPassingGrade = getMinPassingScore(stTarget, gradeConfig);
                 const isPassedPhase = summary.finalScore >= minPassingGrade;
 
+                const peersScores = (tribunalProgress?.progressByEvaluator || [])
+                  .map(evItem => {
+                    const isCurrent = (evItem.evaluator?.email || '').trim().toLowerCase() === (evaluatorEmail || '').trim().toLowerCase();
+                    const stRecord = evItem.evaluationsByStudent?.[sId];
+                    const phaseVal = stRecord?.phaseScores?.[phaseToReview] ?? stRecord?.phaseAverages?.[phaseToReview];
+                    return {
+                      name: isCurrent ? 'Tú' : (evItem.evaluator?.name || 'Sensei'),
+                      isCurrent,
+                      score: typeof phaseVal === 'number' && phaseVal > 0 ? (phaseVal <= 10 ? Math.round(phaseVal * 10) : phaseVal) : null
+                    };
+                  })
+                  .filter(p => !p.isCurrent && p.score !== null);
+
                 return (
                   <div
                     key={sId}
@@ -3260,6 +3285,20 @@ export default function TechnicalExamEvaluatorCore({
                             </span>
                           )}
                         </div>
+
+                        {/* Calificaciones en Vivo de los Colegas del Tribunal */}
+                        {peersScores.length > 0 && (
+                          <div className="mt-2.5 text-xs p-2 rounded-xl bg-blue-50/90 border border-blue-200/90 flex items-center gap-2 flex-wrap shadow-2xs">
+                            <span className="px-2 py-0.5 bg-[#2D2E83] text-white rounded-md text-[10px] font-black uppercase tracking-wider">
+                              🥋 Tribunal en Tatami
+                            </span>
+                            {peersScores.map((p, idx) => (
+                              <span key={idx} className="font-bold text-xs text-slate-800">
+                                {p.name}: <strong className="text-indigo-700 font-mono text-xs sm:text-sm">{p.score}%</strong>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -3275,7 +3314,10 @@ export default function TechnicalExamEvaluatorCore({
                         ▼
                       </button>
 
-                      <div className="flex flex-col items-center justify-center gap-1 min-w-[90px] sm:min-w-[110px]">
+                      <div className="flex flex-col items-center justify-center gap-0.5 min-w-[90px] sm:min-w-[120px]">
+                        <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 text-center">
+                          Tu Nota ({evaluator?.name?.split(' ')[0] || 'Evaluador'}):
+                        </span>
                         <div className={`w-20 sm:w-22 text-center font-mono text-2xl sm:text-3xl font-black select-none tracking-tight ${isPassedPhase ? 'text-[#2D2E83]' : 'text-rose-600'
                           }`}>
                           {summary.finalScore}%
