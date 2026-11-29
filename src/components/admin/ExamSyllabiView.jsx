@@ -1713,29 +1713,6 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                     />
                   </div>
                 </div>
-
-                {/* Barra de botones rápidos por cinturón */}
-                <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-100">
-                  <span className="text-[11px] font-bold text-slate-500 mr-1">Grado:</span>
-                  {KYU_DEFINITIONS.map(kyu => {
-                    const isActive = isSameRank(selectedAspectSyllabus.currentRank, kyu.full) || isSameRank(selectedAspectSyllabus.targetRank, kyu.full);
-                    return (
-                      <button
-                        key={kyu.id}
-                        type="button"
-                        onClick={() => setSelectedRankFilter(kyu.full)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                          isActive
-                            ? 'bg-[#2D2E83] text-white border-[#2D2E83] shadow-xs scale-105'
-                            : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
-                        }`}
-                      >
-                        <span className={`w-2.5 h-2.5 rounded-full ${kyu.solidClass}`} />
-                        <span>{kyu.digit}</span>
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
 
               {/* Grid de Aspectos Técnicos (Categoría 1 y Categoría 2) */}

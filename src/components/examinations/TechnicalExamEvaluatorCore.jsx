@@ -46,14 +46,12 @@ import {
   formatDateDDMMAAAA,
   toIsoDate,
   getBeltBadge,
-  doesCriterionApplyToTechnique,
   getTandasRosterSignature,
   parseAspectPoint,
   KIHON_CANON_ORDER,
   KATA_CANON_ORDER,
   getCanonicalTechKey,
   DEFAULT_TECHNIQUES,
-  sortCriteriaMartialOrder,
   getMartialCriterionIcon
 } from '../../lib/utils/evaluatorHelpers';
 
@@ -818,17 +816,7 @@ export default function TechnicalExamEvaluatorCore({
     const syl = getStudentSyllabus(student);
     const sylAspects = Array.isArray(syl?.technicalAspects) ? syl.technicalAspects : [];
 
-    // Nueva clasificación biomecánica de Kihon ISKF (Piernas, Tronco, Brazos, Estado Físico y Mental)
-    const piernasAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'piernas' || (a.category || a.id || '').toLowerCase().includes('piernas'));
-    const troncoAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'tronco' || (a.category || a.id || '').toLowerCase().includes('tronco'));
-    const brazosAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'brazos' || (a.category || a.id || '').toLowerCase().includes('brazos'));
     const estadoFisicoMentalAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'estado_fisico_mental' || (a.category || a.id || '').toLowerCase().includes('estado_fisico_mental'));
-
-    // Aspectos legados para compatibilidad
-    const tsukiAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('tsuki'));
-    const ukeAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('uke'));
-    const dachiAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('dachi'));
-    const geriAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('geri'));
     const physicalAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('physical'));
     const mentalAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('mental'));
     const doAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('do'));
@@ -885,134 +873,57 @@ export default function TechnicalExamEvaluatorCore({
       return (defaultKumite?.points || []).map((p, pIdx) => parseAspectPoint(p, pIdx, 'kumite')).filter(Boolean);
     }
 
-    // 4. Fase de Kihon: Clasificación transversal en 4 pilares corporales
-    // Piernas, Tronco, Brazos, y Estado Físico y Mental
-    const criteria = [];
-
-    const hasNewKihonAspects = Boolean(
-      (piernasAspect?.points?.length > 0) ||
-      (troncoAspect?.points?.length > 0) ||
-      (brazosAspect?.points?.length > 0) ||
-      (estadoFisicoMentalAspect?.points?.length > 0)
-    );
-
-    if (hasNewKihonAspects) {
-      // 1. Criterios de Piernas (aplica a todas las técnicas de Kihon)
-      (piernasAspect?.points || []).forEach((p, pIdx) => {
-        const item = parseAspectPoint(p, pIdx, 'piernas');
-        if (item) criteria.push(item);
-      });
-
-      // 2. Criterios de Tronco (aplica a todas las técnicas de Kihon)
-      (troncoAspect?.points || []).forEach((p, pIdx) => {
-        const item = parseAspectPoint(p, pIdx, 'tronco');
-        if (item) criteria.push(item);
-      });
-
-      // 3. Criterios de Brazos (aplica a todas las técnicas de Kihon)
-      (brazosAspect?.points || []).forEach((p, pIdx) => {
-        const item = parseAspectPoint(p, pIdx, 'brazos');
-        if (item) criteria.push(item);
-      });
-
-      // 4. Criterios de Estado Físico y Mental (aplica a todas las técnicas de Kihon)
-      (estadoFisicoMentalAspect?.points || []).forEach((p, pIdx) => {
-        const item = parseAspectPoint(p, pIdx, 'estado_fisico_mental');
-        if (item) criteria.push(item);
-      });
-    } else {
-      // Verificar si hay aspectos legados configurados (dachi/tsuki/uke/geri)
-      const hasLegacyAspects = Boolean(
-        (dachiAspect?.points?.length > 0) ||
-        (tsukiAspect?.points?.length > 0) ||
-        (ukeAspect?.points?.length > 0) ||
-        (geriAspect?.points?.length > 0)
-      );
-
-      if (hasLegacyAspects) {
-        const dachiPointsAdded = [];
-        if (dachiAspect && Array.isArray(dachiAspect.points) && dachiAspect.points.length > 0) {
-          dachiAspect.points.forEach((p, pIdx) => {
-            const item = parseAspectPoint(p, pIdx, 'dachi');
-            if (item && doesCriterionApplyToTechnique(item, technique)) {
-              dachiPointsAdded.push(item);
-            }
-          });
-        }
-        if (dachiPointsAdded.length > 0) {
-          criteria.push(...dachiPointsAdded);
-        } else {
-          criteria.push({
-            key: 'piernas_base',
-            label: 'Piernas (Postura y Base)',
-            short: 'Piernas / Base',
-            desc: technique?.stance || 'Base estable, altura constante y pies firmes',
-            rawText: 'Piernas'
-          });
-        }
-
-        const techNameLower = (technique?.name || '').toLowerCase();
-        const isKick = techNameLower.includes('geri') || techNameLower.includes('patada');
-        const isBlock = techNameLower.includes('uke') || techNameLower.includes('barai') || techNameLower.includes('bloqueo');
-
-        if (isKick) {
-          (geriAspect?.points || []).forEach((p, pIdx) => {
-            const item = parseAspectPoint(p, pIdx, 'geri');
-            if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
-          });
-        } else if (isBlock) {
-          (ukeAspect?.points || []).forEach((p, pIdx) => {
-            const item = parseAspectPoint(p, pIdx, 'uke');
-            if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
-          });
-        } else {
-          (tsukiAspect?.points || []).forEach((p, pIdx) => {
-            const item = parseAspectPoint(p, pIdx, 'tsuki');
-            if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
-          });
-        }
-      } else {
-        // Criterios base canónicos oficiales de los 4 pilares de Kihon
-        criteria.push({
-          key: 'piernas_base',
-          label: 'Piernas (Posturas, Desplazamientos y Estabilidad)',
-          short: 'Piernas / Base',
-          desc: technique?.stance || 'Base estable, flexión correcta, empuje y pies firmes',
-          rawText: 'Piernas'
-        });
-        criteria.push({
-          key: 'tronco_cadera',
-          label: 'Tronco (Alineación y Rotación de Cadera)',
-          short: 'Tronco / Cadera',
-          desc: 'Eje vertical erguido, hombros relajados y rotación (Hanmi / Shomen)',
-          rawText: 'Tronco'
-        });
-        criteria.push({
-          key: 'brazos_impacto',
-          label: 'Brazos (Trayectoria, Bloqueos y Ataques)',
-          short: 'Brazos / Impacto',
-          desc: 'Hikite firme, trayectoria limpia sin abrir codos y Kime en el impacto',
-          rawText: 'Brazos'
-        });
-        criteria.push({
-          key: 'estado_mental',
-          label: 'Estado Físico y Mental (Kime, Respiración y Actitud)',
-          short: 'Enfoque / Kiai',
-          desc: 'Mirada fija (Chakugan), Kiai potente sincronizado y Zanshin continuo',
-          rawText: 'Estado Físico y Mental'
-        });
+    // 4. Fase de Kihon: Clasificación oficial en 4 pilares corporales ISKF
+    return [
+      {
+        key: 'piernas',
+        label: 'Piernas',
+        short: 'Piernas',
+        desc: 'Posiciones básicas, distribución de peso, desplazamientos, balance, patadas y pie base/impacto',
+        bullets: [
+          'Demuestra y ejecuta bien las posiciones básicas',
+          'Distribuye el peso y coloca los pies correctamente según la posición',
+          'Evita mover los pies innecesariamente al desplazarse',
+          'Mantiene balance y equilibrio; se desplaza con rapidez adecuada',
+          'Aplica la técnica de pateo (preparación y ejecución) con extensión y contracción',
+          'Coloca bien el pie base y el pie de impacto'
+        ]
+      },
+      {
+        key: 'tronco',
+        label: 'Tronco',
+        short: 'Tronco',
+        desc: 'Movimiento de caderas a nivel, postura erguida, mirada y dirección de cabeza',
+        bullets: [
+          'Mueve las caderas según la técnica y las mantiene al mismo nivel',
+          'Mantiene la postura erguida',
+          'Sostiene la mirada y dirige la cabeza hacia el objetivo (real o imaginario)'
+        ]
+      },
+      {
+        key: 'brazos',
+        label: 'Brazos',
+        short: 'Brazos',
+        desc: 'Dirección y nivel, preparación y acción, posición de hombros y muñecas, tensión y relajación',
+        bullets: [
+          'Define dirección y nivel de la técnica',
+          'Realiza correctamente la preparación y la acción',
+          'Mantiene hombros y muñecas en posición adecuada',
+          'Demuestra tensión y relajación correctas'
+        ]
+      },
+      {
+        key: 'estado_fisico_mental',
+        label: 'Estado Físico y Mental',
+        short: 'Físico / Mental',
+        desc: 'Fuerza, rapidez de reacción, potencia, agilidad, equilibrio, carácter marcial, concentración, kime, kiai y control',
+        bullets: [
+          'Fuerza, rapidez de reacción, potencia, agilidad y equilibrio',
+          'Carácter marcial, concentración, kime, kiai y control'
+        ]
       }
-    }
+    ];
 
-    // Criterios específicos propios de la técnica si existen
-    if (Array.isArray(technique?.criteria) && technique.criteria.length > 0) {
-      technique.criteria.forEach((c, cIdx) => {
-        const item = parseAspectPoint(c, cIdx, 'tech_crit');
-        if (item) criteria.push(item);
-      });
-    }
-
-    return sortCriteriaMartialOrder(criteria.filter(Boolean));
   }, [getStudentSyllabus]);
 
   // Agrupar los estudiantes de la tanda activa por su respectivo cinturón / temario oficial
@@ -1052,8 +963,15 @@ export default function TechnicalExamEvaluatorCore({
   // Número máximo de pasos entre todos los grupos de cinturones en tatami
   const totalPhaseSteps = useMemo(() => {
     if (beltGroups.length === 0) return 1;
-    return Math.max(...beltGroups.map(g => g.techniques.length), 1);
+    const maxTechs = Math.max(...beltGroups.map(g => g.techniques.length), 1);
+    return maxTechs + 1;
   }, [beltGroups]);
+
+  const isFinalCriteriaStep = useMemo(() => {
+    if (beltGroups.length === 0) return false;
+    const maxTechs = Math.max(...beltGroups.map(g => g.techniques.length), 1);
+    return selectedTechniqueIndex >= maxTechs;
+  }, [beltGroups, selectedTechniqueIndex]);
 
   // Guardar estado de navegación en localStorage
   useEffect(() => {
@@ -1472,7 +1390,7 @@ export default function TechnicalExamEvaluatorCore({
   // Validar si todos los karatecas en tatami tienen todas sus estrellas asignadas (> 0) en sus técnicas activas
   const validateCurrentTechniqueComplete = useCallback(() => {
     // Si el modo auditor admin está activo, se permite correr y avanzar libremente sin calificar estrellas
-    if (adminAuditMode) {
+    if (adminAuditMode || !isFinalCriteriaStep) {
       return { isValid: true, missing: new Set() };
     }
 
@@ -2089,11 +2007,16 @@ export default function TechnicalExamEvaluatorCore({
           {beltGroups.map((group, groupIdx) => {
             const groupTechs = group.techniques || [];
             const groupTechIdx = selectedTechniqueIndex;
-            const isGroupCompleted = groupTechIdx >= groupTechs.length;
-            const groupActiveTech = !isGroupCompleted ? groupTechs[groupTechIdx] : null;
-            const groupTechKey = groupActiveTech?.id || groupActiveTech?.name || `tech_${groupTechIdx}`;
+            const isCriteriaStep = groupTechIdx >= groupTechs.length;
+            const isGroupCompleted = groupTechIdx > groupTechs.length;
+            const groupActiveTech = !isCriteriaStep
+              ? (groupTechs[groupTechIdx] || { id: 't_active', name: 'Técnica de Evaluación' })
+              : { id: 'rubric_final', name: `Rúbrica Oficial de Criterios — ${phaseTitleName}` };
+            const groupTechKey = !isCriteriaStep
+              ? (groupActiveTech?.id || groupActiveTech?.name || `tech_${groupTechIdx}`)
+              : `${effectivePhase}_rubric`;
 
-            const groupCriteria = (!isGroupCompleted && group.students[0])
+            const groupCriteria = group.students[0]
               ? getStudentCriteriaForPhase(group.students[0], effectivePhase, groupActiveTech)
               : [];
 
@@ -2145,10 +2068,42 @@ export default function TechnicalExamEvaluatorCore({
                   <div className="hidden md:flex items-center gap-2 shrink-0 self-center justify-end min-w-[120px]">
                     {!isGroupCompleted && (
                       <span className="text-xs text-amber-400/90 font-mono font-bold bg-slate-900 border border-slate-800 px-2.5 py-0.5 rounded-lg shadow-2xs">
-                        Paso {groupTechIdx + 1}/{groupTechs.length}
+                        {!isCriteriaStep ? `Técnica ${groupTechIdx + 1}/${groupTechs.length}` : '⭐ Rúbrica Final'}
                       </span>
                     )}
                   </div>
+                </div>
+
+                {/* BARRA DE NAVEGACIÓN RÁPIDA: TÉCNICA A TÉCNICA Y RÚBRICA FINAL */}
+                <div className="flex items-center gap-1.5 overflow-x-auto py-2 px-3 bg-slate-950/90 border-b border-slate-800 scrollbar-none">
+                  <span className="text-[10px] font-bold text-slate-400 mr-1 uppercase shrink-0">Temario:</span>
+                  {groupTechs.map((t, tIdx) => (
+                    <button
+                      key={t.id || tIdx}
+                      type="button"
+                      onClick={() => setSelectedTechniqueIndex(tIdx)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border shrink-0 cursor-pointer ${
+                        selectedTechniqueIndex === tIdx
+                          ? 'bg-[#BE1622] text-white border-[#BE1622] shadow-xs'
+                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border-slate-700'
+                      }`}
+                      title={t.name}
+                    >
+                      {tIdx + 1}. {t.name.split(' ')[0]}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTechniqueIndex(groupTechs.length)}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-black transition-all border shrink-0 cursor-pointer ml-auto ${
+                      isCriteriaStep
+                        ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md ring-2 ring-amber-400/50'
+                        : 'bg-amber-950/40 text-amber-300 hover:bg-amber-900/60 border-amber-500/40'
+                    }`}
+                  >
+                    <Star className="w-3.5 h-3.5 fill-current" />
+                    <span>⭐ Rúbrica de Criterios</span>
+                  </button>
                 </div>
 
                 {/* CONTENIDO DEL CARRIL */}
@@ -2158,13 +2113,100 @@ export default function TechnicalExamEvaluatorCore({
                       <CheckCircle2 className="w-6 h-6" />
                     </div>
                     <div className="text-sm font-bold text-slate-200">
-                      Todas las técnicas de {phaseTitleName} finalizadas para {group.rankLabel}
+                      Evaluación de {phaseTitleName} finalizada para {group.rankLabel}
                     </div>
-                    <div className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                      Los {group.students.length} karatecas de este cinturón ya fueron evaluados en esta fase. Pulsa el botón inferior &quot;Siguiente&quot; cuando el resto del tatami termine.
+                  </div>
+                ) : !isCriteriaStep ? (
+                  /* VISTA TÉCNICA A TÉCNICA: EL SENSEI OBSERVA LA EJECUCIÓN Y REGISTRA COMENTARIOS */
+                  <div className="p-4 space-y-4 bg-slate-950/40">
+                    <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-900 border border-slate-800">
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
+                          Técnica en Ejecución ({groupTechIdx + 1} de {groupTechs.length})
+                        </div>
+                        <div className="text-lg font-black text-white">
+                          {groupActiveTech?.name}
+                        </div>
+                        {groupActiveTech?.stance && (
+                          <div className="text-xs text-slate-400 font-mono">
+                            Postura: <span className="text-slate-200 font-bold">{groupActiveTech.stance}</span>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTechniqueIndex(groupTechs.length)}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Star className="w-3.5 h-3.5 fill-current" />
+                        <span>Pasar a Rúbrica Final ⭐</span>
+                      </button>
+                    </div>
+
+                    <div className="overflow-x-auto custom-scrollbar">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-950/70 border-b border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                            <th className="py-2.5 px-3 min-w-[180px]">Karateca</th>
+                            <th className="py-2.5 px-3 text-center">Estado</th>
+                            <th className="py-2.5 px-3 text-right">Comentario Técnico</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/80">
+                          {group.students.map((student, sIdx) => {
+                            const sId = String(student._id || student.id);
+                            const ev = evaluationsByStudent[sId] || { phaseNotes: {}, notes: '' };
+                            const currentNotes = ev.phaseNotes?.[effectivePhase] || '';
+                            return (
+                              <tr key={sId} className="hover:bg-slate-800/40 transition-colors">
+                                <td className="py-2.5 px-3">
+                                  <div className="flex items-center gap-2.5">
+                                    <span className="text-xs font-mono font-bold text-slate-500 w-5">#{sIdx + 1}</span>
+                                    <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-black text-xs text-slate-300 overflow-hidden">
+                                      {student.photo ? <img src={student.photo} alt={student.name} className="w-full h-full object-cover" /> : student.name.substring(0, 2).toUpperCase()}
+                                    </div>
+                                    <div>
+                                      <div className="text-xs font-black text-white">{student.name}</div>
+                                      <div className="text-[10px] text-slate-400">{student.currentRank}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                                    En Tatami
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenObsModal(student)}
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer inline-flex items-center gap-1.5 ${
+                                      currentNotes.trim()
+                                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-xs'
+                                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border-slate-700'
+                                    }`}
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                    <span>{currentNotes.trim() ? 'Editar Comentario' : 'Comentar'}</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 ) : (
+                  /* VISTA DE RÚBRICA FINAL: ESTRELLAS YA LLENAS (10/10), SE REDUCE Y SE COMENTA */
+                  <div className="p-2 space-y-2">
+                    <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 flex items-center justify-between text-xs text-amber-200">
+                      <span className="font-bold flex items-center gap-1.5">
+                        <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                        <span>Rúbrica Oficial ISKF: Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al registrar observaciones por atleta.</span>
+                      </span>
+                    </div>
                   <div className="overflow-x-auto custom-scrollbar pb-2">
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
@@ -2315,7 +2357,7 @@ export default function TechnicalExamEvaluatorCore({
                                 const criterionKey = effectivePhase === 'aspectos'
                                   ? `aspect_${groupTechKey}_${criterion.key}`
                                   : `${groupTechKey}_${criterion.key}`;
-                                const currentVal = scores[criterionKey] || scores[criterion.key] || 0;
+                                const currentVal = scores[criterionKey] !== undefined ? Number(scores[criterionKey]) : (scores[criterion.key] !== undefined ? Number(scores[criterion.key]) : 10);
                                 const cellKey = `${sId}__${criterionKey}`;
                                 const isMissing = unratedStarKeys.has(cellKey);
 
@@ -2445,9 +2487,10 @@ export default function TechnicalExamEvaluatorCore({
                       </tbody>
                     </table>
                   </div>
-                )}
-              </div>
-            );
+                </div>
+              )}
+            </div>
+          );
           })}
         </div>
       )}
