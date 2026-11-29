@@ -4327,7 +4327,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                             className="w-full h-full object-contain p-0.5"
                             onError={(e) => {
                               e.currentTarget.onerror = null;
-                              e.currentTarget.src = '/images/dojos/default_logo.jpg';
+                              e.currentTarget.src = '/images/iskf-logo.png';
                             }}
                           />
                         </div>

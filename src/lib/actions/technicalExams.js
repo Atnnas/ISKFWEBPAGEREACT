@@ -2839,14 +2839,14 @@ export async function getTribunalProgressForCall(params) {
 
     const callObjId = new mongoose.Types.ObjectId(call._id);
 
-    // 2. Solo si hay evaluadores con notas registradas específicamente en ESTA convocatoria (callId)
-    const activeEvals = await TechnicalExamEvaluation.find({
+    // 2. Cargar todas las evaluaciones registradas en ESTA convocatoria de una sola consulta eficiente
+    const allCallEvals = await TechnicalExamEvaluation.find({
       callId: callObjId,
       studentId: { $in: studentObjIds }
-    }).select('evaluatorName evaluatorEmail').lean();
+    }).lean();
 
     const seenEmails = new Set(configuredEvaluators.map(e => (e.email || '').toLowerCase().trim()));
-    activeEvals.forEach(ev => {
+    allCallEvals.forEach(ev => {
       const email = (ev.evaluatorEmail || '').toLowerCase().trim();
       const rawName = String(ev.evaluatorName || '').trim();
       if (email && rawName && !seenEmails.has(email)) {
@@ -2884,14 +2884,9 @@ export async function getTribunalProgressForCall(params) {
     const totalExpectedTechniques = expectedKihon + expectedKata + expectedKumite;
     const gradeConfigDoc = await getCachedGradeConfig();
 
-    const progressByEvaluator = await Promise.all(configuredEvaluators.map(async (ev) => {
+    const progressByEvaluator = configuredEvaluators.map((ev) => {
       const cleanEmail = String(ev.email || '').trim().toLowerCase();
-      const evalFilter = {
-        callId: callObjId,
-        evaluatorEmail: cleanEmail,
-        studentId: { $in: studentObjIds }
-      };
-      const evals = await TechnicalExamEvaluation.find(evalFilter).lean();
+      const evals = allCallEvals.filter(e => String(e.evaluatorEmail || '').trim().toLowerCase() === cleanEmail);
 
       const evaluationsByStudent = {};
       let totalPercentage = 0;
@@ -3096,14 +3091,11 @@ export async function getTribunalProgressForCall(params) {
         lastEvaluatedStudentName,
         evaluationsByStudent
       };
-    }));
+    });
 
-    // Cargar consolidaciones registradas para esta convocatoria
+    // Cargar consolidaciones registradas para esta convocatoria de forma indexada
     const consolidations = await TechnicalExamConsolidation.find({
-      $or: [
-        { callId: callObjId },
-        { dojoId: call.dojoId, studentId: { $in: studentObjIds } }
-      ]
+      callId: callObjId
     }).lean();
 
     const consolidationsByStudent = {};

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Users,
   RefreshCw,
@@ -2024,14 +2024,17 @@ export default function TribunalProgressMonitor({
     }
   };
 
+  const isFetchingRef = useRef(false);
+
   const fetchProgress = useCallback(async (silent = false) => {
-    if (!callId) return;
+    if (!callId || isFetchingRef.current) return;
+    isFetchingRef.current = true;
     if (!silent) setIsLoading(true);
     else setIsRefreshing(true);
 
     try {
       const res = await getTribunalProgressForCall({ callId });
-      if (res.success) {
+      if (res && res.success) {
         setProgressData(res);
         setLastRefreshedAt(new Date());
       }
@@ -2040,10 +2043,11 @@ export default function TribunalProgressMonitor({
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
+      isFetchingRef.current = false;
     }
   }, [callId]);
 
-  // Carga inicial y sondeo periódico cada 4.5 segundos para mantener sincronización en vivo
+  // Carga inicial y sondeo periódico cada 12 segundos para mantener sincronización fluida y sin sobrecarga
   useEffect(() => {
     fetchProgress(false);
 
@@ -2059,12 +2063,13 @@ export default function TribunalProgressMonitor({
     }
 
     const interval = setInterval(() => {
-      // Optimización de rendimiento y batería: pausar si la pestaña está en segundo plano
+      // Optimización de rendimiento y batería: pausar si la pestaña está en segundo plano o si ya hay petición en curso
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
       }
+      if (isFetchingRef.current) return;
       fetchProgress(true);
-    }, 4500);
+    }, 12000);
 
     return () => {
       clearInterval(interval);
@@ -2117,7 +2122,7 @@ export default function TribunalProgressMonitor({
   // Métricas de progreso colectivo total de los demás Senseis
   const collectiveStats = useMemo(() => {
     if (evaluatorsProgress.length === 0) {
-      return { avgPercent: 0, totalEvaluated: 0, totalAspirants: 0, activeSenseis: 0 };
+      return { avgPercent: 0, totalEvaluated: 0, totalAspirants: 0, activeSenseis: 0, totalColegas: 0 };
     }
     const totalAspirants = evaluatorsProgress[0]?.totalToEvaluate || 0;
     const avgPercent = Math.round(
@@ -2157,7 +2162,7 @@ export default function TribunalProgressMonitor({
                 className="w-full h-full object-contain p-0.5"
                 onError={(e) => {
                   e.currentTarget.onerror = null;
-                  e.currentTarget.src = '/images/dojos/default_logo.jpg';
+                  e.currentTarget.src = '/images/iskf-logo.png';
                 }}
               />
             </div>
