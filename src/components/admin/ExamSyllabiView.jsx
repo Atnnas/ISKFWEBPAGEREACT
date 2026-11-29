@@ -192,6 +192,12 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
 
   const [syllabi, setSyllabi] = useState(initialSyllabi);
   const [selectedRankFilter, setSelectedRankFilter] = useState('all');
+
+  useEffect(() => {
+    if (Array.isArray(initialSyllabi) && initialSyllabi.length > 0) {
+      setSyllabi(initialSyllabi);
+    }
+  }, [initialSyllabi]);
   const [searchTerm, setSearchTerm] = useState('');
 
   // Modales de Temario
@@ -345,8 +351,13 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     }
   }, [selectedAspectSyllabus]);
 
-  // Estado para tarjetas de aspectos técnicos abiertas/cerradas (por defecto todas cerradas como solicita el usuario)
-  const [openAspectCards, setOpenAspectCards] = useState({});
+  // Estado para tarjetas de aspectos técnicos abiertas/cerradas (Kihon abierto por defecto para visualización inmediata)
+  const [openAspectCards, setOpenAspectCards] = useState({
+    'aspect-piernas': true,
+    'aspect-tronco': true,
+    'aspect-brazos': true,
+    'aspect-estado-fisico-mental': true
+  });
 
   const toggleAspectCard = (aspectId) => {
     setOpenAspectCards(prev => ({
@@ -1683,18 +1694,48 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
           ) : (
             /* Cinturón con temario activo: mostrar aspectos técnicos directamente */
             <>
-              {/* Cabecera informativa del Cinturón elegido desde Temario (sin cambio de grado aquí) */}
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">Cinturón en Configuración:</span>
-                  <BeltBadge rankString={selectedAspectSyllabus.currentRank || selectedAspectSyllabus.targetRank} />
-                  <span className="text-sm font-bold text-[#2D2E83]">
-                    {selectedAspectSyllabus.name}
-                  </span>
+              {/* Cabecera informativa y selector de grado directo */}
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">Cinturón en Visualización:</span>
+                    <BeltBadge rankString={selectedAspectSyllabus.currentRank || selectedAspectSyllabus.targetRank} />
+                    <span className="text-sm font-bold text-[#2D2E83]">
+                      {selectedAspectSyllabus.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500">Seleccionar Cinturón:</span>
+                    <KyuCombobox
+                      selectedRank={selectedRankFilter === 'all' ? (selectedAspectSyllabus.currentRank || '10° Kyu (Cinta Blanca)') : selectedRankFilter}
+                      onSelectRank={(r) => setSelectedRankFilter(r)}
+                      syllabi={syllabi}
+                    />
+                  </div>
                 </div>
-                <span className="text-xs text-slate-500 font-medium">
-                  Para cambiar de grado o cinturón, selecciónalo en la pestaña <button type="button" onClick={() => setActiveMainTab('temario')} className="font-bold text-[#2D2E83] hover:underline cursor-pointer">Temario de Técnicas</button>.
-                </span>
+
+                {/* Barra de botones rápidos por cinturón */}
+                <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-100">
+                  <span className="text-[11px] font-bold text-slate-500 mr-1">Grado:</span>
+                  {KYU_DEFINITIONS.map(kyu => {
+                    const isActive = isSameRank(selectedAspectSyllabus.currentRank, kyu.full) || isSameRank(selectedAspectSyllabus.targetRank, kyu.full);
+                    return (
+                      <button
+                        key={kyu.id}
+                        type="button"
+                        onClick={() => setSelectedRankFilter(kyu.full)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                          isActive
+                            ? 'bg-[#2D2E83] text-white border-[#2D2E83] shadow-xs scale-105'
+                            : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${kyu.solidClass}`} />
+                        <span>{kyu.digit}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Grid de Aspectos Técnicos (Categoría 1 y Categoría 2) */}
