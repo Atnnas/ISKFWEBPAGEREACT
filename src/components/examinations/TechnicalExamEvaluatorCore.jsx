@@ -519,6 +519,9 @@ export default function TechnicalExamEvaluatorCore({
   // Modo Auditor Admin: SIEMPRE inicializar en false (inactivo) para que la validación de estrellas esté activa por defecto para todos
   const [adminAuditMode, setAdminAuditMode] = useState(false);
 
+  // Helper para normalizar el nombre del bloque evitando términos legados como "Tanda"
+  const formatBlockTitle = (name, fallback) => (name ? String(name).replace(/\btandas?\b/gi, 'Bloque') : fallback);
+
   // Función para refrescar el progreso del tribunal (manual y automático en segundo plano)
   const fetchTribunalProgress = useCallback(async (isSilent = false) => {
     if (!callId) return;
@@ -1602,7 +1605,7 @@ export default function TechnicalExamEvaluatorCore({
       setSelectedTechniqueIndex(0);
       setStudentTechOverrides({});
       setTandaToast({
-        title: `Bloque Anterior: ${tandas[prevTIdx]?.blockName || `Bloque ${prevTIdx + 1}`}`,
+        title: `Bloque Anterior: ${formatBlockTitle(tandas[prevTIdx]?.blockName, `Bloque ${prevTIdx + 1}`)}`,
         desc: `Regresando a los karatecas del bloque ${prevTIdx + 1}`
       });
       if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2024,7 +2027,7 @@ export default function TechnicalExamEvaluatorCore({
       setSelectedTechniqueIndex(0);
       setStudentTechOverrides({});
       setTandaToast({
-        title: `¡Avanzando a ${tandas[nextTIdx]?.blockName || `Bloque ${nextTIdx + 1}`}!`,
+        title: `¡Avanzando a ${formatBlockTitle(tandas[nextTIdx]?.blockName, `Bloque ${nextTIdx + 1}`)}!`,
         desc: `Cargando el siguiente grupo de karatecas en el tatami.`
       });
       if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2745,7 +2748,7 @@ export default function TechnicalExamEvaluatorCore({
                       : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                       }`}
                   >
-                    <span>{tanda.blockName || `Bloque ${tIdx + 1}`}</span>
+                    <span>{formatBlockTitle(tanda.blockName, `Bloque ${tIdx + 1}`)}</span>
                     {call?.isMultiDay && (
                       <span className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${Number(tanda.day) === 2 ? 'bg-red-500/20 text-rose-300' : 'bg-blue-500/20 text-blue-300'
                         }`}>
@@ -2808,7 +2811,7 @@ export default function TechnicalExamEvaluatorCore({
                 type="button"
                 onClick={handlePrevTechnique}
                 className="h-10 px-3 bg-indigo-950 hover:bg-indigo-900 text-amber-300 border border-amber-400/40 rounded-xl text-xs font-black transition-all flex items-center gap-1 cursor-pointer shadow-md active:scale-95 shrink-0"
-                title={`Volver a ${tandas[selectedTandaIndex - 1]?.blockName || `Bloque ${selectedTandaIndex}`}`}
+                title={`Volver a ${formatBlockTitle(tandas[selectedTandaIndex - 1]?.blockName, `Bloque ${selectedTandaIndex}`)}`}
               >
                 <ChevronLeft className="w-4 h-4 text-amber-400 stroke-[3]" />
                 <span className="hidden sm:inline">Bloque Anterior</span>
@@ -2845,7 +2848,7 @@ export default function TechnicalExamEvaluatorCore({
                 type="button"
                 onClick={handleNextTechnique}
                 className="h-10 px-4 sm:px-5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black rounded-xl text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-300 active:scale-95 shrink-0"
-                title={`Verificar fin de fase y avanzar a ${tandas[selectedTandaIndex + 1]?.blockName || `Bloque ${selectedTandaIndex + 2}`}`}
+                title={`Verificar fin de fase y avanzar a ${formatBlockTitle(tandas[selectedTandaIndex + 1]?.blockName, `Bloque ${selectedTandaIndex + 2}`)}`}
               >
                 <span>Fin de {effectivePhase.toUpperCase()} ►</span>
               </button>
@@ -3134,7 +3137,7 @@ export default function TechnicalExamEvaluatorCore({
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-400">
-                      Revisión de Fin de Bloque • {tandas[selectedTandaIndex]?.blockName || `Bloque ${selectedTandaIndex + 1}`}
+                      Revisión de Fin de Bloque • {formatBlockTitle(tandas[selectedTandaIndex]?.blockName, `Bloque ${selectedTandaIndex + 1}`)}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                       <span className="text-xs sm:text-sm font-black text-slate-300 uppercase tracking-wider">

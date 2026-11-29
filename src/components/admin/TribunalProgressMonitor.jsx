@@ -161,19 +161,24 @@ export function getTechScoreFromEvalRecord(evalRecord, techId) {
 // Helper robusto para extraer la nota de una fase: siempre prioriza la nota ajustada (phaseScores) sobre el promedio base (phaseAverages)
 export function getPhaseAvgFromEvalRecord(evalRecord, phaseKey) {
   if (!evalRecord) return null;
-  const direct = evalRecord.phaseScores?.[phaseKey] ?? evalRecord.phaseAverages?.[phaseKey];
-  if (typeof direct === 'number') {
+  const pKey = (phaseKey || '').toLowerCase();
+
+  // 1. Prioridad: nota ajustada oficial (phaseScores) o promedio base de la fase (phaseAverages)
+  const direct = evalRecord.phaseScores?.[pKey] ?? evalRecord.phaseAverages?.[pKey];
+  if (typeof direct === 'number' && direct > 0) {
     return direct <= 10 ? direct * 10 : direct;
   }
-  if (evalRecord.techniqueAverages && typeof evalRecord.techniqueAverages === 'object') {
-    const entries = Object.entries(evalRecord.techniqueAverages);
+
+  // 2. Extraer de los criterios específicos de estrellas (scores: e.g. kihon_piernas_0, kata_forma_1, kumite_distancia_0)
+  if (evalRecord.scores && typeof evalRecord.scores === 'object') {
+    const entries = Object.entries(evalRecord.scores);
     const phaseEntries = entries.filter(([k, v]) => {
-      if (typeof v !== 'number') return false;
+      if (typeof v !== 'number' || v <= 0) return false;
       const lk = k.toLowerCase();
-      if (phaseKey === 'kihon') return !lk.includes('-ka') && !lk.includes('-ku') && !lk.includes('kata') && !lk.includes('kumite') && !lk.startsWith('aspect');
-      if (phaseKey === 'kata') return lk.includes('-ka') || lk.includes('kata') || lk.includes('heian') || lk.includes('tekki') || lk.includes('bassai');
-      if (phaseKey === 'kumite') return lk.includes('-ku') || lk.includes('kumite') || lk.includes('sambon') || lk.includes('gohon');
-      if (phaseKey === 'aspectos') return lk.startsWith('aspect');
+      if (pKey === 'kihon') return lk.startsWith('kihon_');
+      if (pKey === 'kata') return lk.startsWith('kata_') || lk.includes('kata');
+      if (pKey === 'kumite') return lk.startsWith('kumite_') || lk.includes('kumite');
+      if (pKey === 'aspectos') return lk.startsWith('aspect');
       return false;
     });
     if (phaseEntries.length > 0) {
@@ -181,9 +186,33 @@ export function getPhaseAvgFromEvalRecord(evalRecord, phaseKey) {
       return Math.round(sum / phaseEntries.length);
     }
   }
-  if (typeof evalRecord.percentage === 'number' && evalRecord.percentage > 0) {
-    return evalRecord.percentage;
+
+  // 3. Extraer de los promedios por técnica en la fase
+  if (evalRecord.techniqueAverages && typeof evalRecord.techniqueAverages === 'object') {
+    const entries = Object.entries(evalRecord.techniqueAverages);
+    const phaseEntries = entries.filter(([k, v]) => {
+      if (typeof v !== 'number' || v <= 0) return false;
+      const lk = k.toLowerCase();
+      if (pKey === 'kihon') return !lk.includes('-ka') && !lk.includes('-ku') && !lk.includes('kata') && !lk.includes('kumite') && !lk.startsWith('aspect');
+      if (pKey === 'kata') return lk.includes('-ka') || lk.includes('kata') || lk.includes('heian') || lk.includes('tekki') || lk.includes('bassai');
+      if (pKey === 'kumite') return lk.includes('-ku') || lk.includes('kumite') || lk.includes('sambon') || lk.includes('gohon');
+      if (pKey === 'aspectos') return lk.startsWith('aspect');
+      return false;
+    });
+    if (phaseEntries.length > 0) {
+      const sum = phaseEntries.reduce((acc, [, v]) => acc + (v <= 10 ? v * 10 : v), 0);
+      return Math.round(sum / phaseEntries.length);
+    }
   }
+
+  // 4. Solo si se consulta el porcentaje global 'total' o sin fase específica, recurrir a percentage
+  if (!pKey || pKey === 'total') {
+    if (typeof evalRecord.percentage === 'number' && evalRecord.percentage > 0) {
+      return evalRecord.percentage;
+    }
+  }
+
+  // Si esta fase técnica específica no ha sido evaluada por este Sensei, retornar estrictamente null
   return null;
 }
 
@@ -288,24 +317,27 @@ function StudentMonitorDrawer({
   const colegiadoKumite = kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null;
   const colegiadoAspectos = aspectosVals.length ? Math.round(aspectosVals.reduce((a, b) => a + b, 0) / aspectosVals.length) : null;
 
-  // Bases numéricas de cada fase (inician al 100% de estrellas oficiales)
+  // Bases numéricas de cada fase: solo existen si hay notas colegiadas o consolidación previa en esa fase
   const baseKihon = colegiadoKihon !== null 
     ? colegiadoKihon 
-    : (consolidation?.phaseScores?.kihon ?? (consolidation?.technicalPercentage || 100));
+    : (typeof consolidation?.phaseScores?.kihon === 'number' && consolidation.phaseScores.kihon > 0 ? consolidation.phaseScores.kihon : null);
   const baseKata = colegiadoKata !== null 
     ? colegiadoKata 
-    : (consolidation?.phaseScores?.kata ?? (consolidation?.technicalPercentage || 100));
+    : (typeof consolidation?.phaseScores?.kata === 'number' && consolidation.phaseScores.kata > 0 ? consolidation.phaseScores.kata : null);
   const baseKumite = colegiadoKumite !== null 
     ? colegiadoKumite 
-    : (consolidation?.phaseScores?.kumite ?? (consolidation?.technicalPercentage || 100));
+    : (typeof consolidation?.phaseScores?.kumite === 'number' && consolidation.phaseScores.kumite > 0 ? consolidation.phaseScores.kumite : null);
 
-  // Calificaciones finales ajustadas por fase (clamped 0 a 100%)
-  const finalKihon = Math.min(100, Math.max(0, baseKihon + (phaseAdjustments.kihon || 0)));
-  const finalKata = Math.min(100, Math.max(0, baseKata + (phaseAdjustments.kata || 0)));
-  const finalKumite = Math.min(100, Math.max(0, baseKumite + (phaseAdjustments.kumite || 0)));
+  // Calificaciones finales ajustadas por fase (clamped 0 a 100%, solo para fases evaluadas)
+  const finalKihon = baseKihon !== null ? Math.min(100, Math.max(0, baseKihon + (phaseAdjustments.kihon || 0))) : null;
+  const finalKata = baseKata !== null ? Math.min(100, Math.max(0, baseKata + (phaseAdjustments.kata || 0))) : null;
+  const finalKumite = baseKumite !== null ? Math.min(100, Math.max(0, baseKumite + (phaseAdjustments.kumite || 0))) : null;
 
-  // Promedio técnico base sin ajustes
-  const baseTechnicalScore = Math.round((baseKihon + baseKata + baseKumite) / 3);
+  // Promedio técnico base sin ajustes (calculado solo sobre las fases evaluadas)
+  const evaluatedBases = [baseKihon, baseKata, baseKumite].filter(v => v !== null);
+  const baseTechnicalScore = evaluatedBases.length > 0
+    ? Math.round(evaluatedBases.reduce((a, b) => a + b, 0) / evaluatedBases.length)
+    : (typeof consolidation?.technicalPercentage === 'number' && consolidation.technicalPercentage > 0 ? consolidation.technicalPercentage : null);
 
   // Grado objetivo del alumno y nota mínima oficial configurada
   const targetRankStr = consolidation?.promotedRank
@@ -314,17 +346,23 @@ function StudentMonitorDrawer({
     || '8° Kyu (Cinta Naranja)';
   const minPassingGrade = getMinPassingScore(targetRankStr, gradeConfig);
 
-  // El promedio final se calcula solo automáticamente a partir de las 3 fases
-  const calculatedFinalScore = Math.round((finalKihon + finalKata + finalKumite) / 3);
-  const calculatedIsPassed = calculatedFinalScore >= minPassingGrade;
-  const netAdjustment = calculatedFinalScore - baseTechnicalScore;
+  // El promedio final se calcula automáticamente a partir de las fases evaluadas hasta el momento
+  const evaluatedFinals = [finalKihon, finalKata, finalKumite].filter(v => v !== null);
+  const calculatedFinalScore = evaluatedFinals.length > 0
+    ? Math.round(evaluatedFinals.reduce((a, b) => a + b, 0) / evaluatedFinals.length)
+    : (typeof consolidation?.overallPercentage === 'number' && consolidation.overallPercentage > 0 
+        ? consolidation.overallPercentage 
+        : (typeof consolidation?.finalGrade === 'number' && consolidation.finalGrade > 0 ? consolidation.finalGrade : null));
+  const calculatedIsPassed = calculatedFinalScore !== null ? calculatedFinalScore >= minPassingGrade : false;
+  const netAdjustment = (calculatedFinalScore !== null && baseTechnicalScore !== null) ? calculatedFinalScore - baseTechnicalScore : 0;
   const hasAnyAdjustment = (phaseAdjustments.kihon !== 0 || phaseAdjustments.kata !== 0 || phaseAdjustments.kumite !== 0);
 
   // Manejador de incremento / decremento con flechitas
   const handleAdjustPhase = (phaseKey, delta) => {
+    const base = phaseKey === 'kihon' ? baseKihon : phaseKey === 'kata' ? baseKata : baseKumite;
+    if (base === null) return;
     setPhaseAdjustments(prev => {
       const currentAdj = prev[phaseKey] || 0;
-      const base = phaseKey === 'kihon' ? baseKihon : phaseKey === 'kata' ? baseKata : baseKumite;
       const nextScore = Math.min(100, Math.max(0, base + currentAdj + delta));
       return {
         ...prev,
@@ -713,19 +751,25 @@ function StudentMonitorDrawer({
                 </div>
                 <div className="flex items-center justify-between mt-1">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-2xl font-black text-blue-950 font-mono">{finalKihon}%</span>
-                    {phaseAdjustments.kihon !== 0 && (
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${phaseAdjustments.kihon > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                        {phaseAdjustments.kihon > 0 ? `+${phaseAdjustments.kihon}%` : `${phaseAdjustments.kihon}%`}
-                      </span>
+                    {finalKihon !== null ? (
+                      <>
+                        <span className="text-2xl font-black text-blue-950 font-mono">{finalKihon}%</span>
+                        {phaseAdjustments.kihon !== 0 && (
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${phaseAdjustments.kihon > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            {phaseAdjustments.kihon > 0 ? `+${phaseAdjustments.kihon}%` : `${phaseAdjustments.kihon}%`}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-lg font-bold text-slate-400 font-mono italic">Pendiente</span>
                     )}
                   </div>
-                  {/* Flechitas arriba / abajo (tamaño óptimo para tablet) */}
+                  {/* Flechitas arriba / abajo */}
                   <div className="flex items-center gap-1 bg-white border border-blue-200 rounded-xl p-1 shadow-2xs">
                     <button
                       type="button"
                       onClick={() => handleAdjustPhase('kihon', -1)}
-                      disabled={finalKihon <= 0}
+                      disabled={finalKihon === null || finalKihon <= 0}
                       className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg text-blue-700 hover:bg-blue-100 active:bg-blue-200 disabled:opacity-25 cursor-pointer transition-colors"
                       title="Disminuir calificación de Kihon (-1%)"
                     >
@@ -734,7 +778,7 @@ function StudentMonitorDrawer({
                     <button
                       type="button"
                       onClick={() => handleAdjustPhase('kihon', 1)}
-                      disabled={finalKihon >= 100}
+                      disabled={finalKihon === null || finalKihon >= 100}
                       className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg text-blue-700 hover:bg-blue-100 active:bg-blue-200 disabled:opacity-25 cursor-pointer transition-colors"
                       title="Aumentar calificación de Kihon (+1%)"
                     >
@@ -744,7 +788,7 @@ function StudentMonitorDrawer({
                 </div>
               </div>
               <div className="flex items-center justify-between text-[10px] text-blue-600 font-medium mt-1.5 pt-1 border-t border-blue-100/60">
-                <span>Base: {baseKihon}% ({kihonVals.length} Senseis)</span>
+                <span>{baseKihon !== null ? `Base: ${baseKihon}% (${kihonVals.length} Senseis)` : 'Base: Sin evaluar (0 Senseis)'}</span>
                 {phaseAdjustments.kihon !== 0 && (
                   <button
                     type="button"
@@ -766,19 +810,25 @@ function StudentMonitorDrawer({
                 </div>
                 <div className="flex items-center justify-between mt-1">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-2xl font-black text-purple-950 font-mono">{finalKata}%</span>
-                    {phaseAdjustments.kata !== 0 && (
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${phaseAdjustments.kata > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                        {phaseAdjustments.kata > 0 ? `+${phaseAdjustments.kata}%` : `${phaseAdjustments.kata}%`}
-                      </span>
+                    {finalKata !== null ? (
+                      <>
+                        <span className="text-2xl font-black text-purple-950 font-mono">{finalKata}%</span>
+                        {phaseAdjustments.kata !== 0 && (
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${phaseAdjustments.kata > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            {phaseAdjustments.kata > 0 ? `+${phaseAdjustments.kata}%` : `${phaseAdjustments.kata}%`}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-lg font-bold text-slate-400 font-mono italic">Pendiente</span>
                     )}
                   </div>
-                  {/* Flechitas arriba / abajo (tamaño óptimo para tablet) */}
+                  {/* Flechitas arriba / abajo */}
                   <div className="flex items-center gap-1 bg-white border border-purple-200 rounded-xl p-1 shadow-2xs">
                     <button
                       type="button"
                       onClick={() => handleAdjustPhase('kata', -1)}
-                      disabled={finalKata <= 0}
+                      disabled={finalKata === null || finalKata <= 0}
                       className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg text-purple-700 hover:bg-purple-100 active:bg-purple-200 disabled:opacity-25 cursor-pointer transition-colors"
                       title="Disminuir calificación de Kata (-1%)"
                     >
@@ -787,7 +837,7 @@ function StudentMonitorDrawer({
                     <button
                       type="button"
                       onClick={() => handleAdjustPhase('kata', 1)}
-                      disabled={finalKata >= 100}
+                      disabled={finalKata === null || finalKata >= 100}
                       className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg text-purple-700 hover:bg-purple-100 active:bg-purple-200 disabled:opacity-25 cursor-pointer transition-colors"
                       title="Aumentar calificación de Kata (+1%)"
                     >
@@ -797,7 +847,7 @@ function StudentMonitorDrawer({
                 </div>
               </div>
               <div className="flex items-center justify-between text-[10px] text-purple-600 font-medium mt-1.5 pt-1 border-t border-purple-100/60">
-                <span>Base: {baseKata}% ({kataVals.length} Senseis)</span>
+                <span>{baseKata !== null ? `Base: ${baseKata}% (${kataVals.length} Senseis)` : 'Base: Sin evaluar (0 Senseis)'}</span>
                 {phaseAdjustments.kata !== 0 && (
                   <button
                     type="button"
@@ -819,19 +869,25 @@ function StudentMonitorDrawer({
                 </div>
                 <div className="flex items-center justify-between mt-1">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-2xl font-black text-amber-950 font-mono">{finalKumite}%</span>
-                    {phaseAdjustments.kumite !== 0 && (
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${phaseAdjustments.kumite > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                        {phaseAdjustments.kumite > 0 ? `+${phaseAdjustments.kumite}%` : `${phaseAdjustments.kumite}%`}
-                      </span>
+                    {finalKumite !== null ? (
+                      <>
+                        <span className="text-2xl font-black text-amber-950 font-mono">{finalKumite}%</span>
+                        {phaseAdjustments.kumite !== 0 && (
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${phaseAdjustments.kumite > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                            {phaseAdjustments.kumite > 0 ? `+${phaseAdjustments.kumite}%` : `${phaseAdjustments.kumite}%`}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-lg font-bold text-slate-400 font-mono italic">Pendiente</span>
                     )}
                   </div>
-                  {/* Flechitas arriba / abajo (tamaño óptimo para tablet) */}
+                  {/* Flechitas arriba / abajo */}
                   <div className="flex items-center gap-1 bg-white border border-amber-200 rounded-xl p-1 shadow-2xs">
                     <button
                       type="button"
                       onClick={() => handleAdjustPhase('kumite', -1)}
-                      disabled={finalKumite <= 0}
+                      disabled={finalKumite === null || finalKumite <= 0}
                       className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg text-amber-700 hover:bg-amber-100 active:bg-amber-200 disabled:opacity-25 cursor-pointer transition-colors"
                       title="Disminuir calificación de Kumite (-1%)"
                     >
@@ -840,7 +896,7 @@ function StudentMonitorDrawer({
                     <button
                       type="button"
                       onClick={() => handleAdjustPhase('kumite', 1)}
-                      disabled={finalKumite >= 100}
+                      disabled={finalKumite === null || finalKumite >= 100}
                       className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-lg text-amber-700 hover:bg-amber-100 active:bg-amber-200 disabled:opacity-25 cursor-pointer transition-colors"
                       title="Aumentar calificación de Kumite (+1%)"
                     >
@@ -850,7 +906,7 @@ function StudentMonitorDrawer({
                 </div>
               </div>
               <div className="flex items-center justify-between text-[10px] text-amber-600 font-medium mt-1.5 pt-1 border-t border-amber-100/60">
-                <span>Base: {baseKumite}% ({kumiteVals.length} Senseis)</span>
+                <span>{baseKumite !== null ? `Base: ${baseKumite}% (${kumiteVals.length} Senseis)` : 'Base: Sin evaluar (0 Senseis)'}</span>
                 {phaseAdjustments.kumite !== 0 && (
                   <button
                     type="button"
@@ -865,34 +921,54 @@ function StudentMonitorDrawer({
 
             {/* NOTA TOTAL COLEGIADA (Se calcula sola automáticamente) */}
             <div className={`p-3.5 rounded-xl border shadow-2xs flex flex-col justify-between transition-colors ${
-              calculatedIsPassed ? 'bg-emerald-50/80 border-emerald-300' : 'bg-rose-50/90 border-rose-300'
+              calculatedFinalScore !== null
+                ? (calculatedIsPassed ? 'bg-emerald-50/80 border-emerald-300' : 'bg-rose-50/90 border-rose-300')
+                : 'bg-slate-50 border-slate-200'
             }`}>
               <div>
                 <div className="flex items-center justify-between">
-                  <span className={`text-[10px] font-black uppercase tracking-wider ${calculatedIsPassed ? 'text-emerald-900' : 'text-rose-900'}`}>
+                  <span className={`text-[10px] font-black uppercase tracking-wider ${
+                    calculatedFinalScore !== null
+                      ? (calculatedIsPassed ? 'text-emerald-900' : 'text-rose-900')
+                      : 'text-slate-700'
+                  }`}>
                     Nota Total Colegiada
                   </span>
                   <span className={`text-[9px] font-black px-1.5 py-0.5 rounded border ${
-                    calculatedIsPassed
-                      ? 'bg-emerald-200/90 text-emerald-900 border-emerald-300'
-                      : 'bg-rose-200 text-rose-900 border-rose-300'
+                    calculatedFinalScore !== null
+                      ? (calculatedIsPassed
+                          ? 'bg-emerald-200/90 text-emerald-900 border-emerald-300'
+                          : 'bg-rose-200 text-rose-900 border-rose-300')
+                      : 'bg-slate-200 text-slate-700 border-slate-300'
                   }`}>
-                    {calculatedIsPassed ? '✓ Aprobado' : '✗ Reprobado'}
+                    {calculatedFinalScore !== null ? (calculatedIsPassed ? '✓ Aprobado' : '✗ Reprobado') : '⏳ En curso'}
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between mt-1">
-                  <div className={`text-2xl font-black font-mono ${calculatedIsPassed ? 'text-emerald-950' : 'text-rose-950'}`}>
-                    {calculatedFinalScore}%
+                  <div className={`text-2xl font-black font-mono ${
+                    calculatedFinalScore !== null
+                      ? (calculatedIsPassed ? 'text-emerald-950' : 'text-rose-950')
+                      : 'text-slate-400'
+                  }`}>
+                    {calculatedFinalScore !== null ? `${calculatedFinalScore}%` : '—'}
                   </div>
                   <span className="text-[10px] font-bold text-slate-500 font-mono">
                     Mínimo: {minPassingGrade}%
                   </span>
                 </div>
               </div>
-              <div className={`text-[10px] font-medium mt-1.5 pt-1 border-t ${calculatedIsPassed ? 'text-emerald-800 border-emerald-200' : 'text-rose-800 border-rose-200'}`}>
-                {calculatedIsPassed
-                  ? `Cumple nota mínima oficial para ${targetRankStr} (≥ ${minPassingGrade}%)`
-                  : `Reprobado: requiere un mínimo oficial de ${minPassingGrade}% para ${targetRankStr}`}
+              <div className={`text-[10px] font-medium mt-1.5 pt-1 border-t ${
+                calculatedFinalScore !== null
+                  ? (calculatedIsPassed ? 'text-emerald-800 border-emerald-200' : 'text-rose-800 border-rose-200')
+                  : 'text-slate-500 border-slate-200'
+              }`}>
+                {evaluatedFinals.length === 3
+                  ? (calculatedIsPassed
+                      ? `Cumple nota mínima oficial para ${targetRankStr} (≥ ${minPassingGrade}%)`
+                      : `Reprobado: requiere un mínimo oficial de ${minPassingGrade}% para ${targetRankStr}`)
+                  : evaluatedFinals.length > 0
+                    ? `Promedio parcial (${evaluatedFinals.length} de 3 fases completadas)`
+                    : 'Sin evaluaciones registradas'}
               </div>
             </div>
           </div>
@@ -907,12 +983,22 @@ function StudentMonitorDrawer({
                 <div>
                   <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center gap-2">
                     <span>Dictamen Oficial</span>
-                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${calculatedIsPassed ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-red-100 text-red-800 border border-red-300'}`}>
-                      {calculatedFinalScore}% — {calculatedIsPassed ? 'Aprobado' : 'Pendiente'}
+                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                      calculatedFinalScore !== null
+                        ? (calculatedIsPassed ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-red-100 text-red-800 border border-red-300')
+                        : 'bg-slate-100 text-slate-600 border border-slate-300'
+                    }`}>
+                      {calculatedFinalScore !== null ? `${calculatedFinalScore}% — ${calculatedIsPassed ? 'Aprobado' : 'Pendiente'}` : 'Pendiente'}
                     </span>
                   </h4>
                   <p className="text-[11px] text-slate-500 font-medium">
-                    Promedio automático de las 3 fases ({finalKihon}% Kihon, {finalKata}% Kata, {finalKumite}% Kumite).
+                    {evaluatedFinals.length === 3
+                      ? `Promedio automático de las 3 fases (${finalKihon}% Kihon, ${finalKata}% Kata, ${finalKumite}% Kumite).`
+                      : `Evaluación en curso (${[
+                          finalKihon !== null ? `${finalKihon}% Kihon` : 'Kihon pendiente',
+                          finalKata !== null ? `${finalKata}% Kata` : 'Kata pendiente',
+                          finalKumite !== null ? `${finalKumite}% Kumite` : 'Kumite pendiente'
+                        ].join(', ')}).`}
                   </p>
                 </div>
               </div>
@@ -1635,47 +1721,50 @@ function StudentMonitorDrawer({
       {/* Contenido: Pestaña Individual de un Sensei */}
       {selectedEvalItem && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Kihon</div>
-              <div className="text-xl font-black text-gray-800 mt-0.5">
-                {(selectedEvalItem.evalRecord?.phaseScores?.kihon ?? selectedEvalItem.evalRecord?.phaseAverages?.kihon) !== null && (selectedEvalItem.evalRecord?.phaseScores?.kihon ?? selectedEvalItem.evalRecord?.phaseAverages?.kihon) !== undefined
-                  ? `${selectedEvalItem.evalRecord?.phaseScores?.kihon ?? selectedEvalItem.evalRecord.phaseAverages.kihon}%`
-                  : '—'}
-              </div>
-              <div className="text-[10px] text-gray-500">Evaluado por {selectedEvalItem.evaluator.name.split(' ')[0]}</div>
-            </div>
+          {(() => {
+            const evRecord = selectedEvalItem.evalRecord;
+            const senseiKihon = getPhaseAvgFromEvalRecord(evRecord, 'kihon');
+            const senseiKata = getPhaseAvgFromEvalRecord(evRecord, 'kata');
+            const senseiKumite = getPhaseAvgFromEvalRecord(evRecord, 'kumite');
+            const senseiName = selectedEvalItem.evaluator.name.split(' ')[0];
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Kihon</div>
+                  <div className="text-xl font-black text-gray-800 mt-0.5">
+                    {senseiKihon !== null ? `${senseiKihon}%` : '—'}
+                  </div>
+                  <div className="text-[10px] text-gray-500">Evaluado por {senseiName}</div>
+                </div>
 
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Kata</div>
-              <div className="text-xl font-black text-gray-800 mt-0.5">
-                {(selectedEvalItem.evalRecord?.phaseScores?.kata ?? selectedEvalItem.evalRecord?.phaseAverages?.kata) !== null && (selectedEvalItem.evalRecord?.phaseScores?.kata ?? selectedEvalItem.evalRecord?.phaseAverages?.kata) !== undefined
-                  ? `${selectedEvalItem.evalRecord?.phaseScores?.kata ?? selectedEvalItem.evalRecord.phaseAverages.kata}%`
-                  : '—'}
-              </div>
-              <div className="text-[10px] text-gray-500">Evaluado por {selectedEvalItem.evaluator.name.split(' ')[0]}</div>
-            </div>
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Kata</div>
+                  <div className="text-xl font-black text-gray-800 mt-0.5">
+                    {senseiKata !== null ? `${senseiKata}%` : '—'}
+                  </div>
+                  <div className="text-[10px] text-gray-500">Evaluado por {senseiName}</div>
+                </div>
 
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Kumite</div>
-              <div className="text-xl font-black text-gray-800 mt-0.5">
-                {(selectedEvalItem.evalRecord?.phaseScores?.kumite ?? selectedEvalItem.evalRecord?.phaseAverages?.kumite) !== null && (selectedEvalItem.evalRecord?.phaseScores?.kumite ?? selectedEvalItem.evalRecord?.phaseAverages?.kumite) !== undefined
-                  ? `${selectedEvalItem.evalRecord?.phaseScores?.kumite ?? selectedEvalItem.evalRecord.phaseAverages.kumite}%`
-                  : '—'}
-              </div>
-              <div className="text-[10px] text-gray-500">Evaluado por {selectedEvalItem.evaluator.name.split(' ')[0]}</div>
-            </div>
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Kumite</div>
+                  <div className="text-xl font-black text-gray-800 mt-0.5">
+                    {senseiKumite !== null ? `${senseiKumite}%` : '—'}
+                  </div>
+                  <div className="text-[10px] text-gray-500">Evaluado por {senseiName}</div>
+                </div>
 
-            <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">Total Asignado</div>
-              <div className="text-xl font-black text-[#2D2E83] mt-0.5">
-                {selectedEvalItem.evalRecord?.percentage !== undefined ? `${selectedEvalItem.evalRecord.percentage}%` : '—'}
+                <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">Total Asignado</div>
+                  <div className="text-xl font-black text-[#2D2E83] mt-0.5">
+                    {evRecord?.percentage !== undefined && evRecord?.percentage !== null ? `${evRecord.percentage}%` : '—'}
+                  </div>
+                  <div className="text-[10px] font-bold text-indigo-600">
+                    {evRecord?.isPassed ? 'Aprobado' : 'Sin completar'}
+                  </div>
+                </div>
               </div>
-              <div className="text-[10px] font-bold text-indigo-600">
-                {selectedEvalItem.evalRecord?.isPassed ? 'Aprobado' : 'Sin completar'}
-              </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Desglose de Técnicas Evaluadas por este Sensei */}
           {syllabusTechniques.length > 0 && (
@@ -1803,21 +1892,21 @@ export default function TribunalProgressMonitor({
 
       const kScore = cons?.phaseScores?.kihon !== undefined
         ? Number(cons.phaseScores.kihon)
-        : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : (cons?.finalGrade || 100));
+        : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : null);
       const kaScore = cons?.phaseScores?.kata !== undefined
         ? Number(cons.phaseScores.kata)
-        : (kataVals.length ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : (cons?.finalGrade || 100));
+        : (kataVals.length ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : null);
       const kuScore = cons?.phaseScores?.kumite !== undefined
         ? Number(cons.phaseScores.kumite)
-        : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : (cons?.finalGrade || 100));
+        : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null);
 
-      // El promedio colegiado final es estrictamente el promedio automático de las 3 fases
+      // El promedio colegiado final es estrictamente el promedio automático de las fases evaluadas
       const phaseScoresList = [kScore, kaScore, kuScore].filter(v => typeof v === 'number' && v > 0);
       const finalScore = cons?.finalGrade !== undefined
         ? Number(cons.finalGrade)
         : (phaseScoresList.length > 0
             ? Math.round(phaseScoresList.reduce((a, b) => a + b, 0) / phaseScoresList.length)
-            : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : 100));
+            : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : null));
 
       const allSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
       const studentSyllabus = findSyllabusForStudent(allSyllabi, st);
@@ -2783,13 +2872,13 @@ export default function TribunalProgressMonitor({
 
                                 // Promedio colegiado entre las tres fases finales (Kihon, Kata y Kumite) para este aspirante
                                 const stKihonVals = evaluatorsProgress
-                                  .map(item => item.evaluationsByStudent[sId]?.phaseScores?.kihon ?? item.evaluationsByStudent[sId]?.phaseAverages?.kihon)
+                                  .map(item => getPhaseAvgFromEvalRecord(item.evaluationsByStudent[sId], 'kihon'))
                                   .filter(v => typeof v === 'number');
                                 const stKataVals = evaluatorsProgress
-                                  .map(item => item.evaluationsByStudent[sId]?.phaseScores?.kata ?? item.evaluationsByStudent[sId]?.phaseAverages?.kata)
+                                  .map(item => getPhaseAvgFromEvalRecord(item.evaluationsByStudent[sId], 'kata'))
                                   .filter(v => typeof v === 'number');
                                 const stKumiteVals = evaluatorsProgress
-                                  .map(item => item.evaluationsByStudent[sId]?.phaseScores?.kumite ?? item.evaluationsByStudent[sId]?.phaseAverages?.kumite)
+                                  .map(item => getPhaseAvgFromEvalRecord(item.evaluationsByStudent[sId], 'kumite'))
                                   .filter(v => typeof v === 'number');
 
                                 const stKihonAvg = stKihonVals.length ? (stKihonVals.reduce((a, b) => a + b, 0) / stKihonVals.length) : null;
