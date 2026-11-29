@@ -624,9 +624,46 @@ export default function TechnicalExamEvaluatorCore({
     }
   }, [tandaToast]);
 
-  // Detector de conectividad
+  // Detector de conectividad y sincronización automática al recuperar red
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = () => {
+      setIsOnline(true);
+      // Al recuperar conexión, sincronizar de inmediato todas las notas pendientes en memoria
+      const currentEvals = latestEvaluationsRef.current || {};
+      const studentIds = Object.keys(currentEvals);
+      if (studentIds.length > 0) {
+        setSaveStatus('saving');
+        Promise.all(studentIds.map(sId => {
+          const evalData = currentEvals[sId];
+          if (!evalData) return Promise.resolve();
+          const studentObj = liveStudents.find(s => String(s._id || s.id) === String(sId));
+          const stSyllabus = getStudentSyllabus(studentObj);
+          return saveEvaluatorAtomicGrade({
+            callId: String(callId || call?._id || call?.id || '').trim() || null,
+            studentId: sId,
+            evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
+            evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
+            syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
+            syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
+            scores: evalData.scores || {},
+            techniqueAverages: evalData.techniqueAverages || {},
+            observations: evalData.observations || {},
+            percentage: Number(evalData.percentage) || 0,
+            pointsEarned: Number(evalData.pointsEarned) || 0,
+            pointsPossible: Number(evalData.pointsPossible) || 0,
+            isPassed: Boolean(evalData.isPassed),
+            phaseNotes: evalData.phaseNotes || {},
+            phaseAverages: evalData.phaseAverages || {},
+            phaseAdjustments: evalData.phaseAdjustments || {},
+            phaseScores: evalData.phaseScores || {},
+            finalComments: evalData.finalComments || '',
+            notes: evalData.notes || ''
+          }).catch(e => console.debug('Error reintentando sincronización offline:', e));
+        })).finally(() => {
+          setSaveStatus('saved');
+        });
+      }
+    };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -634,7 +671,7 @@ export default function TechnicalExamEvaluatorCore({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [liveStudents, callId, call, evaluatorEmail, evaluator, getStudentSyllabus]);
 
   // Advertencia de salida si hay calificaciones en proceso de guardado
   useEffect(() => {
@@ -1143,6 +1180,14 @@ export default function TechnicalExamEvaluatorCore({
 
   // Calificar un criterio específico para un karateca con estrellas (1 a 5)
   const handleRateStudentCriterion = (student, criterionKey, scoreVal) => {
+    // Retroalimentación háptica instantánea en dispositivos táctiles
+    if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+      try { 
+        navigator.vibrate(25); 
+      } catch (err) {
+        console.debug('Vibration not supported or denied:', err);
+      }
+    }
     const sId = String(student._id || student.id);
     const prevEval = evaluationsByStudent[sId] || {
       scores: {},
@@ -1542,6 +1587,14 @@ export default function TechnicalExamEvaluatorCore({
 
   // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase
   const handleAdjustStudentPhase = useCallback((student, phase, delta) => {
+    // Retroalimentación háptica instantánea en dispositivos táctiles
+    if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+      try { 
+        navigator.vibrate(20); 
+      } catch (err) {
+        console.debug('Vibration not supported or denied:', err);
+      }
+    }
     const sId = String(student._id || student.id);
     const prevEval = evaluationsByStudent[sId] || {};
     const { baseScore, adjustment } = getStudentPhaseSummary(student, phase);

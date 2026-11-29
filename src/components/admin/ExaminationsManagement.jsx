@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { 
-  FileText, 
-  Award, 
+import {
+  FileText,
+  Award,
   ArrowRight,
   ArrowLeft,
   Plus,
@@ -47,7 +47,7 @@ import {
   Archive,
   Calendar
 } from 'lucide-react';
-import { 
+import {
   getExaminationSessions,
   createExaminationSession,
   deleteExaminationSession,
@@ -67,10 +67,10 @@ import { formatDateTimeDDMMAAAA, parseCustomDate } from '../../lib/utils/dateFor
 import fondoInicioNuevo from '../../assets/images/Fondo-inicio-nuevo.jpg';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
 
-export default function ExaminationsManagement({ 
-  initialSessions = [], 
-  initialWrittenExams = [], 
-  initialDojos = [] 
+export default function ExaminationsManagement({
+  initialSessions = [],
+  initialWrittenExams = [],
+  initialDojos = []
 }) {
   const [sessions, setSessions] = useState(initialSessions);
   const [writtenExams, setWrittenExams] = useState(initialWrittenExams);
@@ -265,7 +265,7 @@ export default function ExaminationsManagement({
     message: '',
     confirmText: 'Confirmar',
     isDanger: true,
-    onConfirm: () => {}
+    onConfirm: () => { }
   });
 
   const [alertModal, setAlertModal] = useState({
@@ -428,8 +428,8 @@ export default function ExaminationsManagement({
 
     const assignedDojos = dojos
       .filter(d => selectedDojoIds.includes(d.id || d._id))
-      .map(d => ({ 
-        id: d.id || d._id, 
+      .map(d => ({
+        id: d.id || d._id,
         name: d.name,
         logo: d.logo || '/images/dojos/escudo.jpg'
       }));
@@ -572,7 +572,7 @@ export default function ExaminationsManagement({
     e?.stopPropagation();
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const link = `${origin}/examinations/take/${session.accessCode}`;
-    
+
     try {
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(link);
@@ -614,7 +614,7 @@ export default function ExaminationsManagement({
     if (!session?.accessCode) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const link = `${origin}/examinations/take/${session.accessCode}`;
-    const text = 
+    const text =
       `🥋 *CONVOCATORIA OFICIAL DE EVALUACIÓN ISKF*\n\n` +
       `Estimado(a) aspirante, aquí tienes el enlace directo para rendir tu examen de pase de grado:\n\n` +
       `📋 *Convocatoria:* ${session.title}\n` +
@@ -689,8 +689,8 @@ export default function ExaminationsManagement({
     const numericPoints = Math.max(0, parseFloat(points) || 0);
     setAnswersGrading(prev => prev.map(item => {
       if (item.questionId === qId) {
-        return { 
-          ...item, 
+        return {
+          ...item,
           earnedPoints: numericPoints,
           isGraded: true
         };
@@ -715,8 +715,8 @@ export default function ExaminationsManagement({
   const handleCommentsChange = (qId, comments) => {
     setAnswersGrading(prev => prev.map(item => {
       if (item.questionId === qId) {
-        return { 
-          ...item, 
+        return {
+          ...item,
           senseiComments: comments,
           isGraded: true
         };
@@ -866,12 +866,12 @@ export default function ExaminationsManagement({
     const isCopied = copiedSessionId === (sess.id || sess._id);
 
     return (
-      <tr 
+      <tr
         key={sess.id || sess._id}
         className={`transition-colors group ${isPast ? 'hover:bg-slate-100/70 bg-slate-50/40 text-slate-700' : 'hover:bg-blue-50/40'}`}
       >
         <td className="py-4 px-5 align-middle">
-          <div 
+          <div
             onClick={() => handleOpenInbox(sess)}
             className="space-y-1.5 max-w-xs sm:max-w-sm cursor-pointer group/title"
             title="Clic para abrir la bandeja y ver todas las calificaciones de esta convocatoria"
@@ -893,204 +893,200 @@ export default function ExaminationsManagement({
         </td>
 
         {/* Col 2: Dojos Convocados */}
-                          <td className="py-4 px-4 align-middle">
-                            <div className="flex flex-wrap gap-1.5 items-center max-w-[220px]">
-                              {(sess.assignedDojos || []).length > 0 ? (
-                                (sess.assignedDojos || []).map((d, dIdx) => (
-                                  <span 
-                                    key={dIdx} 
-                                    className="inline-flex items-center gap-1.5 px-2 py-1 bg-gray-100/90 text-gray-800 rounded-lg border border-gray-200 text-[11px]"
-                                    title={d.name}
-                                  >
-                                    <img
-                                      src={d.logo || '/images/dojos/escudo.jpg'}
-                                      alt={`Escudo ${d.name}`}
-                                      className="w-3.5 h-3.5 rounded-full object-contain bg-white shrink-0 shadow-xs"
-                                      onError={(e) => { e.currentTarget.src = '/images/dojos/escudo.jpg'; }}
-                                    />
-                                    <span className="font-semibold truncate max-w-[120px]">{d.name}</span>
-                                  </span>
-                                ))
-                              ) : (
-                                <span className="text-gray-400 text-[11px] italic">Sin dojos asignados</span>
-                              )}
-                            </div>
-                          </td>
+        <td className="py-4 px-4 align-middle">
+          <div className="flex flex-wrap gap-1.5 items-center max-w-[220px]">
+            {(sess.assignedDojos || []).length > 0 ? (
+              (sess.assignedDojos || []).map((d, dIdx) => (
+                <span
+                  key={dIdx}
+                  className="inline-flex items-center gap-1.5 px-2 py-1 bg-gray-100/90 text-gray-800 rounded-lg border border-gray-200 text-[11px]"
+                  title={d.name}
+                >
+                  <img
+                    src={d.logo || '/images/dojos/escudo.jpg'}
+                    alt={`Escudo ${d.name}`}
+                    className="w-3.5 h-3.5 rounded-full object-contain bg-white shrink-0 shadow-xs"
+                    onError={(e) => { e.currentTarget.src = '/images/dojos/escudo.jpg'; }}
+                  />
+                  <span className="font-semibold truncate max-w-[120px]">{d.name}</span>
+                </span>
+              ))
+            ) : (
+              <span className="text-gray-400 text-[11px] italic">Sin dojos asignados</span>
+            )}
+          </div>
+        </td>
 
-                          {/* Col 3: Configuración & Seguridad */}
-                          <td className="py-4 px-4 align-middle">
-                            <div className="flex flex-col gap-1.5 max-w-[210px]">
-                              {/* Seguridad */}
-                              {sess.securityMode === 'strict' && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#BE1622] bg-red-50 border border-red-200 px-2 py-0.5 rounded-md w-fit">
-                                  <ShieldAlert className="w-3 h-3 text-[#BE1622] shrink-0" />
-                                  Seguridad Estricta
-                                </span>
-                              )}
-                              {sess.securityMode === 'warnings' && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md w-fit">
-                                  <Shield className="w-3 h-3 text-amber-700 shrink-0" />
-                                  Seguridad: 3 Intentos
-                                </span>
-                              )}
-                              {(!sess.securityMode || sess.securityMode === 'audit') && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md w-fit">
-                                  <Shield className="w-3 h-3 text-gray-500 shrink-0" />
-                                  Seguridad: Auditoría
-                                </span>
-                              )}
+        {/* Col 3: Configuración & Seguridad */}
+        <td className="py-4 px-4 align-middle">
+          <div className="flex flex-col gap-1.5 max-w-[210px]">
+            {/* Seguridad */}
+            {sess.securityMode === 'strict' && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#BE1622] bg-red-50 border border-red-200 px-2 py-0.5 rounded-md w-fit">
+                <ShieldAlert className="w-3 h-3 text-[#BE1622] shrink-0" />
+                Seguridad Estricta
+              </span>
+            )}
+            {sess.securityMode === 'warnings' && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md w-fit">
+                <Shield className="w-3 h-3 text-amber-700 shrink-0" />
+                Seguridad: 3 Intentos
+              </span>
+            )}
+            {(!sess.securityMode || sess.securityMode === 'audit') && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md w-fit">
+                <Shield className="w-3 h-3 text-gray-500 shrink-0" />
+                Seguridad: Auditoría
+              </span>
+            )}
 
-                              {/* Anti-Colusión */}
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md w-fit" title="Barajado individual de preguntas y opciones activo">
-                                <Shuffle className="w-3 h-3 text-purple-600 shrink-0" />
-                                Anti-Colusión Activo
-                              </span>
+            {/* Anti-Colusión */}
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md w-fit" title="Barajado individual de preguntas y opciones activo">
+              <Shuffle className="w-3 h-3 text-purple-600 shrink-0" />
+              Anti-Colusión Activo
+            </span>
 
-                              {/* Límite de Tiempo */}
-                              {sess.timeLimitMinutes > 0 ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md w-fit">
-                                  <Clock className="w-3 h-3 text-amber-600 shrink-0" />
-                                  {sess.timeLimitMinutes} min límite
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-gray-600 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md w-fit">
-                                  <Clock className="w-3 h-3 text-gray-500 shrink-0" />
-                                  Sin límite
-                                </span>
-                              )}
-                            </div>
-                          </td>
+            {/* Límite de Tiempo */}
+            {sess.timeLimitMinutes > 0 ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md w-fit">
+                <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                {sess.timeLimitMinutes} min límite
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[11px] text-gray-600 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md w-fit">
+                <Clock className="w-3 h-3 text-gray-500 shrink-0" />
+                Sin límite
+              </span>
+            )}
+          </div>
+        </td>
 
-                          {/* Col 4: Estado (Toggle Switch Abierta / Cerrada) */}
-                          <td className="py-4 px-4 align-middle text-center">
-                            <div className="inline-flex flex-col items-center justify-center gap-1.5">
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={sess.status === 'active'}
-                                onClick={(e) => handleToggleStatus(sess.id || sess._id, e)}
-                                disabled={togglingSessionId === (sess.id || sess._id)}
-                                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#2D2E83] focus:ring-offset-1 select-none disabled:opacity-60 ${
-                                  sess.status === 'active' ? 'bg-emerald-600' : 'bg-gray-300'
-                                }`}
-                                title={`Convocatoria ${sess.status === 'active' ? 'Abierta (Clic para cerrar)' : 'Cerrada (Clic para abrir)'}`}
-                              >
-                                <span
-                                  className={`pointer-events-none flex items-center justify-center h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                                    sess.status === 'active' ? 'translate-x-5' : 'translate-x-0'
-                                  }`}
-                                >
-                                  {togglingSessionId === (sess.id || sess._id) ? (
-                                    <Loader2 className="w-3 h-3 text-[#2D2E83] animate-spin" />
-                                  ) : (
-                                    <span className={`w-1.5 h-1.5 rounded-full ${sess.status === 'active' ? 'bg-emerald-600' : 'bg-gray-400'}`} />
-                                  )}
-                                </span>
-                              </button>
+        {/* Col 4: Estado (Toggle Switch Abierta / Cerrada) */}
+        <td className="py-4 px-4 align-middle text-center">
+          <div className="inline-flex flex-col items-center justify-center gap-1.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sess.status === 'active'}
+              onClick={(e) => handleToggleStatus(sess.id || sess._id, e)}
+              disabled={togglingSessionId === (sess.id || sess._id)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#2D2E83] focus:ring-offset-1 select-none disabled:opacity-60 ${sess.status === 'active' ? 'bg-emerald-600' : 'bg-gray-300'
+                }`}
+              title={`Convocatoria ${sess.status === 'active' ? 'Abierta (Clic para cerrar)' : 'Cerrada (Clic para abrir)'}`}
+            >
+              <span
+                className={`pointer-events-none flex items-center justify-center h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${sess.status === 'active' ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+              >
+                {togglingSessionId === (sess.id || sess._id) ? (
+                  <Loader2 className="w-3 h-3 text-[#2D2E83] animate-spin" />
+                ) : (
+                  <span className={`w-1.5 h-1.5 rounded-full ${sess.status === 'active' ? 'bg-emerald-600' : 'bg-gray-400'}`} />
+                )}
+              </span>
+            </button>
 
-                              <span className={`text-[10px] font-black uppercase tracking-wider font-mono px-2 py-0.5 rounded-md border shadow-2xs ${
-                                sess.status === 'active'
-                                  ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
-                                  : 'text-gray-600 bg-gray-100 border-gray-200'
-                              }`}>
-                                {sess.status === 'active' ? 'Abierta' : 'Cerrada'}
-                              </span>
-                            </div>
-                          </td>
+            <span className={`text-[10px] font-black uppercase tracking-wider font-mono px-2 py-0.5 rounded-md border shadow-2xs ${sess.status === 'active'
+                ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
+                : 'text-gray-600 bg-gray-100 border-gray-200'
+              }`}>
+              {sess.status === 'active' ? 'Abierta' : 'Cerrada'}
+            </span>
+          </div>
+        </td>
 
-                          {/* Col 5: Entregas */}
-                          <td className="py-4 px-4 align-middle text-center">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenInbox(sess)}
-                              className="inline-flex flex-col items-center gap-1 p-1.5 rounded-xl hover:bg-blue-50 transition-colors cursor-pointer group/inbox"
-                              title="Ver entregas y calificaciones de esta convocatoria"
-                            >
-                              <span className="px-2.5 py-1 rounded-lg bg-gray-100 group-hover/inbox:bg-blue-100 group-hover/inbox:text-[#2D2E83] border border-gray-200 group-hover/inbox:border-blue-300 text-gray-900 font-mono font-bold text-xs transition-colors">
-                                {sess.totalSubmissions || 0} entregas
-                              </span>
-                              {sess.pendingSubmissions > 0 ? (
-                                <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold animate-pulse">
-                                  {sess.pendingSubmissions} pend.
-                                </span>
-                              ) : (
-                                <span className="text-[10px] text-gray-400 font-mono group-hover/inbox:text-blue-600">
-                                  Ver notas
-                                </span>
-                              )}
-                            </button>
-                          </td>
+        {/* Col 5: Entregas */}
+        <td className="py-4 px-4 align-middle text-center">
+          <button
+            type="button"
+            onClick={() => handleOpenInbox(sess)}
+            className="inline-flex flex-col items-center gap-1 p-1.5 rounded-xl hover:bg-blue-50 transition-colors cursor-pointer group/inbox"
+            title="Ver entregas y calificaciones de esta convocatoria"
+          >
+            <span className="px-2.5 py-1 rounded-lg bg-gray-100 group-hover/inbox:bg-blue-100 group-hover/inbox:text-[#2D2E83] border border-gray-200 group-hover/inbox:border-blue-300 text-gray-900 font-mono font-bold text-xs transition-colors">
+              {sess.totalSubmissions || 0} entregas
+            </span>
+            {sess.pendingSubmissions > 0 ? (
+              <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold animate-pulse">
+                {sess.pendingSubmissions} pend.
+              </span>
+            ) : (
+              <span className="text-[10px] text-gray-400 font-mono group-hover/inbox:text-blue-600">
+                Ver notas
+              </span>
+            )}
+          </button>
+        </td>
 
-                          {/* Col 6: Acciones */}
-                          <td className="py-4 px-5 align-middle text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              {/* Ver Calificaciones / Bandeja */}
-                              <button
-                                onClick={() => handleOpenInbox(sess)}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer shrink-0 active:scale-95"
-                                title="Abrir y revisar las calificaciones de este examen escrito"
-                              >
-                                <FileText className="w-3.5 h-3.5 text-amber-300" />
-                                <span>Ver Calificaciones</span>
-                              </button>
+        {/* Col 6: Acciones */}
+        <td className="py-4 px-5 align-middle text-right">
+          <div className="flex items-center justify-end gap-1.5">
+            {/* Ver Calificaciones / Bandeja */}
+            <button
+              onClick={() => handleOpenInbox(sess)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer shrink-0 active:scale-95"
+              title="Abrir y revisar las calificaciones de este examen escrito"
+            >
+              <FileText className="w-3.5 h-3.5 text-amber-300" />
+              <span>Ver Calificaciones</span>
+            </button>
 
-                              {/* Copiar Link */}
-                              <button
-                                onClick={(e) => handleCopyLink(sess, e)}
-                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                                  isCopied
-                                    ? 'bg-emerald-600 text-white shadow-md'
-                                    : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'
-                                }`}
-                                title="Copiar enlace para los estudiantes"
-                              >
-                                {isCopied ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 text-white" />
-                                    <span className="hidden lg:inline text-[11px]">¡Copiado!</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3.5 h-3.5 text-[#2D2E83]" />
-                                    <span className="hidden lg:inline text-[11px]">Link</span>
-                                  </>
-                                )}
-                              </button>
+            {/* Copiar Link */}
+            <button
+              onClick={(e) => handleCopyLink(sess, e)}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${isCopied
+                  ? 'bg-emerald-600 text-white shadow-md'
+                  : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'
+                }`}
+              title="Copiar enlace para los estudiantes"
+            >
+              {isCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-white" />
+                  <span className="hidden lg:inline text-[11px]">¡Copiado!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-[#2D2E83]" />
+                  <span className="hidden lg:inline text-[11px]">Link</span>
+                </>
+              )}
+            </button>
 
-                              {/* Compartir WhatsApp */}
-                              <button
-                                onClick={(e) => handleShareWhatsApp(sess, e)}
-                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 active:scale-95 shadow-2xs"
-                                title="Compartir enlace oficial e instrucciones por WhatsApp"
-                              >
-                                <Share2 className="w-3.5 h-3.5 text-emerald-600" />
-                                <span className="hidden lg:inline text-[11px]">WhatsApp</span>
-                              </button>
+            {/* Compartir WhatsApp */}
+            <button
+              onClick={(e) => handleShareWhatsApp(sess, e)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 active:scale-95 shadow-2xs"
+              title="Compartir enlace oficial e instrucciones por WhatsApp"
+            >
+              <Share2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden lg:inline text-[11px]">WhatsApp</span>
+            </button>
 
-                              {/* Sala en Vivo */}
-                              <button
-                                onClick={() => handleOpenLiveModal(sess)}
-                                className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer active:scale-95 shrink-0"
-                                title="Monitorear aspirantes rindiendo examen en tiempo real"
-                              >
-                                <span className="relative flex h-2 w-2">
-                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                                </span>
-                                <Radio className="w-3.5 h-3.5" />
-                                <span className="hidden xl:inline text-[11px]">En Vivo</span>
-                              </button>
+            {/* Sala en Vivo */}
+            <button
+              onClick={() => handleOpenLiveModal(sess)}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer active:scale-95 shrink-0"
+              title="Monitorear aspirantes rindiendo examen en tiempo real"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+              <Radio className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline text-[11px]">En Vivo</span>
+            </button>
 
-                              {/* Eliminar */}
-                              <button
-                                onClick={(e) => handleDeleteSession(sess.id || sess._id, e)}
-                                className="p-1.5 text-gray-400 hover:text-[#BE1622] hover:bg-red-50 rounded-xl transition-colors border border-transparent hover:border-red-200 cursor-pointer shrink-0"
-                                title="Eliminar convocatoria"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
+            {/* Eliminar */}
+            <button
+              onClick={(e) => handleDeleteSession(sess.id || sess._id, e)}
+              className="p-1.5 text-gray-400 hover:text-[#BE1622] hover:bg-red-50 rounded-xl transition-colors border border-transparent hover:border-red-200 cursor-pointer shrink-0"
+              title="Eliminar convocatoria"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </td>
       </tr>
     );
   };
@@ -1146,11 +1142,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => handleAdminFontScaleChange('normal')}
-                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    adminFontScale === 'normal'
+                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'normal'
                       ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                       : 'text-gray-500 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Tamaño de letra Estándar (100%)"
                 >
                   A
@@ -1158,11 +1153,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => handleAdminFontScaleChange('large')}
-                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    adminFontScale === 'large'
+                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'large'
                       ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                       : 'text-gray-500 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Tamaño de letra Grande (+12%)"
                 >
                   A+
@@ -1170,11 +1164,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => handleAdminFontScaleChange('xlarge')}
-                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    adminFontScale === 'xlarge'
+                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'xlarge'
                       ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                       : 'text-gray-500 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Tamaño de letra Extra Grande (+24%)"
                 >
                   A++
@@ -1291,7 +1284,7 @@ export default function ExaminationsManagement({
             <div className="space-y-5">
               {/* Bloque 1: Convocatorias Actuales */}
               <div className="bg-white/95 border border-gray-200/90 rounded-3xl overflow-hidden shadow-sm backdrop-blur-md">
-                <div 
+                <div
                   onClick={() => setIsCurrentSessionsExpanded(prev => !prev)}
                   className="px-5 py-3.5 border-b border-gray-100 bg-gradient-to-r from-blue-50/40 via-white to-gray-50/50 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-blue-50/60 transition-colors group"
                   title={isCurrentSessionsExpanded ? "Clic para colapsar esta sección" : "Clic para expandir esta sección"}
@@ -1507,11 +1500,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => handleAdminFontScaleChange('normal')}
-                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    adminFontScale === 'normal'
+                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'normal'
                       ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                       : 'text-gray-500 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Tamaño de letra Estándar (100%)"
                 >
                   A
@@ -1519,11 +1511,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => handleAdminFontScaleChange('large')}
-                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    adminFontScale === 'large'
+                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'large'
                       ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                       : 'text-gray-500 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Tamaño de letra Grande (+12%)"
                 >
                   A+
@@ -1531,11 +1522,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => handleAdminFontScaleChange('xlarge')}
-                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                    adminFontScale === 'xlarge'
+                  className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'xlarge'
                       ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                       : 'text-gray-500 hover:text-gray-900'
-                  }`}
+                    }`}
                   title="Tamaño de letra Extra Grande (+24%)"
                 >
                   A++
@@ -1584,8 +1574,8 @@ export default function ExaminationsManagement({
                     const isGraded = sub.status === 'graded';
 
                     return (
-                      <tr 
-                        key={sub.id || sub._id} 
+                      <tr
+                        key={sub.id || sub._id}
                         onClick={() => handleOpenGrading(sub)}
                         className="hover:bg-blue-50/60 transition-colors cursor-pointer group/row"
                         title="Clic para ver o calificar el examen de este aspirante"
@@ -1613,7 +1603,7 @@ export default function ExaminationsManagement({
                         </td>
                         <td className="p-4">
                           {sub.closedBySecurity ? (
-                            <span 
+                            <span
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-50 text-[#BE1622] border border-red-200"
                               title={sub.securityReport || "Examen cerrado por seguridad"}
                             >
@@ -1621,7 +1611,7 @@ export default function ExaminationsManagement({
                               <span>Anulado ({sub.securityViolationsCount || 1} salidas)</span>
                             </span>
                           ) : sub.securityViolationsCount > 0 ? (
-                            <span 
+                            <span
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200"
                               title={sub.securityReport || `${sub.securityViolationsCount} salidas registradas`}
                             >
@@ -1657,13 +1647,12 @@ export default function ExaminationsManagement({
                           <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => handleOpenGrading(sub)}
-                              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer ${
-                                isGraded
+                              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer ${isGraded
                                   ? 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200'
                                   : sub.status === 'partially_graded'
-                                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                                  : 'bg-[#2D2E83] hover:bg-[#232468] text-white'
-                              }`}
+                                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                    : 'bg-[#2D2E83] hover:bg-[#232468] text-white'
+                                }`}
                             >
                               {isGraded ? (
                                 <>
@@ -1771,11 +1760,10 @@ export default function ExaminationsManagement({
                     <button
                       type="button"
                       onClick={() => handleAdminFontScaleChange('normal')}
-                      className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                        adminFontScale === 'normal'
+                      className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'normal'
                           ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                           : 'text-gray-500 hover:text-gray-900'
-                      }`}
+                        }`}
                       title="Tamaño de letra Estándar (100%)"
                     >
                       A
@@ -1783,11 +1771,10 @@ export default function ExaminationsManagement({
                     <button
                       type="button"
                       onClick={() => handleAdminFontScaleChange('large')}
-                      className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                        adminFontScale === 'large'
+                      className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'large'
                           ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                           : 'text-gray-500 hover:text-gray-900'
-                      }`}
+                        }`}
                       title="Tamaño de letra Grande (+12%)"
                     >
                       A+
@@ -1795,11 +1782,10 @@ export default function ExaminationsManagement({
                     <button
                       type="button"
                       onClick={() => handleAdminFontScaleChange('xlarge')}
-                      className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                        adminFontScale === 'xlarge'
+                      className={`px-2.5 py-1.5 rounded-lg transition-all cursor-pointer ${adminFontScale === 'xlarge'
                           ? 'bg-white text-[#2D2E83] shadow-xs font-black'
                           : 'text-gray-500 hover:text-gray-900'
-                      }`}
+                        }`}
                       title="Tamaño de letra Extra Grande (+24%)"
                     >
                       A++
@@ -1845,7 +1831,7 @@ export default function ExaminationsManagement({
                     <span className="font-black text-gray-900">{gradedQuestionsCount}/{totalQuestions} ({gradingProgressPct}%)</span>
                   </div>
                   <div className="w-full bg-gray-200 border border-gray-300 rounded-full h-3 overflow-hidden">
-                    <div 
+                    <div
                       className="bg-gradient-to-r from-[#2D2E83] via-indigo-600 to-emerald-600 h-full rounded-full transition-all duration-300"
                       style={{ width: `${gradingProgressPct}%` }}
                     />
@@ -1907,8 +1893,8 @@ export default function ExaminationsManagement({
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                   <span>{saveSuccessMessage}</span>
                 </div>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setSaveSuccessMessage('')}
                   className="text-emerald-700 hover:text-emerald-900 p-1 rounded-lg transition-colors cursor-pointer"
                 >
@@ -1919,11 +1905,10 @@ export default function ExaminationsManagement({
 
             {/* Tarjeta de Auditoría de Seguridad e Integridad */}
             {(selectedSubmission.securityViolationsCount > 0 || selectedSubmission.closedBySecurity) ? (
-              <div className={`border rounded-3xl p-5 shadow-sm space-y-2 ${
-                selectedSubmission.closedBySecurity
+              <div className={`border rounded-3xl p-5 shadow-sm space-y-2 ${selectedSubmission.closedBySecurity
                   ? 'bg-red-50 border-red-200 text-red-900'
                   : 'bg-amber-50 border-amber-200 text-amber-900'
-              }`}>
+                }`}>
                 <div className="flex items-center gap-2.5 font-black text-sm">
                   {selectedSubmission.closedBySecurity ? (
                     <ShieldAlert className="w-5 h-5 text-[#BE1622] shrink-0" />
@@ -1966,11 +1951,10 @@ export default function ExaminationsManagement({
                 return (
                   <div
                     key={ans.questionId || idx}
-                    className={`bg-white/95 border rounded-3xl p-6 space-y-4 shadow-sm transition-all text-gray-900 ${
-                      isItemGraded 
-                        ? 'border-gray-200/90' 
+                    className={`bg-white/95 border rounded-3xl p-6 space-y-4 shadow-sm transition-all text-gray-900 ${isItemGraded
+                        ? 'border-gray-200/90'
                         : 'border-amber-400 ring-1 ring-amber-300'
-                    }`}
+                      }`}
                   >
                     {/* Encabezado de la Pregunta y Controles de Calificación */}
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-gray-200/80 pb-4">
@@ -2020,11 +2004,10 @@ export default function ExaminationsManagement({
                             <button
                               type="button"
                               onClick={() => handleQuickPoints(ans.questionId, ans.maxPoints || 1)}
-                              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center gap-1 ${
-                                currentGrade.earnedPoints === (ans.maxPoints || 1) && isItemGraded
+                              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center gap-1 ${currentGrade.earnedPoints === (ans.maxPoints || 1) && isItemGraded
                                   ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400'
                                   : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-300'
-                              }`}
+                                }`}
                               title={`Asignar puntaje completo de ${ans.maxPoints || 1} pt(s) definido en la creación`}
                             >
                               <Check className="w-3.5 h-3.5" />
@@ -2033,11 +2016,10 @@ export default function ExaminationsManagement({
                             <button
                               type="button"
                               onClick={() => handleQuickPoints(ans.questionId, Math.round(((ans.maxPoints || 1) / 2) * 10) / 10)}
-                              className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                                currentGrade.earnedPoints === Math.round(((ans.maxPoints || 1) / 2) * 10) / 10 && isItemGraded
+                              className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${currentGrade.earnedPoints === Math.round(((ans.maxPoints || 1) / 2) * 10) / 10 && isItemGraded
                                   ? 'bg-amber-600 text-white shadow-md'
                                   : 'bg-white text-amber-800 hover:bg-amber-50 border border-amber-300'
-                              }`}
+                                }`}
                               title={`Asignar mitad de puntos (${Math.round(((ans.maxPoints || 1) / 2) * 10) / 10} pts)`}
                             >
                               <span>Medio (+{Math.round(((ans.maxPoints || 1) / 2) * 10) / 10})</span>
@@ -2045,11 +2027,10 @@ export default function ExaminationsManagement({
                             <button
                               type="button"
                               onClick={() => handleQuickPoints(ans.questionId, 0)}
-                              className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                                currentGrade.earnedPoints === 0 && isItemGraded
+                              className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${currentGrade.earnedPoints === 0 && isItemGraded
                                   ? 'bg-[#BE1622] text-white shadow-md'
                                   : 'bg-white text-[#BE1622] hover:bg-red-50 border border-red-200'
-                              }`}
+                                }`}
                               title="Asignar 0 puntos (Incorrecto)"
                             >
                               <span>0 pts</span>
@@ -2081,9 +2062,9 @@ export default function ExaminationsManagement({
                     {/* Imagen de la Pregunta si está adjunta */}
                     {ans.imageUrl && (
                       <div className="relative inline-block group rounded-2xl overflow-hidden border border-gray-200 bg-gray-50 max-w-sm">
-                        <img 
-                          src={ans.imageUrl} 
-                          alt={`Referencia gráfica pregunta ${idx + 1}`} 
+                        <img
+                          src={ans.imageUrl}
+                          alt={`Referencia gráfica pregunta ${idx + 1}`}
                           className="max-h-56 w-auto object-cover rounded-2xl cursor-pointer transition-transform group-hover:scale-105"
                           onClick={() => setLightboxImage(ans.imageUrl)}
                         />
@@ -2099,7 +2080,7 @@ export default function ExaminationsManagement({
                     )}
 
                     {/* Detalle de Respuestas del Estudiante según Tipo */}
-                    
+
                     {/* TIPO 1: SELECCIÓN ÚNICA */}
                     {ans.questionType === 'single_choice' && (
                       <div className="space-y-3">
@@ -2385,8 +2366,8 @@ export default function ExaminationsManagement({
                       </span>
                     </div>
                     <p className="text-xs text-gray-700 font-medium leading-relaxed">
-                      {isExamApproved 
-                        ? `Supera el mínimo requerido del ${minPassingPercentage}% para aprobar.` 
+                      {isExamApproved
+                        ? `Supera el mínimo requerido del ${minPassingPercentage}% para aprobar.`
                         : `Por debajo del porcentaje mínimo del ${minPassingPercentage}%.`}
                     </p>
                   </div>
@@ -2410,7 +2391,7 @@ export default function ExaminationsManagement({
                       </span>
                     </div>
                     <p className="text-xs text-purple-900 font-medium leading-relaxed">
-                      {calculatedPercentage === 100 
+                      {calculatedPercentage === 100
                         ? `Al tener el 100% de la prueba, obtiene los ${examWeightPercentage}% completos.`
                         : `Equivale a ${calculatedPercentage}% de los ${examWeightPercentage}% asignados a este examen.`}
                     </p>
@@ -2428,7 +2409,7 @@ export default function ExaminationsManagement({
                     </span>
                   </div>
                   <div className="w-full bg-gray-100 rounded-full h-3.5 border border-gray-200 overflow-hidden flex">
-                    <div 
+                    <div
                       className="bg-gradient-to-r from-[#2D2E83] to-purple-600 h-full rounded-full transition-all duration-300 shadow-sm"
                       style={{ width: `${Math.min(100, Math.max(0, (weightedScoreCalculated / (examWeightPercentage || 15)) * 100))}%` }}
                     />
@@ -2441,22 +2422,20 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => setPassedStatus(true)}
-                  className={`px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
-                    passedStatus
+                  className={`px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${passedStatus
                       ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20 ring-2 ring-emerald-400'
                       : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200'
-                  }`}
+                    }`}
                 >
                   ✓ Aprobado (Pase de Grado)
                 </button>
                 <button
                   type="button"
                   onClick={() => setPassedStatus(false)}
-                  className={`px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
-                    !passedStatus
+                  className={`px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${!passedStatus
                       ? 'bg-[#BE1622] text-white shadow-lg shadow-red-600/20 ring-2 ring-red-400'
                       : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200'
-                  }`}
+                    }`}
                 >
                   ✗ No Aprobado (Reprobado)
                 </button>
@@ -2520,7 +2499,7 @@ export default function ExaminationsManagement({
 
             {/* Modal Lightbox para Ampliar Imágenes de Preguntas */}
             {lightboxImage && (
-              <div 
+              <div
                 className="fixed inset-0 z-[600] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 cursor-pointer animate-in fade-in duration-200"
                 onClick={() => setLightboxImage(null)}
               >
@@ -2532,10 +2511,10 @@ export default function ExaminationsManagement({
                   >
                     <X className="w-6 h-6" />
                   </button>
-                  <img 
-                    src={lightboxImage} 
-                    alt="Ampliación de imagen de examen" 
-                    className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl border border-neutral-700" 
+                  <img
+                    src={lightboxImage}
+                    alt="Ampliación de imagen de examen"
+                    className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl border border-neutral-700"
                   />
                 </div>
               </div>
@@ -2652,11 +2631,10 @@ export default function ExaminationsManagement({
                       return (
                         <label
                           key={dojoId}
-                          className={`flex items-center gap-3 p-2.5 rounded-xl cursor-pointer transition-all ${
-                            isChecked
+                          className={`flex items-center gap-3 p-2.5 rounded-xl cursor-pointer transition-all ${isChecked
                               ? 'bg-blue-50/90 border border-[#2D2E83]/40 shadow-sm'
                               : 'bg-white/80 hover:bg-blue-50/40 border border-gray-200/70 hover:border-blue-200'
-                          }`}
+                            }`}
                         >
                           <input
                             type="checkbox"
@@ -2719,11 +2697,10 @@ export default function ExaminationsManagement({
                         key={p.val}
                         type="button"
                         onClick={() => setNewTimeLimitMinutes(p.val)}
-                        className={`py-2 px-1 text-xs rounded-xl font-medium border text-center transition-all cursor-pointer ${
-                          newTimeLimitMinutes === p.val
+                        className={`py-2 px-1 text-xs rounded-xl font-medium border text-center transition-all cursor-pointer ${newTimeLimitMinutes === p.val
                             ? 'bg-blue-50 border-[#2D2E83] text-[#2D2E83] font-bold shadow-sm ring-1 ring-[#2D2E83]/30'
                             : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300'
-                        }`}
+                          }`}
                       >
                         {p.label}
                       </button>
@@ -2767,11 +2744,10 @@ export default function ExaminationsManagement({
                     <button
                       type="button"
                       onClick={() => setNewSecurityMode('audit')}
-                      className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
-                        newSecurityMode === 'audit'
+                      className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${newSecurityMode === 'audit'
                           ? 'bg-blue-50/90 border-[#2D2E83] ring-1 ring-[#2D2E83]/50 shadow-sm text-gray-900'
                           : 'bg-white border-gray-200 hover:border-gray-300 text-gray-600'
-                      }`}
+                        }`}
                     >
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
@@ -2793,11 +2769,10 @@ export default function ExaminationsManagement({
                     <button
                       type="button"
                       onClick={() => setNewSecurityMode('warnings')}
-                      className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
-                        newSecurityMode === 'warnings'
+                      className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${newSecurityMode === 'warnings'
                           ? 'bg-amber-50/90 border-amber-500 ring-1 ring-amber-500/50 shadow-sm text-gray-900'
                           : 'bg-white border-gray-200 hover:border-gray-300 text-gray-600'
-                      }`}
+                        }`}
                     >
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
@@ -2819,11 +2794,10 @@ export default function ExaminationsManagement({
                     <button
                       type="button"
                       onClick={() => setNewSecurityMode('strict')}
-                      className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
-                        newSecurityMode === 'strict'
+                      className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${newSecurityMode === 'strict'
                           ? 'bg-red-50/90 border-[#be1322] ring-1 ring-[#be1322]/50 shadow-sm text-gray-900'
                           : 'bg-white border-gray-200 hover:border-gray-300 text-gray-600'
-                      }`}
+                        }`}
                     >
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
@@ -2888,7 +2862,7 @@ export default function ExaminationsManagement({
       {isLiveModalOpen && liveSession && (
         <div className="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto">
           <div className="relative overflow-hidden bg-white/95 backdrop-blur-xl border border-gray-200/90 rounded-3xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl my-auto animate-in fade-in zoom-in-95 duration-200 text-gray-900">
-            
+
             {/* Header de la Sala en Vivo */}
             <div className="flex items-center justify-between border-b border-gray-200/80 px-6 py-4 shrink-0 bg-white/90">
               <div className="flex items-center gap-3 min-w-0">
@@ -2916,11 +2890,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={(e) => handleCopyLink(liveSession, e)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                    copiedSessionId === (liveSession.id || liveSession._id)
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${copiedSessionId === (liveSession.id || liveSession._id)
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                       : 'bg-white hover:bg-gray-50 border-gray-200 text-gray-700'
-                  }`}
+                    }`}
                   title="Copiar enlace oficial de esta convocatoria"
                 >
                   {copiedSessionId === (liveSession.id || liveSession._id) ? (
@@ -2946,11 +2919,10 @@ export default function ExaminationsManagement({
                 <button
                   type="button"
                   onClick={() => setIsAutoRefreshLive(!isAutoRefreshLive)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                    isAutoRefreshLive
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${isAutoRefreshLive
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
                       : 'bg-gray-100 border-gray-200 text-gray-600 hover:text-gray-900'
-                  }`}
+                    }`}
                   title={isAutoRefreshLive ? "Pausar auto-actualización" : "Activar auto-actualización cada 5s"}
                 >
                   {isAutoRefreshLive ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -2980,7 +2952,7 @@ export default function ExaminationsManagement({
 
             {/* Contenido con scroll independiente */}
             <div className="overflow-y-auto p-6 space-y-6 flex-1">
-              
+
               {/* Tarjetas de Métricas en Vivo */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div className="bg-white border border-gray-200/90 rounded-2xl p-3.5 space-y-1 shadow-2xs">
@@ -3086,15 +3058,14 @@ export default function ExaminationsManagement({
                       return (
                         <div
                           key={cand.id || cand.deviceToken}
-                          className={`p-4 rounded-2xl border transition-all space-y-3 ${
-                            isLocked
+                          className={`p-4 rounded-2xl border transition-all space-y-3 ${isLocked
                               ? 'bg-red-50/60 border-red-300 shadow-sm'
                               : cand.securityViolationsCount > 0
-                              ? 'bg-amber-50/60 border-amber-300'
-                              : isCandidateSubmitted
-                              ? 'bg-blue-50/60 border-blue-300'
-                              : 'bg-white border-gray-200/90 shadow-2xs'
-                          }`}
+                                ? 'bg-amber-50/60 border-amber-300'
+                                : isCandidateSubmitted
+                                  ? 'bg-blue-50/60 border-blue-300'
+                                  : 'bg-white border-gray-200/90 shadow-2xs'
+                            }`}
                         >
                           {/* Fila Superior: Nombre y Estado */}
                           <div className="flex items-start justify-between gap-2">
@@ -3151,19 +3122,17 @@ export default function ExaminationsManagement({
                                   Progreso: <strong className="text-gray-900 font-bold">{answeredQ}</strong> de {totalQ > 0 ? totalQ : '?'} preguntas
                                 </span>
                                 {typeof cand.remainingSec === 'number' && (
-                                  <span className={`font-mono font-bold flex items-center gap-1 ${
-                                    cand.remainingSec <= 300 ? 'text-[#BE1622] animate-pulse' : 'text-amber-700'
-                                  }`}>
+                                  <span className={`font-mono font-bold flex items-center gap-1 ${cand.remainingSec <= 300 ? 'text-[#BE1622] animate-pulse' : 'text-amber-700'
+                                    }`}>
                                     <Clock className="w-3 h-3" />
                                     {timeString}
                                   </span>
                                 )}
                               </div>
                               <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
-                                <div 
-                                  className={`h-full transition-all duration-300 ${
-                                    isLocked ? 'bg-[#BE1622]' : progressPct === 100 ? 'bg-[#2D2E83]' : 'bg-emerald-500'
-                                  }`}
+                                <div
+                                  className={`h-full transition-all duration-300 ${isLocked ? 'bg-[#BE1622]' : progressPct === 100 ? 'bg-[#2D2E83]' : 'bg-emerald-500'
+                                    }`}
                                   style={{ width: `${progressPct}%` }}
                                 />
                               </div>

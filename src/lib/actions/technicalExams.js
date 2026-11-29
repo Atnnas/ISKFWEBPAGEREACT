@@ -23,6 +23,67 @@ import { getNextRank, compareStudentsForExam, isSameRank, findSyllabusForStudent
 import { getExamCostConfig } from './examCosts';
 import { getMinPassingScore, extractBulletText } from '../utils/gradeConfigHelper';
 
+// =========================================================================
+// ⚡ CACHÉ EN MEMORIA DE ALTO RENDIMIENTO (TTL) PARA TATAMI EN VIVO
+// Evita consultas repetitivas de temarios, configuraciones y dojos a MongoDB
+// =========================================================================
+const MEMORY_CACHE = {
+  gradeConfig: { data: null, expiresAt: 0 },
+  syllabi: { data: null, expiresAt: 0 },
+  dojos: new Map(), // dojoId -> { data, expiresAt }
+  callsMeta: new Map(), // callId -> { data, expiresAt }
+};
+
+const getCachedGradeConfig = async () => {
+  const now = Date.now();
+  if (MEMORY_CACHE.gradeConfig.data && MEMORY_CACHE.gradeConfig.expiresAt > now) {
+    return MEMORY_CACHE.gradeConfig.data;
+  }
+  const doc = await ExamGradeConfig.findOne().lean();
+  MEMORY_CACHE.gradeConfig = { data: doc, expiresAt: now + 60000 }; // 60s TTL
+  return doc;
+};
+
+const getCachedAllSyllabi = async () => {
+  const now = Date.now();
+  if (MEMORY_CACHE.syllabi.data && MEMORY_CACHE.syllabi.expiresAt > now) {
+    return MEMORY_CACHE.syllabi.data;
+  }
+  const rawDbSyllabi = await ExamSyllabus.find({ isActive: { $ne: false } }).sort({ sortOrder: 1, name: 1 }).lean();
+  MEMORY_CACHE.syllabi = { data: rawDbSyllabi, expiresAt: now + 60000 }; // 60s TTL
+  return rawDbSyllabi;
+};
+
+const getCachedCallMeta = async (callId) => {
+  if (!callId || !mongoose.Types.ObjectId.isValid(callId)) return null;
+  const now = Date.now();
+  const cId = String(callId);
+  const existing = MEMORY_CACHE.callsMeta.get(cId);
+  if (existing && existing.expiresAt > now) {
+    return existing.data;
+  }
+  const doc = await TechnicalExamCall.findById(callId).select('status evaluators title isUnlocked dojoId dojoName syllabusSnapshots aspirants schedules').lean();
+  if (doc) {
+    MEMORY_CACHE.callsMeta.set(cId, { data: doc, expiresAt: now + 15000 }); // 15s TTL
+  }
+  return doc;
+};
+
+const getCachedDojo = async (dojoId) => {
+  if (!dojoId || !mongoose.Types.ObjectId.isValid(dojoId)) return null;
+  const now = Date.now();
+  const dId = String(dojoId);
+  const existing = MEMORY_CACHE.dojos.get(dId);
+  if (existing && existing.expiresAt > now) {
+    return existing.data;
+  }
+  const doc = await Dojo.findById(dojoId).lean();
+  if (doc) {
+    MEMORY_CACHE.dojos.set(dId, { data: doc, expiresAt: now + 120000 }); // 2 min TTL
+  }
+  return doc;
+};
+
 /**
  * Obtener evaluaciones técnicas de un dojo específico (para Padrón y Tatami)
  * Si se especifica evaluatorEmail, filtra únicamente las notas de ese Sensei.
@@ -2398,7 +2459,7 @@ export async function saveEvaluatorAtomicGrade({
 
     // 2. Si se proporciona callId, verificar que la convocatoria no esté cerrada ni sea modificada indebidamente
     if (callId && mongoose.Types.ObjectId.isValid(callId)) {
-      const callRecord = await TechnicalExamCall.findById(callId).select('status evaluators').lean();
+      const callRecord = await getCachedCallMeta(callId);
       if (callRecord && callRecord.status === 'cerrado') {
         return {
           success: false,
@@ -2623,7 +2684,7 @@ export async function saveEvaluatorAtomicGrade({
 
     let minPassingScore = 70;
     try {
-      const gConf = await ExamGradeConfig.findOne().lean();
+      const gConf = await getCachedGradeConfig();
       minPassingScore = getMinPassingScore(student.targetRank || student.currentRank, gConf);
     } catch {
       minPassingScore = 70;
@@ -2753,7 +2814,7 @@ export async function getTribunalProgressForCall(params) {
       return { success: false, error: 'Convocatoria no encontrada.' };
     }
 
-    const dojo = call.dojoId ? await Dojo.findById(call.dojoId).lean() : null;
+    const dojo = call.dojoId ? await getCachedDojo(call.dojoId) : null;
     const dojoLogo = dojo?.logo || '/images/dojos/default_logo.jpg';
     const dojoName = dojo?.name || call.dojoName || 'Dojo ISKF';
 
@@ -2821,7 +2882,7 @@ export async function getTribunalProgressForCall(params) {
     if (expectedKata === 0) expectedKata = 1;
     if (expectedKumite === 0) expectedKumite = 1;
     const totalExpectedTechniques = expectedKihon + expectedKata + expectedKumite;
-    const gradeConfigDoc = await ExamGradeConfig.findOne().lean();
+    const gradeConfigDoc = await getCachedGradeConfig();
 
     const progressByEvaluator = await Promise.all(configuredEvaluators.map(async (ev) => {
       const cleanEmail = String(ev.email || '').trim().toLowerCase();
@@ -3107,7 +3168,7 @@ export async function getTribunalProgressForCall(params) {
       }))
     }));
 
-    const rawDbSyllabi = await ExamSyllabus.find({ isActive: { $ne: false } }).sort({ sortOrder: 1, name: 1 }).lean();
+    const rawDbSyllabi = await getCachedAllSyllabi();
     const cleanAllDbSyllabi = rawDbSyllabi.map(s => ({
       _id: String(s._id || s.id || ''),
       id: String(s.id || s._id || ''),

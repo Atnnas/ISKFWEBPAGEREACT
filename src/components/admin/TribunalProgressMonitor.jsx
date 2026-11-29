@@ -2043,17 +2043,35 @@ export default function TribunalProgressMonitor({
     }
   }, [callId]);
 
-  // Carga inicial y sondeo periódico cada 4 segundos para mantener sincronización en vivo
+  // Carga inicial y sondeo periódico cada 4.5 segundos para mantener sincronización en vivo
   useEffect(() => {
     fetchProgress(false);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        // Refresco inmediato al volver a enfocar la pestaña del monitor
+        fetchProgress(true);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     const interval = setInterval(() => {
       // Optimización de rendimiento y batería: pausar si la pestaña está en segundo plano
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
       }
       fetchProgress(true);
-    }, 4000);
-    return () => clearInterval(interval);
+    }, 4500);
+
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
   }, [fetchProgress]);
 
   // Copiar enlace individual al portapapeles
