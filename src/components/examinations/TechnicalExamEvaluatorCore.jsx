@@ -400,7 +400,7 @@ export default function TechnicalExamEvaluatorCore({
       if (typeof parsed !== 'object' || parsed === null) return null;
       return {
         selectedTandaIndex: typeof parsed.selectedTandaIndex === 'number' && Number.isInteger(parsed.selectedTandaIndex) ? parsed.selectedTandaIndex : 0,
-        selectedPhase: ['kihon', 'kata', 'kumite', 'aspectos'].includes(parsed.selectedPhase) ? parsed.selectedPhase : 'kihon',
+        selectedPhase: ['kihon', 'kumite', 'kata'].includes(parsed.selectedPhase) ? parsed.selectedPhase : 'kihon',
         selectedTechniqueIndex: typeof parsed.selectedTechniqueIndex === 'number' && Number.isInteger(parsed.selectedTechniqueIndex) ? parsed.selectedTechniqueIndex : 0,
         lastUpdated: typeof parsed.lastUpdated === 'number' ? parsed.lastUpdated : null
       };
@@ -772,26 +772,8 @@ export default function TechnicalExamEvaluatorCore({
     return orderedList;
   }, [activeTanda, liveStudents, tandas]);
 
-  // Verificar si hay aspectos generales de Sección 2 (Físicos, Mentales, DO) marcados para evaluar en examen
-  const hasEvaluableAspects = useMemo(() => {
-    const relevantSyllabi = tandaStudents.map(st => getStudentSyllabus(st)).filter(Boolean);
-    const pool = relevantSyllabi.length > 0 ? relevantSyllabi : (syllabi.length > 0 ? syllabi : []);
-    return pool.some(syl => (syl.technicalAspects || []).some(asp => {
-      const cat = (asp.category || '').toLowerCase();
-      // Tsuki, Uke, Dachi, Geri se evalúan en Kihon; Kata y Kumite tienen sus fases dedicadas
-      if (['tsuki', 'uke', 'dachi', 'geri', 'kata', 'kumite'].includes(cat)) return false;
-      const isSec2 = ['physical', 'mental', 'do'].includes(cat);
-      return (asp.points || []).some(p => {
-        if (!p) return false;
-        if (!isSec2) return true;
-        if (typeof p === 'object') return Boolean(p.isEvaluable || p.evaluableInExam || p.evaluable);
-        return false;
-      });
-    }));
-  }, [tandaStudents, getStudentSyllabus, syllabi]);
-
-  // Fase efectiva considerando si hay o no aspectos evaluables
-  const effectivePhase = (selectedPhase === 'aspectos' && !hasEvaluableAspects) ? 'kihon' : selectedPhase;
+  // Fase oficial de evaluación ISKF (estrictamente Kihon, Kumite y Kata)
+  const effectivePhase = ['kihon', 'kumite', 'kata'].includes(selectedPhase) ? selectedPhase : 'kihon';
 
   // Obtener la secuencia exacta de técnicas oficiales para cada estudiante según su propio temario
   const getStudentTechniques = useCallback((student, phase = effectivePhase) => {
@@ -1487,10 +1469,10 @@ export default function TechnicalExamEvaluatorCore({
     handleUpdateStudentNotes(student, formatted, phase);
   };
 
-  // Fases disponibles dinámicamente según el orden oficial ISKF (1. Kihon, 2. Kumite, 3. Kata)
+  // Fases oficiales ISKF (1. Kihon, 2. Kumite, 3. Kata)
   const availablePhaseKeys = useMemo(() => {
-    return ['kihon', 'kumite', 'kata', ...(hasEvaluableAspects ? ['aspectos'] : [])];
-  }, [hasEvaluableAspects]);
+    return ['kihon', 'kumite', 'kata'];
+  }, []);
 
   // Validar si todos los karatecas en tatami tienen todas sus estrellas asignadas (> 0) en sus técnicas activas
   const validateCurrentTechniqueComplete = useCallback(() => {
@@ -2704,8 +2686,7 @@ export default function TechnicalExamEvaluatorCore({
             {[
               { key: 'kihon', label: '1. KIHON' },
               { key: 'kumite', label: '2. KUMITE' },
-              { key: 'kata', label: '3. KATA' },
-              ...(hasEvaluableAspects ? [{ key: 'aspectos', label: '4. ASPECTOS' }] : [])
+              { key: 'kata', label: '3. KATA' }
             ].map(phase => {
               const isSelected = effectivePhase === phase.key;
               return (
@@ -2883,9 +2864,8 @@ export default function TechnicalExamEvaluatorCore({
 
         const phaseList = [
           { key: 'kihon', label: 'Kihon', desc: 'Técnicas Básicas' },
-          ...kataPhaseItems,
           { key: 'kumite', label: 'Kumite', desc: 'Combate' },
-          ...(hasEvaluableAspects ? [{ key: 'aspectos', label: 'Aspectos', desc: 'Generales' }] : []),
+          ...kataPhaseItems,
           { key: 'promedio_final', label: 'Promedio Final', desc: 'Exclusivo Sensei Roy', isRoyOnly: true }
         ];
 
