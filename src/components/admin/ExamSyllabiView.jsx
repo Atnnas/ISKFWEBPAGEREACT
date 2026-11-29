@@ -40,7 +40,7 @@ import {
   deleteExamSyllabus,
   updateSyllabusTechnicalAspects
 } from '../../lib/actions/syllabi';
-import { DEFAULT_TECHNICAL_ASPECTS } from '../../lib/constants/technicalAspects';
+import { DEFAULT_TECHNICAL_ASPECTS, DEFAULT_KATA_WKF_POINTS, DEFAULT_KUMITE_POINTS } from '../../lib/constants/technicalAspects';
 import {
   ASPECT_ICONS,
   KYU_DEFINITIONS,
@@ -334,13 +334,36 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     if (!Array.isArray(existingAspects) || existingAspects.length === 0) {
       return sortAspectsByCanonicalOrder(JSON.parse(JSON.stringify(DEFAULT_TECHNICAL_ASPECTS)));
     }
-    return sortAspectsByCanonicalOrder(JSON.parse(JSON.stringify(existingAspects)));
+    const cloned = JSON.parse(JSON.stringify(existingAspects));
+
+    // Si el temario no tiene kata o sus puntos están vacíos, incorporar los 10 criterios oficiales WKF
+    const kataAspectIdx = cloned.findIndex(a => (a.category || a.id || '').toLowerCase().includes('kata'));
+    if (kataAspectIdx === -1) {
+      const defKata = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kata');
+      if (defKata) cloned.push(JSON.parse(JSON.stringify(defKata)));
+    } else if (!Array.isArray(cloned[kataAspectIdx].points) || cloned[kataAspectIdx].points.length === 0) {
+      cloned[kataAspectIdx].points = JSON.parse(JSON.stringify(DEFAULT_KATA_WKF_POINTS));
+    }
+
+    // Si el temario no tiene kumite o sus puntos están vacíos, incorporar los criterios oficiales de kumite
+    const kumiteAspectIdx = cloned.findIndex(a => (a.category || a.id || '').toLowerCase().includes('kumite'));
+    if (kumiteAspectIdx === -1) {
+      const defKumite = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kumite');
+      if (defKumite) cloned.push(JSON.parse(JSON.stringify(defKumite)));
+    } else if (!Array.isArray(cloned[kumiteAspectIdx].points) || cloned[kumiteAspectIdx].points.length === 0) {
+      cloned[kumiteAspectIdx].points = JSON.parse(JSON.stringify(DEFAULT_KUMITE_POINTS));
+    }
+
+    return sortAspectsByCanonicalOrder(cloned);
   };
 
   // Aspectos técnicos en memoria para edición
   const [aspectsState, setAspectsState] = useState(() => {
     return selectedAspectSyllabus ? mergeAspectsWithDefaults(selectedAspectSyllabus.technicalAspects) : [];
   });
+
+  // Filtro de apartado dentro de la pestaña de criterios (Kihon, Kata WKF, Kumite)
+  const [aspectsPhaseFilter, setAspectsPhaseFilter] = useState('all');
 
   // Mantener sincronizado al cambiar el temario seleccionado en la pestaña de aspectos
   useEffect(() => {
@@ -351,12 +374,14 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     }
   }, [selectedAspectSyllabus]);
 
-  // Estado para tarjetas de aspectos técnicos abiertas/cerradas (Kihon abierto por defecto para visualización inmediata)
+  // Estado para tarjetas de aspectos técnicos abiertas/cerradas (Kihon, Kata y Kumite abiertos por defecto para visualización inmediata)
   const [openAspectCards, setOpenAspectCards] = useState({
     'aspect-piernas': true,
     'aspect-tronco': true,
     'aspect-brazos': true,
-    'aspect-estado-fisico-mental': true
+    'aspect-estado-fisico-mental': true,
+    'aspect-kata': true,
+    'aspect-kumite': true
   });
 
   const toggleAspectCard = (aspectId) => {
@@ -387,6 +412,20 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
       ].includes(a.category))
     );
   }, [aspectsState]);
+
+  const filteredSection1Aspects = useMemo(() => {
+    if (aspectsPhaseFilter === 'all') return section1Aspects;
+    if (aspectsPhaseFilter === 'kihon') {
+      return section1Aspects.filter(a => ['piernas', 'tronco', 'brazos', 'estado_fisico_mental', 'dachi', 'tsuki', 'uke', 'geri'].includes(a.category));
+    }
+    if (aspectsPhaseFilter === 'kata') {
+      return section1Aspects.filter(a => (a.category || a.id || '').toLowerCase().includes('kata'));
+    }
+    if (aspectsPhaseFilter === 'kumite') {
+      return section1Aspects.filter(a => (a.category || a.id || '').toLowerCase().includes('kumite'));
+    }
+    return section1Aspects;
+  }, [section1Aspects, aspectsPhaseFilter]);
 
   const section2Aspects = useMemo(() => {
     return sortAspectsByCanonicalOrder(
@@ -1738,13 +1777,41 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                         {allSection1Open ? 'Cerrar todas' : 'Abrir todas'}
                       </button>
                       <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md">
-                        {section1Aspects.length} Bloques
+                        {filteredSection1Aspects.length} Bloques
                       </span>
                     </div>
                   </div>
 
+                  {/* Sub-apartados para establecer y revisar criterios por fase */}
+                  <div className="flex items-center gap-1.5 flex-wrap pb-2 border-b border-slate-100">
+                    <span className="text-[11px] font-bold text-slate-500 mr-1 flex items-center gap-1">
+                      <Filter className="w-3.5 h-3.5 text-[#2D2E83]" />
+                      <span>Apartado:</span>
+                    </span>
+                    {[
+                      { key: 'all', label: 'Ver Todos', count: section1Aspects.length, icon: '🌟' },
+                      { key: 'kihon', label: '1. Kihon (4 Pilares)', count: section1Aspects.filter(a => ['piernas', 'tronco', 'brazos', 'estado_fisico_mental'].includes(a.category)).length, icon: '🥋' },
+                      { key: 'kata', label: '2. Kata (10 WKF)', count: section1Aspects.filter(a => (a.category || '').includes('kata')).length, icon: '📜' },
+                      { key: 'kumite', label: '3. Kumite', count: section1Aspects.filter(a => (a.category || '').includes('kumite')).length, icon: '⚔️' }
+                    ].map(pill => (
+                      <button
+                        key={pill.key}
+                        type="button"
+                        onClick={() => setAspectsPhaseFilter(pill.key)}
+                        className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all border cursor-pointer flex items-center gap-1.5 ${
+                          aspectsPhaseFilter === pill.key
+                            ? 'bg-[#2D2E83] text-white border-[#2D2E83] shadow-xs'
+                            : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+                        }`}
+                      >
+                        <span>{pill.icon}</span>
+                        <span>{pill.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="space-y-3">
-                    {section1Aspects.map(aspect => {
+                    {filteredSection1Aspects.map(aspect => {
                       const isOpen = Boolean(openAspectCards[aspect.id]);
                       const icon = ASPECT_ICONS[aspect.category] || '🥋';
                       const pointsCount = (aspect.points || []).length;
@@ -1801,7 +1868,9 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                           {isOpen && availableTechs.length > 0 && (
                             <div className="flex items-center gap-1.5 flex-wrap px-2 py-1.5 bg-indigo-50/60 rounded-lg border border-indigo-100 text-xs">
                               <span className="font-bold text-[#2D2E83] flex items-center gap-1">
-                                🥋 Kihones asociados de este grado:
+                                {aspect.category === 'kata' ? '📜 Katas evaluados en este grado:' :
+                                 aspect.category === 'kumite' ? '⚔️ Modalidades de Kumite de este grado:' :
+                                 '🥋 Kihones asociados de este grado:'}
                               </span>
                               {availableTechs.map(t => (
                                 <span key={t.id || t.name} className="px-2 py-0.5 rounded-md font-bold text-[11px] bg-white text-[#2D2E83] border border-indigo-200 shadow-2xs">

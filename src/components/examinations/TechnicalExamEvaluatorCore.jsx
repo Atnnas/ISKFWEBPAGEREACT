@@ -37,7 +37,7 @@ import { saveEvaluatorAtomicGrade, getCallSchedulesLatest, getEvaluatorGradesFor
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
 import { getMinPassingScore } from '../../lib/utils/gradeConfigHelper';
 import { updateStudent } from '../../lib/actions/students';
-import { DEFAULT_TECHNICAL_ASPECTS } from '../../lib/constants/technicalAspects';
+import { DEFAULT_TECHNICAL_ASPECTS, DEFAULT_KATA_WKF_POINTS, DEFAULT_KUMITE_POINTS } from '../../lib/constants/technicalAspects';
 import { KYU_OPTIONS, getBeltBadgeClass, compareStudentsForExam, getRankSortOrder, findSyllabusForStudent } from '../../lib/constants/kyuRanks';
 import TribunalProgressMonitor from '../admin/TribunalProgressMonitor';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
@@ -910,24 +910,78 @@ export default function TechnicalExamEvaluatorCore({
       ];
     }
 
-    // 2. Fase de Kata
+    // 2. Fase de Kata (10 Criterios Oficiales WKF de la Federación Mundial de Karate)
     if (phase === 'kata') {
       const kataAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('kata'));
-      if (kataAspect && Array.isArray(kataAspect.points)) {
-        return kataAspect.points.map((p, pIdx) => parseAspectPoint(p, pIdx, 'kata')).filter(Boolean);
-      }
-      const defaultKata = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kata');
-      return (defaultKata?.points || []).map((p, pIdx) => parseAspectPoint(p, pIdx, 'kata')).filter(Boolean);
+      const rawPoints = (kataAspect && Array.isArray(kataAspect.points) && kataAspect.points.length > 0)
+        ? kataAspect.points
+        : DEFAULT_KATA_WKF_POINTS;
+
+      const KATA_ICONS = ['🦵', '🥋', '🔄', '⏱️', '🫁', '🎯', '📜', '💪', '⚡', '⚖️'];
+
+      return rawPoints.map((p, pIdx) => {
+        const rawText = typeof p === 'object' && p !== null ? (p.text || p.point || p.rawText || '') : String(p || '');
+        if (!rawText.trim()) return null;
+
+        let short = rawText;
+        if (rawText.includes('(')) {
+          short = rawText.split('(')[0].trim();
+        } else if (rawText.includes(':')) {
+          short = rawText.split(':')[0].trim();
+        }
+
+        const icon = KATA_ICONS[pIdx % KATA_ICONS.length] || '📜';
+
+        return {
+          key: `kata_${pIdx}`,
+          category: 'kata',
+          categoryTitle: 'Kata WKF',
+          categoryIcon: icon,
+          categoryBadge: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+          pointIndex: pIdx,
+          label: rawText,
+          short: `${icon} ${short}`,
+          desc: rawText,
+          rawText
+        };
+      }).filter(Boolean);
     }
 
-    // 3. Fase de Kumite
+    // 3. Fase de Kumite (Criterios Oficiales de Combate Tradicional ISKF)
     if (phase === 'kumite') {
       const kumiteAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('kumite'));
-      if (kumiteAspect && Array.isArray(kumiteAspect.points)) {
-        return kumiteAspect.points.map((p, pIdx) => parseAspectPoint(p, pIdx, 'kumite')).filter(Boolean);
-      }
-      const defaultKumite = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kumite');
-      return (defaultKumite?.points || []).map((p, pIdx) => parseAspectPoint(p, pIdx, 'kumite')).filter(Boolean);
+      const rawPoints = (kumiteAspect && Array.isArray(kumiteAspect.points) && kumiteAspect.points.length > 0)
+        ? kumiteAspect.points
+        : DEFAULT_KUMITE_POINTS;
+
+      const KUMITE_ICONS = ['📏', '🛡️', '⏱️', '🛑', '🎯', '⚔️', '💥', '👁️'];
+
+      return rawPoints.map((p, pIdx) => {
+        const rawText = typeof p === 'object' && p !== null ? (p.text || p.point || p.rawText || '') : String(p || '');
+        if (!rawText.trim()) return null;
+
+        let short = rawText;
+        if (rawText.includes('(')) {
+          short = rawText.split('(')[0].trim();
+        } else if (rawText.includes(':')) {
+          short = rawText.split(':')[0].trim();
+        }
+
+        const icon = KUMITE_ICONS[pIdx % KUMITE_ICONS.length] || '⚔️';
+
+        return {
+          key: `kumite_${pIdx}`,
+          category: 'kumite',
+          categoryTitle: 'Kumite',
+          categoryIcon: icon,
+          categoryBadge: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+          pointIndex: pIdx,
+          label: rawText,
+          short: `${icon} ${short}`,
+          desc: rawText,
+          rawText
+        };
+      }).filter(Boolean);
     }
 
     // 4. Fase de Kihon: Cada aspecto registrado en la base de datos ordenado por Piernas, Tronco, Brazos y Físico/Mental
@@ -2181,11 +2235,19 @@ export default function TechnicalExamEvaluatorCore({
                     <span className="font-bold flex items-center gap-1.5">
                       <Star className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
                       <span>
-                        Rúbrica Oficial ISKF: Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al observar detalles en cada criterio técnico por atleta.
+                        {effectivePhase === 'kata'
+                          ? 'Rúbrica Oficial de Kata (WKF - 10 Criterios): Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al observar detalles técnicos por atleta.'
+                          : effectivePhase === 'kumite'
+                            ? 'Rúbrica Oficial de Kumite: Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al observar detalles de combate por atleta.'
+                            : 'Rúbrica Oficial ISKF: Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al observar detalles en cada criterio técnico por atleta.'}
                       </span>
                     </span>
                     <span className="text-[11px] text-amber-300/80 font-mono">
-                      Guía activa: {groupActiveTech?.name}
+                      {effectivePhase === 'kata'
+                        ? `Kata activo: ${groupActiveTech?.name || 'Kata Oficial'}`
+                        : effectivePhase === 'kumite'
+                          ? `Modalidad activa: ${groupActiveTech?.name || 'Kumite Oficial'}`
+                          : `Guía activa: ${groupActiveTech?.name || 'Kihon Oficial'}`}
                     </span>
                   </div>
 
@@ -2225,6 +2287,42 @@ export default function TechnicalExamEvaluatorCore({
                           </button>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {/* Barra informativa para Kata WKF */}
+                  {effectivePhase === 'kata' && (
+                    <div className="flex items-center justify-between gap-2 p-2 bg-slate-900 border border-purple-500/30 rounded-xl flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1">
+                          <span>📜</span>
+                          <span>Reglamentación Oficial WKF (10 Criterios de Kata)</span>
+                        </span>
+                        <span className="text-xs text-slate-400 hidden sm:inline">
+                          Dachis • Técnicas • Transiciones • Timing • Respiración • Kime • Conformidad • Fuerza • Velocidad • Equilibrio
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-purple-300/80 font-bold bg-slate-950 px-2 py-0.5 rounded border border-purple-500/20">
+                        {displayedCriteria.length} Criterios WKF
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Barra informativa para Kumite */}
+                  {effectivePhase === 'kumite' && (
+                    <div className="flex items-center justify-between gap-2 p-2 bg-slate-900 border border-rose-500/30 rounded-xl flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center gap-1">
+                          <span>⚔️</span>
+                          <span>Criterios Oficiales de Combate (Kumite Tradicional ISKF)</span>
+                        </span>
+                        <span className="text-xs text-slate-400 hidden sm:inline">
+                          Distancia • Guardia • Timing • Control • Precisión • Bloqueo • Kime/Kiai • Zanshin
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-rose-300/80 font-bold bg-slate-950 px-2 py-0.5 rounded border border-rose-500/20">
+                        {displayedCriteria.length} Criterios
+                      </span>
                     </div>
                   )}
 
