@@ -186,8 +186,12 @@ export function getMartialCriterionWeight(criterion) {
   const cat = String(criterion.category || '').toLowerCase();
   const text = `${criterion.label || ''} ${criterion.desc || ''} ${criterion.rawText || ''} ${criterion.short || ''}`.toLowerCase();
 
-  // 1. Dachi Waza / Postura y Base (Prioridad 1: peso 10)
+  // 1. Piernas / Dachi Waza / Postura y Base (Prioridad 1: peso 10)
   if (
+    key.startsWith('piernas') ||
+    key.includes('piernas') ||
+    cat === 'piernas' ||
+    text.includes('piernas') ||
     key.startsWith('dachi') ||
     key.includes('dachi') ||
     cat === 'dachi' ||
@@ -207,8 +211,27 @@ export function getMartialCriterionWeight(criterion) {
     return 10;
   }
 
-  // 2. Bloqueos / Uke Waza (Prioridad 2: peso 20)
+  // 2. Tronco / Alineación y Rotación de Cadera (Prioridad 2: peso 20)
   if (
+    key.startsWith('tronco') ||
+    key.includes('tronco') ||
+    cat === 'tronco' ||
+    text.includes('tronco') ||
+    text.includes('cadera') ||
+    text.includes('hanmi') ||
+    text.includes('shomen') ||
+    text.includes('eje vertical') ||
+    text.includes('hombros')
+  ) {
+    return 20;
+  }
+
+  // 3. Brazos / Bloqueos y Ataques de Puño / Patadas (Prioridad 3: peso 30)
+  if (
+    key.startsWith('brazos') ||
+    key.includes('brazos') ||
+    cat === 'brazos' ||
+    text.includes('brazos') ||
     key.startsWith('uke') ||
     key.includes('uke') ||
     cat === 'uke' ||
@@ -216,13 +239,7 @@ export function getMartialCriterionWeight(criterion) {
     text.includes('barai') ||
     text.includes('bloqueo') ||
     text.includes('angulación') ||
-    text.includes('angulacion')
-  ) {
-    return 20;
-  }
-
-  // 3. Tsuki Waza y Geri Waza (Prioridad 3: peso 30)
-  if (
+    text.includes('angulacion') ||
     key.startsWith('tsuki') ||
     key.includes('tsuki') ||
     key.includes('zuki') ||
@@ -234,12 +251,7 @@ export function getMartialCriterionWeight(criterion) {
     text.includes('chudan') ||
     text.includes('jodan') ||
     text.includes('hikite') ||
-    text.includes('trayectoria directa')
-  ) {
-    return 30;
-  }
-
-  if (
+    text.includes('trayectoria directa') ||
     key.startsWith('geri') ||
     key.includes('geri') ||
     cat === 'geri' ||
@@ -250,8 +262,12 @@ export function getMartialCriterionWeight(criterion) {
     return 30;
   }
 
-  // 4. Kiai, Kime, Zanshin, Chakugan / Mirada (Prioridad 4: peso 40)
+  // 4. Estado Físico y Mental / Kiai, Kime, Zanshin, Chakugan / Mirada (Prioridad 4: peso 40)
   if (
+    key.startsWith('estado') ||
+    cat === 'estado_fisico_mental' ||
+    text.includes('estado físico') ||
+    text.includes('estado fisico') ||
     text.includes('kiai') ||
     text.includes('kime') ||
     text.includes('zanshin') ||

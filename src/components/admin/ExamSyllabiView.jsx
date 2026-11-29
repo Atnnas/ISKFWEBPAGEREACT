@@ -293,17 +293,23 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     return findSyllabusForRank(selectedRankFilter) || syllabi[0] || null;
   }, [selectedRankFilter, findSyllabusForRank, syllabi]);
 
-  // Orden canónico estricto de categorías para todos los grados: DACHI WAZA SIEMPRE DE PRIMERO
+  // Orden canónico estricto de categorías para todos los grados:
+  // KIHON: Piernas, Tronco, Brazos, Estado Físico y Mental -> luego Kata, Kumite y DO
   const CANONICAL_ASPECT_CATEGORIES = [
-    'dachi',    // 1° Dachi Waza (Postura y Base)
-    'tsuki',    // 2° Tsuki Waza (Puños)
-    'uke',      // 3° Uke Waza (Bloqueos)
-    'geri',     // 4° Geri Waza (Patadas)
-    'kata',     // 5° Kata
-    'kumite',   // 6° Kumite
-    'physical', // 7° Capacidades Físicas
-    'mental',   // 8° Capacidades Mentales
-    'do'        // 9° DO
+    'piernas',              // 1° Piernas (Bases y Desplazamientos)
+    'tronco',               // 2° Tronco (Alineación y Cadera)
+    'brazos',               // 3° Brazos (Defensas y Ataques)
+    'estado_fisico_mental', // 4° Estado Físico y Mental
+    'kata',                 // 5° Kata
+    'kumite',               // 6° Kumite
+    'do',                   // 7° DO (Camino y Protocolo Marcial)
+    // Compatibilidad legada:
+    'dachi',
+    'tsuki',
+    'uke',
+    'geri',
+    'physical',
+    'mental'
   ];
 
   const sortAspectsByCanonicalOrder = (aspects = []) => {
@@ -317,7 +323,7 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     });
   };
 
-  // Respetar estrictamente los aspectos técnicos asegurando orden canónico (Dachi primero)
+  // Respetar estrictamente los aspectos técnicos asegurando orden canónico
   const mergeAspectsWithDefaults = (existingAspects) => {
     if (!Array.isArray(existingAspects) || existingAspects.length === 0) {
       return sortAspectsByCanonicalOrder(JSON.parse(JSON.stringify(DEFAULT_TECHNICAL_ASPECTS)));
@@ -363,13 +369,17 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
 
   const section1Aspects = useMemo(() => {
     return sortAspectsByCanonicalOrder(
-      aspectsState.filter(a => ['dachi', 'tsuki', 'uke', 'geri', 'kata', 'kumite'].includes(a.category))
+      aspectsState.filter(a => [
+        'piernas', 'tronco', 'brazos', 'estado_fisico_mental',
+        'kata', 'kumite',
+        'dachi', 'tsuki', 'uke', 'geri'
+      ].includes(a.category))
     );
   }, [aspectsState]);
 
   const section2Aspects = useMemo(() => {
     return sortAspectsByCanonicalOrder(
-      aspectsState.filter(a => ['physical', 'mental', 'do'].includes(a.category))
+      aspectsState.filter(a => ['do', 'physical', 'mental'].includes(a.category))
     );
   }, [aspectsState]);
 
@@ -505,7 +515,9 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
       ? newPointEvaluable[aspectId]
       : defaultEvaluable;
 
-    const appliesTo = Array.isArray(newPointAppliesTo[aspectId]) ? newPointAppliesTo[aspectId] : [];
+    const targetAspect = aspectsState.find(a => a.id === aspectId);
+    const isKihon = targetAspect && ['piernas', 'tronco', 'brazos', 'estado_fisico_mental'].includes(targetAspect.category);
+    const appliesTo = isKihon ? [] : (Array.isArray(newPointAppliesTo[aspectId]) ? newPointAppliesTo[aspectId] : []);
 
     const newAspects = aspectsState.map(a => {
       if (a.id === aspectId) {
@@ -1702,7 +1714,7 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                       )}
                       <button
                         type="button"
-                        onClick={() => handleToggleAllSection(['tsuki', 'uke', 'dachi', 'geri', 'kata', 'kumite'], !allSection1Open)}
+                        onClick={() => handleToggleAllSection(['piernas', 'tronco', 'brazos', 'estado_fisico_mental', 'kata', 'kumite', 'tsuki', 'uke', 'dachi', 'geri'], !allSection1Open)}
                         className="text-[11px] font-bold text-[#2D2E83] hover:text-[#BE1622] hover:underline cursor-pointer"
                       >
                         {allSection1Open ? 'Cerrar todas' : 'Abrir todas'}
@@ -1955,7 +1967,13 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                               </div>
 
                                               {/* Badge de técnicas a las que aplica */}
-                                              {availableTechs.length > 0 && (
+                                              {['piernas', 'tronco', 'brazos', 'estado_fisico_mental'].includes(aspect.category) ? (
+                                                <div className="ml-3.5 flex items-center gap-1">
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-900 border border-indigo-200">
+                                                    🥋 Aplica a todas las técnicas de Kihon
+                                                  </span>
+                                                </div>
+                                              ) : availableTechs.length > 0 && (
                                                 <div className="ml-3.5 flex items-center gap-1 flex-wrap">
                                                   {pointData.appliesTo && pointData.appliesTo.length > 0 && !pointData.appliesTo.includes('all') ? (
                                                     pointData.appliesTo.map(tName => (
@@ -2002,7 +2020,11 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                               {/* Input para agregar un nuevo parámetro a este aspecto */}
                               {canEdit && (
                                 <div className="pt-2 border-t border-slate-100 space-y-2">
-                                {availableTechs.length > 0 && (
+                                {['piernas', 'tronco', 'brazos', 'estado_fisico_mental'].includes(aspect.category) ? (
+                                  <div className="flex items-center gap-1.5 text-xs text-indigo-900 bg-indigo-50/80 px-2.5 py-1 rounded-lg border border-indigo-200/80">
+                                    <span className="text-[10px] font-bold">🥋 Este criterio aplicará automáticamente a todas las técnicas de Kihon</span>
+                                  </div>
+                                ) : availableTechs.length > 0 && (
                                   <div className="flex items-center gap-1.5 flex-wrap text-xs">
                                     <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Asignar nuevo criterio a:</span>
                                     <button

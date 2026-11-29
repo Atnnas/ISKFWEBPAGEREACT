@@ -2566,12 +2566,16 @@ export async function updateSyllabusTechnicalAspects(syllabusId, technicalAspect
 
     // Sanitización, límites de payload y tipado defensivo
     const cleanedAspects = technicalAspects.slice(0, 30).map((a, idx) => {
-      const rawCategory = sanitizeString(a.category, 30).toLowerCase() || 'tsuki';
+      const rawCategory = sanitizeString(a.category, 40).toLowerCase() || 'brazos';
       const isSec2 = ['physical', 'mental', 'do'].includes(rawCategory);
       
-      const safeCategory = ['tsuki', 'uke', 'dachi', 'geri', 'physical', 'mental', 'do', 'kata', 'kumite'].includes(rawCategory)
+      const safeCategory = [
+        'piernas', 'tronco', 'brazos', 'estado_fisico_mental',
+        'kata', 'kumite', 'do',
+        'tsuki', 'uke', 'dachi', 'geri', 'physical', 'mental'
+      ].includes(rawCategory)
         ? rawCategory
-        : 'tsuki';
+        : 'brazos';
 
       const safePoints = (Array.isArray(a.points) ? a.points : []).slice(0, 50).map(p => {
         if (!p) return null;

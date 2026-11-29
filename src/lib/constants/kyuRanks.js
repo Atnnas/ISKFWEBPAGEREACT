@@ -4,15 +4,21 @@
  */
 
 export const ASPECT_ICONS = {
+  // Nueva clasificación biomecánica de Kihon ISKF
+  piernas: '🦵',
+  tronco: '🥋',
+  brazos: '👊',
+  estado_fisico_mental: '🧠',
+  kata: '📜',
+  kumite: '⚔️',
+  do: '⛩️',
+  // Compatibilidad con registros legados
   tsuki: '👊',
   uke: '🛡️',
   dachi: '🦵',
   geri: '🦶',
-  kata: '📜',
-  kumite: '⚔️',
   physical: '⚡',
-  mental: '🧠',
-  do: '🥋'
+  mental: '🧠'
 };
 
 export const KYU_DEFINITIONS = [

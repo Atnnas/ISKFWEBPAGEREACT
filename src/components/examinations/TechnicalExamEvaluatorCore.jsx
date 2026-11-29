@@ -818,6 +818,13 @@ export default function TechnicalExamEvaluatorCore({
     const syl = getStudentSyllabus(student);
     const sylAspects = Array.isArray(syl?.technicalAspects) ? syl.technicalAspects : [];
 
+    // Nueva clasificación biomecánica de Kihon ISKF (Piernas, Tronco, Brazos, Estado Físico y Mental)
+    const piernasAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'piernas' || (a.category || a.id || '').toLowerCase().includes('piernas'));
+    const troncoAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'tronco' || (a.category || a.id || '').toLowerCase().includes('tronco'));
+    const brazosAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'brazos' || (a.category || a.id || '').toLowerCase().includes('brazos'));
+    const estadoFisicoMentalAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase() === 'estado_fisico_mental' || (a.category || a.id || '').toLowerCase().includes('estado_fisico_mental'));
+
+    // Aspectos legados para compatibilidad
     const tsukiAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('tsuki'));
     const ukeAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('uke'));
     const dachiAspect = sylAspects.find(a => (a.category || a.id || '').toLowerCase().includes('dachi'));
@@ -836,14 +843,14 @@ export default function TechnicalExamEvaluatorCore({
       );
 
       if (matchedAsp && Array.isArray(matchedAsp.points) && matchedAsp.points.length > 0) {
-        const isSec2 = ['physical', 'mental', 'do'].includes((matchedAsp.category || '').toLowerCase());
+        const isSec2 = ['physical', 'mental', 'do', 'estado_fisico_mental'].includes((matchedAsp.category || '').toLowerCase());
         const points = matchedAsp.points.map((p, pIdx) => parseAspectPoint(p, pIdx, matchedAsp.category || 'asp', isSec2)).filter(Boolean);
         if (points.length > 0) return points;
       }
 
       // Fallback combinando físico, mental y do si no hay bloque exacto (sólo evaluables)
       const fallbackPoints = [];
-      [physicalAspect, mentalAspect, doAspect].filter(Boolean).forEach(asp => {
+      [estadoFisicoMentalAspect, physicalAspect, mentalAspect, doAspect].filter(Boolean).forEach(asp => {
         (asp.points || []).forEach((p, pIdx) => {
           const parsed = parseAspectPoint(p, pIdx, asp.category || 'asp', true);
           if (parsed) fallbackPoints.push(parsed);
@@ -878,73 +885,126 @@ export default function TechnicalExamEvaluatorCore({
       return (defaultKumite?.points || []).map((p, pIdx) => parseAspectPoint(p, pIdx, 'kumite')).filter(Boolean);
     }
 
-    // 4. Fase de Kihon: Mapeo exacto técnica a técnica desde "Aspectos Técnicos y Rúbrica Oficial"
-    const techNameLower = (technique?.name || '').toLowerCase();
-    const isKick = techNameLower.includes('geri') || techNameLower.includes('patada');
-    const isBlock = techNameLower.includes('uke') || techNameLower.includes('barai') || techNameLower.includes('bloqueo');
-
+    // 4. Fase de Kihon: Clasificación transversal en 4 pilares corporales
+    // Piernas, Tronco, Brazos, y Estado Físico y Mental
     const criteria = [];
 
-    // 1. Dachi Waza (Postura y Base): SIEMPRE PRIMERO en la secuencia marcial tradicional
-    const techStance = (technique?.stance || '').toLowerCase();
-    const dachiPointsAdded = [];
+    const hasNewKihonAspects = Boolean(
+      (piernasAspect?.points?.length > 0) ||
+      (troncoAspect?.points?.length > 0) ||
+      (brazosAspect?.points?.length > 0) ||
+      (estadoFisicoMentalAspect?.points?.length > 0)
+    );
 
-    if (dachiAspect && Array.isArray(dachiAspect.points) && dachiAspect.points.length > 0) {
-      // a. Buscar todos los criterios de Dachi que tengan appliesTo configurado para esta técnica
-      dachiAspect.points.forEach((p, pIdx) => {
-        const item = parseAspectPoint(p, pIdx, 'dachi');
-        if (item && doesCriterionApplyToTechnique(item, technique)) {
-          const hasExplicitAppliesTo = Array.isArray(p.appliesTo) && p.appliesTo.length > 0;
-          if (hasExplicitAppliesTo) {
-            dachiPointsAdded.push(item);
-          }
-        }
+    if (hasNewKihonAspects) {
+      // 1. Criterios de Piernas (aplica a todas las técnicas de Kihon)
+      (piernasAspect?.points || []).forEach((p, pIdx) => {
+        const item = parseAspectPoint(p, pIdx, 'piernas');
+        if (item) criteria.push(item);
       });
 
-      // b. Si no hubo ninguno con appliesTo explícito para esta técnica, evaluar criterios generales de Dachi
-      if (dachiPointsAdded.length === 0) {
-        dachiAspect.points.forEach((p, pIdx) => {
-          const item = parseAspectPoint(p, pIdx, 'dachi');
-          if (item && doesCriterionApplyToTechnique(item, technique)) {
-            dachiPointsAdded.push(item);
-          }
+      // 2. Criterios de Tronco (aplica a todas las técnicas de Kihon)
+      (troncoAspect?.points || []).forEach((p, pIdx) => {
+        const item = parseAspectPoint(p, pIdx, 'tronco');
+        if (item) criteria.push(item);
+      });
+
+      // 3. Criterios de Brazos (aplica a todas las técnicas de Kihon)
+      (brazosAspect?.points || []).forEach((p, pIdx) => {
+        const item = parseAspectPoint(p, pIdx, 'brazos');
+        if (item) criteria.push(item);
+      });
+
+      // 4. Criterios de Estado Físico y Mental (aplica a todas las técnicas de Kihon)
+      (estadoFisicoMentalAspect?.points || []).forEach((p, pIdx) => {
+        const item = parseAspectPoint(p, pIdx, 'estado_fisico_mental');
+        if (item) criteria.push(item);
+      });
+    } else {
+      // Verificar si hay aspectos legados configurados (dachi/tsuki/uke/geri)
+      const hasLegacyAspects = Boolean(
+        (dachiAspect?.points?.length > 0) ||
+        (tsukiAspect?.points?.length > 0) ||
+        (ukeAspect?.points?.length > 0) ||
+        (geriAspect?.points?.length > 0)
+      );
+
+      if (hasLegacyAspects) {
+        const dachiPointsAdded = [];
+        if (dachiAspect && Array.isArray(dachiAspect.points) && dachiAspect.points.length > 0) {
+          dachiAspect.points.forEach((p, pIdx) => {
+            const item = parseAspectPoint(p, pIdx, 'dachi');
+            if (item && doesCriterionApplyToTechnique(item, technique)) {
+              dachiPointsAdded.push(item);
+            }
+          });
+        }
+        if (dachiPointsAdded.length > 0) {
+          criteria.push(...dachiPointsAdded);
+        } else {
+          criteria.push({
+            key: 'piernas_base',
+            label: 'Piernas (Postura y Base)',
+            short: 'Piernas / Base',
+            desc: technique?.stance || 'Base estable, altura constante y pies firmes',
+            rawText: 'Piernas'
+          });
+        }
+
+        const techNameLower = (technique?.name || '').toLowerCase();
+        const isKick = techNameLower.includes('geri') || techNameLower.includes('patada');
+        const isBlock = techNameLower.includes('uke') || techNameLower.includes('barai') || techNameLower.includes('bloqueo');
+
+        if (isKick) {
+          (geriAspect?.points || []).forEach((p, pIdx) => {
+            const item = parseAspectPoint(p, pIdx, 'geri');
+            if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
+          });
+        } else if (isBlock) {
+          (ukeAspect?.points || []).forEach((p, pIdx) => {
+            const item = parseAspectPoint(p, pIdx, 'uke');
+            if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
+          });
+        } else {
+          (tsukiAspect?.points || []).forEach((p, pIdx) => {
+            const item = parseAspectPoint(p, pIdx, 'tsuki');
+            if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
+          });
+        }
+      } else {
+        // Criterios base canónicos oficiales de los 4 pilares de Kihon
+        criteria.push({
+          key: 'piernas_base',
+          label: 'Piernas (Posturas, Desplazamientos y Estabilidad)',
+          short: 'Piernas / Base',
+          desc: technique?.stance || 'Base estable, flexión correcta, empuje y pies firmes',
+          rawText: 'Piernas'
+        });
+        criteria.push({
+          key: 'tronco_cadera',
+          label: 'Tronco (Alineación y Rotación de Cadera)',
+          short: 'Tronco / Cadera',
+          desc: 'Eje vertical erguido, hombros relajados y rotación (Hanmi / Shomen)',
+          rawText: 'Tronco'
+        });
+        criteria.push({
+          key: 'brazos_impacto',
+          label: 'Brazos (Trayectoria, Bloqueos y Ataques)',
+          short: 'Brazos / Impacto',
+          desc: 'Hikite firme, trayectoria limpia sin abrir codos y Kime en el impacto',
+          rawText: 'Brazos'
+        });
+        criteria.push({
+          key: 'estado_mental',
+          label: 'Estado Físico y Mental (Kime, Respiración y Actitud)',
+          short: 'Enfoque / Kiai',
+          desc: 'Mirada fija (Chakugan), Kiai potente sincronizado y Zanshin continuo',
+          rawText: 'Estado Físico y Mental'
         });
       }
-
-      // c. Si aún así no hubo ninguno, seleccionar el criterio de postura por defecto correspondiente
-      if (dachiPointsAdded.length === 0) {
-        const getPtText = (pt) => (typeof pt === 'object' && pt !== null ? (pt.text || pt.point || '') : String(pt || '')).toLowerCase();
-        let fallbackPoint = null;
-        let fallbackIdx = 0;
-        if (techStance.includes('kiba')) {
-          fallbackIdx = dachiAspect.points.findIndex(p => getPtText(p).includes('kiba'));
-          fallbackPoint = fallbackIdx !== -1 ? dachiAspect.points[fallbackIdx] : dachiAspect.points[1];
-        } else if (techStance.includes('kokutsu')) {
-          fallbackIdx = dachiAspect.points.findIndex(p => getPtText(p).includes('kokutsu'));
-          fallbackPoint = fallbackIdx !== -1 ? dachiAspect.points[fallbackIdx] : dachiAspect.points[2];
-        } else {
-          fallbackIdx = dachiAspect.points.findIndex(p => getPtText(p).includes('zenkutsu'));
-          fallbackPoint = fallbackIdx !== -1 ? dachiAspect.points[fallbackIdx] : dachiAspect.points[0];
-        }
-        if (fallbackPoint) {
-          dachiPointsAdded.push(parseAspectPoint(fallbackPoint, fallbackIdx !== -1 ? fallbackIdx : 0, 'dachi'));
-        }
-      }
     }
 
-    if (dachiPointsAdded.length > 0) {
-      criteria.push(...dachiPointsAdded);
-    } else {
-      criteria.push({
-        key: 'dachi_base',
-        label: 'Dachi Waza (Postura y Base)',
-        short: 'Postura / Dachi',
-        desc: technique?.stance || 'Base estable, altura constante y pies firmes',
-        rawText: 'Dachi Waza'
-      });
-    }
-
-    // 2. Si la técnica cuenta con criterios específicos propios configurados en el temario, cargarlos
+    // Criterios específicos propios de la técnica si existen
     if (Array.isArray(technique?.criteria) && technique.criteria.length > 0) {
       technique.criteria.forEach((c, cIdx) => {
         const item = parseAspectPoint(c, cIdx, 'tech_crit');
@@ -952,42 +1012,6 @@ export default function TechnicalExamEvaluatorCore({
       });
     }
 
-    // 3. Criterios de la acción específica (Geri, Uke o Tsuki)
-    if (isKick) {
-      if (geriAspect && Array.isArray(geriAspect.points) && geriAspect.points.length > 0) {
-        geriAspect.points.forEach((p, pIdx) => {
-          const item = parseAspectPoint(p, pIdx, 'geri');
-          if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
-        });
-      } else if (criteria.length <= 1) {
-        criteria.push({ key: 'geri_0', label: 'Trayectoria y Hikiashi', short: 'Elevación / Hikiashi', desc: 'Elevación de rodilla y recogida rápida', rawText: 'Hikiashi' });
-        criteria.push({ key: 'geri_1', label: 'Anclaje del pie de apoyo', short: 'Pie de Apoyo', desc: 'Base firme sin balanceo en el impacto', rawText: 'Pie de apoyo' });
-      }
-    } else if (isBlock) {
-      if (ukeAspect && Array.isArray(ukeAspect.points) && ukeAspect.points.length > 0) {
-        ukeAspect.points.forEach((p, pIdx) => {
-          const item = parseAspectPoint(p, pIdx, 'uke');
-          if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
-        });
-      } else if (criteria.length <= 1) {
-        criteria.push({ key: 'uke_0', label: 'Angulación y Altura Oficial', short: 'Angulación Uke', desc: 'Ángulo correcto de bloqueo a distancia reglamentaria', rawText: 'Angulación' });
-        criteria.push({ key: 'uke_1', label: 'Preparación y Rotación', short: 'Rotación / Kime', desc: 'Movimiento preparatorio limpio y giro de antebrazo', rawText: 'Preparación' });
-        criteria.push({ key: 'uke_2', label: 'Hikite Sincronizado', short: 'Hikite Firme', desc: 'Tirón de cadera y brazo opuesto sobre cinturón', rawText: 'Hikite' });
-      }
-    } else {
-      if (tsukiAspect && Array.isArray(tsukiAspect.points) && tsukiAspect.points.length > 0) {
-        tsukiAspect.points.forEach((p, pIdx) => {
-          const item = parseAspectPoint(p, pIdx, 'tsuki');
-          if (item && doesCriterionApplyToTechnique(item, technique)) criteria.push(item);
-        });
-      } else if (criteria.length <= 1) {
-        criteria.push({ key: 'tsuki_0', label: 'Trayectoria Directa', short: 'Trayectoria', desc: 'Sin abrir el codo hacia el punto focal', rawText: 'Trayectoria' });
-        criteria.push({ key: 'tsuki_1', label: 'Rotación y Kime', short: 'Rotación / Kime', desc: 'Giro de antebrazo al final del impacto', rawText: 'Rotación' });
-        criteria.push({ key: 'tsuki_2', label: 'Hikite Firme en Cadera', short: 'Hikite Firme', desc: 'Puño contrario cerrado sobre cresta ilíaca', rawText: 'Hikite' });
-      }
-    }
-
-    // Ordenar canónicamente: 1° Dachi -> 2° Uke -> 3° Tsuki/Geri -> 4° Foco/Kime
     return sortCriteriaMartialOrder(criteria.filter(Boolean));
   }, [getStudentSyllabus]);
 
