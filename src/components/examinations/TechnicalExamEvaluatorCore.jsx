@@ -2312,7 +2312,7 @@ export default function TechnicalExamEvaluatorCore({
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
                         <tr className="bg-slate-950/70 border-b border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                          <th className="py-2 px-2 min-w-[145px] sm:min-w-[165px] align-middle">
+                          <th className="py-2.5 px-3 min-w-[175px] sm:min-w-[200px] max-w-[210px] align-middle sticky left-0 z-30 bg-slate-950 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
                             Karateca
                           </th>
                           {displayedCriteria.map((criterion, cIdx) => (
@@ -2348,6 +2348,7 @@ export default function TechnicalExamEvaluatorCore({
                           const sId = String(student._id || student.id);
                           const ev = evaluationsByStudent[sId] || { scores: {}, observations: {}, notes: '', phaseNotes: {} };
                           const scores = ev.scores || {};
+                          const studentPhoto = student.photo || student.photoUrl || student.image || student.avatar;
 
                           // Calcular promedio de la fase en base a los criterios del estudiante
                           const aspectScores = groupCriteria.map(c => {
@@ -2373,14 +2374,14 @@ export default function TechnicalExamEvaluatorCore({
                               key={sId}
                               className="hover:bg-slate-800/40 transition-colors group"
                             >
-                              <td className="py-2 px-2 min-w-[145px] sm:min-w-[165px]">
+                              <td className="py-2.5 px-3 min-w-[175px] sm:min-w-[200px] max-w-[210px] align-middle sticky left-0 z-20 bg-slate-900 group-hover:bg-slate-800 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
                                 <div className="flex items-center gap-2">
                                   {isDirectorRoy && (
                                     <button
                                       type="button"
                                       onClick={() => handleOpenEditStudentModal(student)}
                                       className="p-1 rounded-lg bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-black border border-amber-500/40 transition-all cursor-pointer shrink-0"
-                                      title="Sensei Roy: Editar datos del atleta"
+                                      title="Sensei Roy: Editar datos o fotografía del atleta"
                                     >
                                       <Edit3 className="w-3 h-3" />
                                     </button>
@@ -2390,22 +2391,48 @@ export default function TechnicalExamEvaluatorCore({
                                     #{sIdx + 1}
                                   </span>
 
-                                  <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-black text-xs text-slate-300 overflow-hidden shrink-0">
-                                    {student.photo ? (
-                                      <img src={student.photo} alt={student.name} className="w-full h-full object-cover" />
+                                  <div
+                                    onClick={() => isDirectorRoy && handleOpenEditStudentModal(student)}
+                                    className={`w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-black text-xs text-slate-300 overflow-hidden shrink-0 ${
+                                      isDirectorRoy ? 'cursor-pointer hover:border-amber-400' : ''
+                                    }`}
+                                    title={isDirectorRoy ? "Clic para subir/cambiar fotografía" : student.name}
+                                  >
+                                    {studentPhoto ? (
+                                      <img
+                                        src={studentPhoto}
+                                        alt={student.name}
+                                        className="w-full h-full object-cover"
+                                        onError={(e) => {
+                                          e.currentTarget.style.display = 'none';
+                                        }}
+                                      />
                                     ) : (
                                       student.name ? student.name.substring(0, 2).toUpperCase() : <User className="w-4 h-4 text-slate-400" />
                                     )}
                                   </div>
 
                                   <div className="leading-snug min-w-0 flex-1">
-                                    <div className="text-xs font-black text-white truncate max-w-[160px]" title={student.name}>
+                                    <div className="text-xs font-black text-white truncate max-w-[130px] sm:max-w-[150px]" title={student.name}>
                                       {student.name}
                                     </div>
-                                    <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                                      <span className="text-[10px] text-slate-400 font-mono">
+                                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                      <span className="text-[10px] text-slate-400 font-mono truncate max-w-[90px]">
                                         {student.currentRank}
                                       </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenObsModal(student)}
+                                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold transition-all border ${
+                                          hasPhaseNotes
+                                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.25)]'
+                                            : 'bg-slate-800 text-slate-400 hover:text-white border-slate-700'
+                                        }`}
+                                        title={`Notas de ${effectivePhase} para ${student.name}`}
+                                      >
+                                        <MessageSquare className="w-2.5 h-2.5 shrink-0" />
+                                        <span>{hasPhaseNotes ? 'Notas' : '+Nota'}</span>
+                                      </button>
                                     </div>
                                   </div>
                                 </div>
