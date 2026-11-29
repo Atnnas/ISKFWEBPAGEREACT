@@ -1186,15 +1186,15 @@ export default function TechnicalExamEvaluatorCore({
 
         if (res.success) {
           setSaveStatus('saved');
-        } else if (attempt < 2) {
-          setTimeout(() => executeSaveWithRetry(attempt + 1), 800);
+        } else if (attempt < 3) {
+          setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
         } else {
           console.warn('Advertencia al guardar nota atómica:', res.error);
           setSaveStatus('error');
         }
       } catch (err) {
-        if (attempt < 2) {
-          setTimeout(() => executeSaveWithRetry(attempt + 1), 800);
+        if (attempt < 3) {
+          setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
         } else {
           console.error('Error al persistir nota atómica:', err);
           setSaveStatus(navigator.onLine ? 'error' : 'offline');
