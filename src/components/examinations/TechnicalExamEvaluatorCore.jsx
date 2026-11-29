@@ -253,6 +253,12 @@ export default function TechnicalExamEvaluatorCore({
     }
   };
 
+  // Helper para resolver el temario aplicable de cada estudiante según su grado/cinturón desde MongoDB
+  const getStudentSyllabus = useCallback((st) => {
+    if (!st) return syllabi[0] || null;
+    return findSyllabusForStudent(syllabi, st) || syllabi[0] || null;
+  }, [syllabi]);
+
   // Evaluaciones en memoria indexadas por studentId con caché local y datos de servidor
   const [evaluationsByStudent, setEvaluationsByStudent] = useState(() => {
     const map = {};
@@ -735,12 +741,6 @@ export default function TechnicalExamEvaluatorCore({
 
     return orderedList;
   }, [activeTanda, liveStudents, tandas]);
-
-  // Helper para resolver el temario aplicable de cada estudiante según su grado/cinturón desde MongoDB
-  const getStudentSyllabus = useCallback((st) => {
-    if (!st) return syllabi[0] || null;
-    return findSyllabusForStudent(syllabi, st) || syllabi[0] || null;
-  }, [syllabi]);
 
   // Verificar si hay aspectos generales de Sección 2 (Físicos, Mentales, DO) marcados para evaluar en examen
   const hasEvaluableAspects = useMemo(() => {
