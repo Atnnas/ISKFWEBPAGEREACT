@@ -62,7 +62,8 @@ export default function TechnicalExamEvaluatorCore({
   syllabi = [],
   initialEvaluations = [],
   isAdmin = false,
-  gradeConfig: propGradeConfig = null
+  gradeConfig: propGradeConfig = null,
+  initialDay = 1
 }) {
   const [gradeConfig, setGradeConfig] = useState(() => propGradeConfig || null);
 
@@ -375,14 +376,40 @@ export default function TechnicalExamEvaluatorCore({
     }
   };
 
-  // Tanda, fase y técnica activas inicializadas desde caché
+  // Filtro de día para convocatorias multi-día
+  const [dayFilter, setDayFilter] = useState(() => {
+    return initialDay === 2 ? 2 : 'all';
+  });
+
+  // Tanda, fase y técnica activas inicializadas desde caché o día objetivo
   const [selectedTandaIndex, setSelectedTandaIndex] = useState(() => {
     const cached = getCachedState();
+    if (initialDay === 2 && Array.isArray(tandas) && tandas.length > 0) {
+      const firstD2 = tandas.findIndex(t => Number(t.day) === 2);
+      if (firstD2 >= 0) return firstD2;
+    }
     if (typeof cached?.selectedTandaIndex === 'number' && tandas[cached.selectedTandaIndex]) {
       return cached.selectedTandaIndex;
     }
     return 0;
   });
+
+  // Si cambia el día externamente, ajustar el filtro y la primera tanda del día
+  useEffect(() => {
+    if (initialDay === 2 && Array.isArray(tandas) && tandas.length > 0) {
+      setDayFilter(2);
+      const firstD2 = tandas.findIndex(t => Number(t.day) === 2);
+      if (firstD2 >= 0) {
+        setSelectedTandaIndex(firstD2);
+      }
+    }
+  }, [initialDay, tandas]);
+
+  // Tandas filtradas según selección de día
+  const visibleTandas = useMemo(() => {
+    if (dayFilter === 'all' || !call?.isMultiDay) return tandas;
+    return tandas.filter(t => (Number(t.day) === 2 ? 2 : 1) === Number(dayFilter));
+  }, [tandas, dayFilter, call?.isMultiDay]);
 
   // Ajuste automático de índice de tanda si el admin eliminó o reorganizó tandas
   useEffect(() => {
@@ -408,7 +435,7 @@ export default function TechnicalExamEvaluatorCore({
   const [activeObsStudent, setActiveObsStudent] = useState(null);
 
   // Validación estricta: bloqueo si faltan estrellas en algún aspecto de algún karateca
-  const [unratedStarKeys, setUnratedStarKeys] = useState(new Set());
+  const [_unratedStarKeys, setUnratedStarKeys] = useState(new Set());
   const [validationWarning, setValidationWarning] = useState(null);
 
   // Modal para ver el monitor del tribunal (supervisar a los demás senseis)
@@ -2006,16 +2033,8 @@ export default function TechnicalExamEvaluatorCore({
         <div className="space-y-6">
           {beltGroups.map((group, groupIdx) => {
             const groupTechs = group.techniques || [];
-            const groupTechIdx = selectedTechniqueIndex;
-            const isCriteriaStep = groupTechIdx >= groupTechs.length;
-            const isGroupCompleted = groupTechIdx > groupTechs.length;
-            const groupActiveTech = !isCriteriaStep
-              ? (groupTechs[groupTechIdx] || { id: 't_active', name: 'Técnica de Evaluación' })
-              : { id: 'rubric_final', name: `Rúbrica Oficial de Criterios — ${phaseTitleName}` };
-            const groupTechKey = !isCriteriaStep
-              ? (groupActiveTech?.id || groupActiveTech?.name || `tech_${groupTechIdx}`)
-              : `${effectivePhase}_rubric`;
-
+            const safeTechIdx = Math.min(selectedTechniqueIndex, Math.max(0, groupTechs.length - 1));
+            const groupActiveTech = groupTechs[safeTechIdx] || { id: 't_active', name: 'Kihon Oficial ISKF' };
             const groupCriteria = group.students[0]
               ? getStudentCriteriaForPhase(group.students[0], effectivePhase, groupActiveTech)
               : [];
@@ -2030,10 +2049,10 @@ export default function TechnicalExamEvaluatorCore({
             return (
               <div
                 key={group.key || groupIdx}
-                className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl"
+                className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl space-y-0"
               >
-                {/* ENCABEZADO DEL CARRIL: CINTURÓN (IZQ), TÉCNICA ACTIVA GRANDE Y CENTRADA (CENTRO) */}
-                <div className="bg-slate-950 border-b border-slate-800/80 px-4 py-1.5 flex flex-col md:flex-row items-center justify-between gap-2">
+                {/* 1. ENCABEZADO DEL CARRIL: CINTURÓN Y TÉCNICA ACTIVA DE GUÍA */}
+                <div className="bg-slate-950 border-b border-slate-800/80 px-4 py-2.5 flex flex-col md:flex-row items-center justify-between gap-3">
                   {/* Lado Izquierdo: Cinturón y Aspirantes */}
                   <div className="flex items-center gap-2 flex-wrap shrink-0 self-start md:self-center">
                     <span className={`px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider shadow-xs ${getBeltBadgeClass(group.rankLabel)}`}>
@@ -2050,230 +2069,155 @@ export default function TechnicalExamEvaluatorCore({
                     </span>
                   </div>
 
-                  {/* CENTRO DE LA PANTALLA: SOLO LA TÉCNICA GRANDE Y PROMINENTE (ESPACIO 100% OPTIMIZADO) */}
-                  <div className="flex-1 flex items-center justify-center text-center px-2 min-w-0">
-                    {isGroupCompleted ? (
-                      <div className="flex items-center gap-2 px-3.5 py-1 rounded-xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-xs font-bold shadow-xs">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span>{phaseTitleName} Completado para este cinturón</span>
-                      </div>
-                    ) : (
-                      <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-wide uppercase drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] text-center leading-tight">
-                        {groupActiveTech?.name}
-                      </h2>
-                    )}
-                  </div>
-
-                  {/* Lado Derecho: Balance visual y progreso numérico */}
-                  <div className="hidden md:flex items-center gap-2 shrink-0 self-center justify-end min-w-[120px]">
-                    {!isGroupCompleted && (
-                      <span className="text-xs text-amber-400/90 font-mono font-bold bg-slate-900 border border-slate-800 px-2.5 py-0.5 rounded-lg shadow-2xs">
-                        {!isCriteriaStep ? `Técnica ${groupTechIdx + 1}/${groupTechs.length}` : '⭐ Rúbrica Final'}
+                  {/* CENTRO: TÉCNICA ACTIVA EN EJECUCIÓN (GUÍA EN VIVO PARA TATAMI) */}
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-2 min-w-0">
+                    <div className="text-[10px] font-black text-amber-400 uppercase tracking-widest">
+                      🥋 Técnica en Ejecución ({safeTechIdx + 1} de {groupTechs.length || 1})
+                    </div>
+                    <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-wide uppercase drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] text-center leading-tight">
+                      {groupActiveTech?.name}
+                    </h2>
+                    {groupActiveTech?.stance && (
+                      <span className="text-xs text-slate-400 font-mono mt-0.5">
+                        Postura: <strong className="text-slate-200">{groupActiveTech.stance}</strong>
                       </span>
                     )}
                   </div>
-                </div>
 
-                {/* BARRA DE NAVEGACIÓN RÁPIDA: TÉCNICA A TÉCNICA Y RÚBRICA FINAL */}
-                <div className="flex items-center gap-1.5 overflow-x-auto py-2 px-3 bg-slate-950/90 border-b border-slate-800 scrollbar-none">
-                  <span className="text-[10px] font-bold text-slate-400 mr-1 uppercase shrink-0">Temario:</span>
-                  {groupTechs.map((t, tIdx) => (
-                    <button
-                      key={t.id || tIdx}
-                      type="button"
-                      onClick={() => setSelectedTechniqueIndex(tIdx)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border shrink-0 cursor-pointer ${
-                        selectedTechniqueIndex === tIdx
-                          ? 'bg-[#BE1622] text-white border-[#BE1622] shadow-xs'
-                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border-slate-700'
-                      }`}
-                      title={t.name}
-                    >
-                      {tIdx + 1}. {t.name.split(' ')[0]}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTechniqueIndex(groupTechs.length)}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-black transition-all border shrink-0 cursor-pointer ml-auto ${
-                      isCriteriaStep
-                        ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md ring-2 ring-amber-400/50'
-                        : 'bg-amber-950/40 text-amber-300 hover:bg-amber-900/60 border-amber-500/40'
-                    }`}
-                  >
-                    <Star className="w-3.5 h-3.5 fill-current" />
-                    <span>⭐ Rúbrica de Criterios</span>
-                  </button>
-                </div>
-
-                {/* CONTENIDO DEL CARRIL */}
-                {isGroupCompleted ? (
-                  <div className="p-8 text-center text-slate-400 bg-slate-950/40">
-                    <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-400 mb-3 border border-emerald-500/20">
-                      <CheckCircle2 className="w-6 h-6" />
-                    </div>
-                    <div className="text-sm font-bold text-slate-200">
-                      Evaluación de {phaseTitleName} finalizada para {group.rankLabel}
-                    </div>
+                  {/* Lado Derecho: Fase y Rango */}
+                  <div className="hidden md:flex items-center gap-2 shrink-0 self-center justify-end min-w-[120px]">
+                    <span className="text-xs text-amber-400/90 font-mono font-bold bg-slate-900 border border-slate-800 px-2.5 py-0.5 rounded-lg shadow-2xs">
+                      {phaseTitleName} Oficial
+                    </span>
                   </div>
-                ) : !isCriteriaStep ? (
-                  /* VISTA TÉCNICA A TÉCNICA: EL SENSEI OBSERVA LA EJECUCIÓN Y REGISTRA COMENTARIOS */
-                  <div className="p-4 space-y-4 bg-slate-950/40">
-                    <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-900 border border-slate-800">
-                      <div className="space-y-1">
-                        <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
-                          Técnica en Ejecución ({groupTechIdx + 1} de {groupTechs.length})
-                        </div>
-                        <div className="text-lg font-black text-white">
-                          {groupActiveTech?.name}
-                        </div>
-                        {groupActiveTech?.stance && (
-                          <div className="text-xs text-slate-400 font-mono">
-                            Postura: <span className="text-slate-200 font-bold">{groupActiveTech.stance}</span>
-                          </div>
-                        )}
-                      </div>
+                </div>
+
+                {/* 2. BARRA DE GUÍA DE TÉCNICAS: NAVEGACIÓN PASO A PASO */}
+                {groupTechs.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 py-2 px-3 bg-slate-950/90 border-b border-slate-800 overflow-x-auto scrollbar-none">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setSelectedTechniqueIndex(groupTechs.length)}
-                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        onClick={() => setSelectedTechniqueIndex(prev => Math.max(0, prev - 1))}
+                        disabled={safeTechIdx === 0}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1 shrink-0"
+                        title="Técnica anterior"
                       >
-                        <Star className="w-3.5 h-3.5 fill-current" />
-                        <span>Pasar a Rúbrica Final ⭐</span>
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Anterior</span>
                       </button>
                     </div>
 
-                    <div className="overflow-x-auto custom-scrollbar">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="bg-slate-950/70 border-b border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                            <th className="py-2.5 px-3 min-w-[180px]">Karateca</th>
-                            <th className="py-2.5 px-3 text-center">Estado</th>
-                            <th className="py-2.5 px-3 text-right">Comentario Técnico</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-800/80">
-                          {group.students.map((student, sIdx) => {
-                            const sId = String(student._id || student.id);
-                            const ev = evaluationsByStudent[sId] || { phaseNotes: {}, notes: '' };
-                            const currentNotes = ev.phaseNotes?.[effectivePhase] || '';
-                            return (
-                              <tr key={sId} className="hover:bg-slate-800/40 transition-colors">
-                                <td className="py-2.5 px-3">
-                                  <div className="flex items-center gap-2.5">
-                                    <span className="text-xs font-mono font-bold text-slate-500 w-5">#{sIdx + 1}</span>
-                                    <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-black text-xs text-slate-300 overflow-hidden">
-                                      {student.photo ? <img src={student.photo} alt={student.name} className="w-full h-full object-cover" /> : student.name.substring(0, 2).toUpperCase()}
-                                    </div>
-                                    <div>
-                                      <div className="text-xs font-black text-white">{student.name}</div>
-                                      <div className="text-[10px] text-slate-400">{student.currentRank}</div>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-3 text-center">
-                                  <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                                    En Tatami
-                                  </span>
-                                </td>
-                                <td className="py-2.5 px-3 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenObsModal(student)}
-                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer inline-flex items-center gap-1.5 ${
-                                      currentNotes.trim()
-                                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-xs'
-                                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border-slate-700'
-                                    }`}
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                    <span>{currentNotes.trim() ? 'Editar Comentario' : 'Comentar'}</span>
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                    <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 px-1">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase mr-1 shrink-0">
+                        Temario:
+                      </span>
+                      {groupTechs.map((t, tIdx) => {
+                        const isSelected = safeTechIdx === tIdx;
+                        return (
+                          <button
+                            key={t.id || tIdx}
+                            type="button"
+                            onClick={() => setSelectedTechniqueIndex(tIdx)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border shrink-0 cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#BE1622] text-white border-[#BE1622] shadow-xs scale-102 font-black'
+                                : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border-slate-700'
+                            }`}
+                            title={t.name}
+                          >
+                            {tIdx + 1}. {t.name.split(' ')[0]}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTechniqueIndex(prev => Math.min(groupTechs.length - 1, prev + 1))}
+                        disabled={safeTechIdx >= groupTechs.length - 1}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1 shrink-0"
+                        title="Siguiente técnica"
+                      >
+                        <span className="hidden sm:inline">Siguiente</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                ) : (
-                  /* VISTA DE RÚBRICA FINAL: ESTRELLAS YA LLENAS (10/10), SE REDUCE Y SE COMENTA */
-                  <div className="p-2 space-y-2">
-                    <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 flex items-center justify-between text-xs text-amber-200">
-                      <span className="font-bold flex items-center gap-1.5">
-                        <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-                        <span>Rúbrica Oficial ISKF: Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al registrar observaciones por atleta.</span>
+                )}
+
+                {/* 3. ABAJO EN LA PANTALLA (SIEMPRE VISIBLE): TABLA DE ASPECTOS Y ESTRELLAS (10/10 INICIAL) */}
+                <div className="p-2 space-y-2 bg-slate-950/40">
+                  <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/30 flex flex-wrap items-center justify-between text-xs text-amber-200 gap-2">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <Star className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
+                      <span>
+                        Rúbrica Oficial ISKF: Las estrellas inician al 100% (10/10). Reduzca estrellas o medias estrellas al observar detalles en cada criterio técnico por atleta.
                       </span>
-                    </div>
+                    </span>
+                    <span className="text-[11px] text-amber-300/80 font-mono">
+                      Guía activa: {groupActiveTech?.name}
+                    </span>
+                  </div>
+
                   <div className="overflow-x-auto custom-scrollbar pb-2">
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
                         <tr className="bg-slate-950/70 border-b border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
                           <th className="py-2 px-2 min-w-[145px] sm:min-w-[165px] align-middle">
-                            <div className="text-[11px] font-black uppercase text-slate-400">
-                              Karateca
-                            </div>
+                            Karateca
                           </th>
                           {groupCriteria.map((criterion, cIdx) => (
                             <th
                               key={criterion.key}
-                              className={`py-2 px-1 text-center align-middle min-w-[96px] sm:min-w-[106px] ${cIdx > 0 ? 'border-l border-red-500/35' : 'border-l border-slate-800/60'
-                                }`}
+                              className={`py-2 px-1 text-center align-middle min-w-[100px] sm:min-w-[110px] ${
+                                cIdx > 0 ? 'border-l border-red-500/35' : 'border-l border-slate-800/60'
+                              }`}
                             >
                               <div className="flex flex-col items-center gap-0.5">
                                 <span className="text-[9px] font-black uppercase tracking-wider text-amber-300 bg-amber-400/10 border border-amber-400/25 px-1.5 py-0.2 rounded-md whitespace-nowrap flex items-center gap-1 shadow-2xs">
                                   <span>{getMartialCriterionIcon(criterion)}</span>
-                                  <span>Aspecto #{cIdx + 1}</span>
+                                  <span>{criterion.short || `Aspecto #${cIdx + 1}`}</span>
                                 </span>
-                                <span className="text-[11px] font-bold text-slate-200 leading-tight text-center" title={criterion.rawText || criterion.desc || criterion.label}>
-                                  {criterion.rawText || criterion.desc || criterion.label}
+                                <span className="text-[11px] font-bold text-slate-200 leading-tight text-center" title={criterion.desc || criterion.label}>
+                                  {criterion.label}
                                 </span>
                               </div>
                             </th>
                           ))}
-                          <th className="py-2 px-1 text-center w-12 align-middle border-l border-slate-800">
-                            <div className="text-[11px] font-black uppercase text-slate-400">
-                              Nota
-                            </div>
+                          <th className="py-2 px-1 text-center w-14 align-middle border-l border-slate-800">
+                            Nota
                           </th>
-                          <th className="py-2 px-2 w-24 sm:w-28 text-right align-middle">
-                            <div className="text-[11px] font-black uppercase text-slate-400">
-                              Observaciones
-                            </div>
+                          <th className="py-2 px-2 w-28 text-right align-middle">
+                            Comentarios
                           </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/80">
                         {group.students.map((student, sIdx) => {
                           const sId = String(student._id || student.id);
-                          const ev = evaluationsByStudent[sId] || { scores: {}, observations: {}, notes: '' };
+                          const ev = evaluationsByStudent[sId] || { scores: {}, observations: {}, notes: '', phaseNotes: {} };
                           const scores = ev.scores || {};
-                          const studentSyllabus = getStudentSyllabus(student);
 
-                          // Promedio de criterios de la técnica actual para este karateca
-                          const techKeys = groupCriteria.map(c => effectivePhase === 'aspectos' ? `aspect_${groupTechKey}_${c.key}` : `${groupTechKey}_${c.key}`);
-                          const aspectScores = techKeys.map(k => scores[k]).filter(v => typeof v === 'number' && v > 0);
+                          // Calcular promedio de la fase en base a los criterios del estudiante
+                          const aspectScores = groupCriteria.map(c => {
+                            const ck = `${effectivePhase}_${c.key}`;
+                            const val = scores[ck] !== undefined
+                              ? Number(scores[ck])
+                              : (scores[`${effectivePhase}_rubric_${c.key}`] !== undefined
+                                  ? Number(scores[`${effectivePhase}_rubric_${c.key}`])
+                                  : (scores[c.key] !== undefined ? Number(scores[c.key]) : 10));
+                            return val;
+                          });
                           const techAvg = aspectScores.length > 0
                             ? (aspectScores.reduce((acc, v) => acc + v, 0) / aspectScores.length)
-                            : null;
+                            : 10;
 
-                          const studentKatas = (studentSyllabus?.techniques || []).filter(t => (t.group || t.phase || '').toLowerCase() === 'kata');
-                          const activeKataKey = (effectivePhase === 'kata' && studentKatas.length > 1)
-                            ? ((studentTechOverrides[sId] !== undefined ? studentTechOverrides[sId] : selectedTechniqueIndex) === 1 ? 'kata_2' : 'kata')
-                            : effectivePhase;
-
-                          const studentPhaseNotes = ev.phaseNotes?.[activeKataKey] !== undefined
-                            ? ev.phaseNotes[activeKataKey]
-                            : (activeKataKey === 'kihon' ? (ev.notes || '') : '');
+                          const studentPhaseNotes = ev.phaseNotes?.[effectivePhase] !== undefined
+                            ? ev.phaseNotes[effectivePhase]
+                            : (effectivePhase === 'kihon' ? (ev.notes || '') : '');
                           const hasPhaseNotes = Boolean(studentPhaseNotes && studentPhaseNotes.trim().length > 0);
-
-                          const hasAspectsToConsider = Boolean(
-                            (student.hasSpecialCondition && student.specialCondition?.trim()) ||
-                            student.specialCondition?.trim() ||
-                            student.aspectsToConsider?.trim()
-                          );
 
                           return (
                             <tr
@@ -2286,10 +2230,10 @@ export default function TechnicalExamEvaluatorCore({
                                     <button
                                       type="button"
                                       onClick={() => handleOpenEditStudentModal(student)}
-                                      className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-black border border-amber-500/40 hover:border-amber-400 transition-all shadow-xs cursor-pointer shrink-0 active:scale-90"
-                                      title="Sensei Roy: Editar datos del atleta (Nombre, edad, aspectos)"
+                                      className="p-1 rounded-lg bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-black border border-amber-500/40 transition-all cursor-pointer shrink-0"
+                                      title="Sensei Roy: Editar datos del atleta"
                                     >
-                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <Edit3 className="w-3 h-3" />
                                     </button>
                                   )}
 
@@ -2306,69 +2250,33 @@ export default function TechnicalExamEvaluatorCore({
                                   </div>
 
                                   <div className="leading-snug min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span
-                                        className={`text-xs whitespace-normal break-words transition-all font-black text-white ${hasAspectsToConsider ? 'white-radiance-glow' : ''
-                                          }`}
-                                        style={
-                                          hasAspectsToConsider
-                                            ? {
-                                              color: '#ffffff',
-                                              textShadow:
-                                                '0 0 2px #ffffff, 0 0 6px rgba(255, 255, 255, 0.95), 0 0 14px rgba(255, 255, 255, 0.8), 0 0 22px rgba(255, 255, 255, 0.5)',
-                                            }
-                                            : { color: '#ffffff' }
-                                        }
-                                      >
-                                        {student.name}
-                                      </span>
-
-                                      {hasAspectsToConsider && (
-                                        <button
-                                          type="button"
-                                          onClick={() => setSelectedStudentForAspects(student)}
-                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 border border-amber-500/50 transition-all cursor-pointer shadow-[0_0_8px_rgba(245,158,11,0.35)] shrink-0 active:scale-95"
-                                          title="Clic para ver los aspectos a considerar de este atleta"
-                                        >
-                                          <AlertTriangle className="w-3 h-3 text-amber-300 fill-amber-400/40 animate-pulse shrink-0" />
-                                          <span className="text-[9px] font-black uppercase tracking-wider">REVISAR</span>
-                                        </button>
-                                      )}
+                                    <div className="text-xs font-black text-white truncate max-w-[160px]" title={student.name}>
+                                      {student.name}
                                     </div>
-
                                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                                      {student.birthDate && (
-                                        <span className="text-[10px] text-slate-400 font-mono" title={`Nacimiento: ${formatDateDDMMAAAA(student.birthDate)}`}>
-                                          {calculateAge(student.birthDate) !== null ? `${calculateAge(student.birthDate)} años` : ''} ({formatDateDDMMAAAA(student.birthDate)})
-                                        </span>
-                                      )}
-                                      {studentSyllabus?.targetRank && studentSyllabus.targetRank !== student.currentRank && (
-                                        <span className="text-[9px] text-amber-300/80 font-mono" title={`Aspira a: ${studentSyllabus.targetRank}`}>
-                                          ➔ Aspira: {studentSyllabus.targetRank.split(' ')[0]}
-                                        </span>
-                                      )}
+                                      <span className="text-[10px] text-slate-400 font-mono">
+                                        {student.currentRank}
+                                      </span>
                                     </div>
                                   </div>
                                 </div>
                               </td>
 
-                              {/* Celdas con las 10 estrellas por criterio con separador rojo entre aspectos */}
+                              {/* Celdas con las 10 estrellas por criterio (10/10 pre-llenadas) */}
                               {groupCriteria.map((criterion, cIdx) => {
-                                const criterionKey = effectivePhase === 'aspectos'
-                                  ? `aspect_${groupTechKey}_${criterion.key}`
-                                  : `${groupTechKey}_${criterion.key}`;
-                                const currentVal = scores[criterionKey] !== undefined ? Number(scores[criterionKey]) : (scores[criterion.key] !== undefined ? Number(scores[criterion.key]) : 10);
-                                const cellKey = `${sId}__${criterionKey}`;
-                                const isMissing = unratedStarKeys.has(cellKey);
+                                const criterionKey = `${effectivePhase}_${criterion.key}`;
+                                const currentVal = scores[criterionKey] !== undefined
+                                  ? Number(scores[criterionKey])
+                                  : (scores[`${effectivePhase}_rubric_${criterion.key}`] !== undefined
+                                      ? Number(scores[`${effectivePhase}_rubric_${criterion.key}`])
+                                      : (scores[criterion.key] !== undefined ? Number(scores[criterion.key]) : 10));
 
                                 return (
                                   <td
                                     key={criterion.key}
-                                    className={`py-2 px-1 text-center transition-all ${cIdx > 0 ? 'border-l border-red-500/30' : 'border-l border-slate-800/40'
-                                      } ${isMissing
-                                        ? 'bg-rose-950/40 ring-2 ring-rose-500 rounded-xl animate-pulse shadow-sm shadow-rose-500/25'
-                                        : ''
-                                      }`}
+                                    className={`py-2 px-1 text-center transition-all ${
+                                      cIdx > 0 ? 'border-l border-red-500/30' : 'border-l border-slate-800/40'
+                                    }`}
                                   >
                                     <div className="flex flex-col items-center justify-center">
                                       <div className="flex flex-col items-center justify-center gap-0.5 select-none bg-slate-900/60 p-1 rounded-xl border border-slate-800/80">
@@ -2383,8 +2291,7 @@ export default function TechnicalExamEvaluatorCore({
                                                 type="button"
                                                 onClick={(e) => handleStarClick(student, criterionKey, starVal, e)}
                                                 onDoubleClick={(e) => handleStarDoubleClick(student, criterionKey, starVal, e)}
-                                                className={`p-0.5 sm:p-1 rounded-lg transition-transform active:scale-90 cursor-pointer ${isMissing && !isFilled && !isHalf ? 'hover:bg-rose-900/40' : 'hover:bg-slate-800'
-                                                  }`}
+                                                className="p-0.5 sm:p-1 rounded-lg transition-transform active:scale-90 cursor-pointer hover:bg-slate-800"
                                                 title={`${criterion.label}: ${starVal}/10 estrellas (Doble clic para ${starVal - 0.5} media estrella)`}
                                               >
                                                 {isHalf ? (
@@ -2394,12 +2301,11 @@ export default function TechnicalExamEvaluatorCore({
                                                   </span>
                                                 ) : (
                                                   <Star
-                                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors ${isFilled
-                                                      ? 'text-amber-400 fill-amber-400'
-                                                      : isMissing
-                                                        ? 'text-rose-400 hover:text-amber-300 stroke-2'
+                                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors ${
+                                                      isFilled
+                                                        ? 'text-amber-400 fill-amber-400'
                                                         : 'text-slate-700 hover:text-amber-300'
-                                                      }`}
+                                                    }`}
                                                   />
                                                 )}
                                               </button>
@@ -2418,8 +2324,7 @@ export default function TechnicalExamEvaluatorCore({
                                                 type="button"
                                                 onClick={(e) => handleStarClick(student, criterionKey, starVal, e)}
                                                 onDoubleClick={(e) => handleStarDoubleClick(student, criterionKey, starVal, e)}
-                                                className={`p-0.5 sm:p-1 rounded-lg transition-transform active:scale-90 cursor-pointer ${isMissing && !isFilled && !isHalf ? 'hover:bg-rose-900/40' : 'hover:bg-slate-800'
-                                                  }`}
+                                                className="p-0.5 sm:p-1 rounded-lg transition-transform active:scale-90 cursor-pointer hover:bg-slate-800"
                                                 title={`${criterion.label}: ${starVal}/10 estrellas (Doble clic para ${starVal - 0.5} media estrella)`}
                                               >
                                                 {isHalf ? (
@@ -2429,12 +2334,11 @@ export default function TechnicalExamEvaluatorCore({
                                                   </span>
                                                 ) : (
                                                   <Star
-                                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors ${isFilled
-                                                      ? 'text-amber-400 fill-amber-400'
-                                                      : isMissing
-                                                        ? 'text-rose-400 hover:text-amber-300 stroke-2'
+                                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors ${
+                                                      isFilled
+                                                        ? 'text-amber-400 fill-amber-400'
                                                         : 'text-slate-700 hover:text-amber-300'
-                                                      }`}
+                                                    }`}
                                                   />
                                                 )}
                                               </button>
@@ -2443,42 +2347,42 @@ export default function TechnicalExamEvaluatorCore({
                                         </div>
                                       </div>
                                       <span className="text-[10px] font-mono text-slate-400 mt-0.5">
-                                        {currentVal > 0 ? `${currentVal}/10` : '-'}
+                                        {currentVal > 0 ? `${currentVal}/10` : '10/10'}
                                       </span>
                                     </div>
                                   </td>
                                 );
                               })}
 
-                              {/* Columna: Nota promedio de la técnica */}
+                              {/* Columna: Nota promedio de la fase */}
                               <td className="py-2 px-2 text-center align-middle border-l border-slate-800">
                                 <div className="flex flex-col items-center justify-center">
                                   <span
-                                    className={`text-xs font-black font-mono px-2 py-1 rounded-lg ${techAvg === null
-                                      ? 'text-slate-600 bg-slate-800/40'
-                                      : techAvg >= 7
+                                    className={`text-xs font-black font-mono px-2 py-1 rounded-lg ${
+                                      techAvg >= 7
                                         ? 'text-emerald-300 bg-emerald-950/60 border border-emerald-500/30'
                                         : 'text-amber-300 bg-amber-950/60 border border-amber-500/30'
-                                      }`}
+                                    }`}
                                   >
-                                    {techAvg !== null ? techAvg.toFixed(1) : '-'}
+                                    {techAvg.toFixed(1)}
                                   </span>
                                 </div>
                               </td>
 
-                              {/* Columna: Observaciones */}
+                              {/* Columna: Observaciones y Comentarios del Sensei */}
                               <td className="py-2.5 px-3 text-right align-middle">
                                 <button
                                   type="button"
                                   onClick={() => handleOpenObsModal(student)}
-                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer border active:scale-95 ${hasPhaseNotes
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
-                                    : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white hover:bg-slate-700'
-                                    }`}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer border active:scale-95 ${
+                                    hasPhaseNotes
+                                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
+                                      : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white hover:bg-slate-700'
+                                  }`}
                                   title={`Notas y observaciones de ${effectivePhase} para ${student.name}`}
                                 >
                                   <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{hasPhaseNotes ? 'Ver Notas' : 'Añadir'}</span>
+                                  <span>{hasPhaseNotes ? 'Ver Notas' : 'Comentar'}</span>
                                 </button>
                               </td>
                             </tr>
@@ -2488,9 +2392,8 @@ export default function TechnicalExamEvaluatorCore({
                     </table>
                   </div>
                 </div>
-              )}
-            </div>
-          );
+              </div>
+            );
           })}
         </div>
       )}
@@ -2531,8 +2434,61 @@ export default function TechnicalExamEvaluatorCore({
 
             {/* SELECTOR DE TANDAS (INMEDIATAMENTE AL LADO DERECHO DEL SENSEI) */}
             <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 shrink-0">
+              {call?.isMultiDay && (
+                <div className="flex items-center gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 shrink-0 mr-1">
+                  <button
+                    type="button"
+                    onClick={() => setDayFilter('all')}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                      dayFilter === 'all'
+                        ? 'bg-indigo-600 text-white shadow-2xs'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDayFilter(1);
+                      const firstD1 = tandas.findIndex(t => Number(t.day) !== 2);
+                      if (firstD1 >= 0) {
+                        setSelectedTandaIndex(firstD1);
+                        setSelectedTechniqueIndex(0);
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                      dayFilter === 1
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <span>🌅 D1</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDayFilter(2);
+                      const firstD2 = tandas.findIndex(t => Number(t.day) === 2);
+                      if (firstD2 >= 0) {
+                        setSelectedTandaIndex(firstD2);
+                        setSelectedTechniqueIndex(0);
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                      dayFilter === 2
+                        ? 'bg-red-600 text-white shadow-2xs'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <span>🔴 D2</span>
+                  </button>
+                </div>
+              )}
+
               <span className="text-[11px] font-bold text-slate-400 px-1 hidden md:inline">Tanda:</span>
-              {tandas.map((tanda, tIdx) => {
+              {visibleTandas.map((tanda) => {
+                const tIdx = tandas.findIndex(t => (t.id || t) === (tanda.id || tanda));
                 const isSelected = selectedTandaIndex === tIdx;
                 const studentCount = (tanda.studentIds || []).length;
                 return (

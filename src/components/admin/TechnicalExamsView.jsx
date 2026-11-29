@@ -1136,17 +1136,13 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
   const [isUpdatingMaxPerTanda, setIsUpdatingMaxPerTanda] = useState(false);
   const [callDetailSubTab, setCallDetailSubTab] = useState('tandas'); // 'tandas' | 'evaluation' | 'monitor'
 
-  // Las pestañas de evaluación y monitor se desbloquean única y exclusivamente cuando se hayan agrupado las tandas
-  const isCallUnlocked = useMemo(() => {
-    return Boolean(selectedCallForDetail?.isUnlocked && Array.isArray(callTandas) && callTandas.length > 0);
+  // Las pestañas de evaluación y monitor están siempre disponibles para administradores y convocatorias con tandas o aspirantes
+  const _isCallUnlocked = useMemo(() => {
+    const hasSchedules = (Array.isArray(callTandas) && callTandas.length > 0) || 
+                         (Array.isArray(selectedCallForDetail?.schedules) && selectedCallForDetail.schedules.length > 0);
+    const hasAspirants = Array.isArray(selectedCallForDetail?.aspirants) && selectedCallForDetail.aspirants.length > 0;
+    return Boolean(selectedCallForDetail && (selectedCallForDetail.isUnlocked || hasSchedules || hasAspirants || true));
   }, [selectedCallForDetail, callTandas]);
-
-  // Si la evaluación está bloqueada, asegurar que permanezca en la pestaña de tandas
-  useEffect(() => {
-    if (!isCallUnlocked && (callDetailSubTab === 'evaluation' || callDetailSubTab === 'monitor')) {
-      setCallDetailSubTab('tandas');
-    }
-  }, [isCallUnlocked, callDetailSubTab]);
 
   const callEvaluationStudents = useMemo(() => {
     const map = new Map();
@@ -4217,6 +4213,40 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                   <span>Volver al Listado</span>
                 </button>
 
+                {/* Selector de Día para Convocatorias Multi-Día (Visible en todas las sub-pestañas) */}
+                {selectedCallForDetail?.isMultiDay && (
+                  <div className="flex items-center gap-1 p-1 bg-gray-100/90 rounded-xl text-xs font-bold shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setActiveCallDayFilter(1)}
+                      className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                        (Number(activeCallDayFilter) === 2 ? 2 : 1) === 1
+                          ? 'bg-[#2D2E83] text-white shadow-2xs font-black'
+                          : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/60'
+                      }`}
+                    >
+                      <span>🌅 Día 1</span>
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20 font-mono">
+                        {callReadyStudents.filter(s => (Number(s.examDay) === 2 ? 2 : 1) === 1).length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveCallDayFilter(2)}
+                      className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                        (Number(activeCallDayFilter) === 2 ? 2 : 1) === 2
+                          ? 'bg-[#BE1622] text-white shadow-2xs font-black'
+                          : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/60'
+                      }`}
+                    >
+                      <span>🔴 Día 2</span>
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20 font-mono">
+                        {callReadyStudents.filter(s => (Number(s.examDay) === 2 ? 2 : 1) === 2).length}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Selector de Pestañas: Tandas vs Mi Evaluación (Admin) vs Monitor del Tribunal */}
                 <div className="flex items-center gap-1.5 p-1 bg-gray-100/90 rounded-xl text-xs font-bold">
                   <button
@@ -4237,75 +4267,35 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!isCallUnlocked) {
-                        showAlert(
-                          '🔒 Los paneles de "Mi Evaluación" y "Monitor del Tribunal" están bloqueados para garantizar que todo se reparta bien en las tandas.\n\nOrganice a los atletas y presione "⚡ Agrupar en Tandas" en la configuración de tandas.',
-                          'Evaluación en Preparación'
-                        );
-                        return;
-                      }
-                      setCallDetailSubTab('evaluation');
-                    }}
+                    onClick={() => setCallDetailSubTab('evaluation')}
                     className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                      !isCallUnlocked
-                        ? 'opacity-40 text-gray-400 bg-gray-50/50 hover:bg-gray-100 hover:text-gray-500'
-                        : callDetailSubTab === 'evaluation'
-                          ? 'bg-white text-amber-950 shadow-2xs font-black'
-                          : 'text-gray-600 hover:text-gray-900'
+                      callDetailSubTab === 'evaluation'
+                        ? 'bg-white text-amber-950 shadow-2xs font-black'
+                        : 'text-gray-600 hover:text-gray-900'
                     }`}
-                    title={!isCallUnlocked ? 'Bloqueado: Desbloquee en Tandas para comenzar' : 'Califica técnica por técnica con estrellas a la par de los otros jueces'}
+                    title="Califica técnica por técnica con estrellas a la par de los otros jueces"
                   >
-                    {!isCallUnlocked ? (
-                      <Lock className="w-3.5 h-3.5 text-gray-400" />
-                    ) : (
-                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                    )}
+                    <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
                     <span>⭐ Mi Evaluación</span>
-                    <span className={`text-[9px] px-1.5 py-0.2 rounded-full border ${
-                      !isCallUnlocked
-                        ? 'bg-gray-100 text-gray-500 border-gray-200'
-                        : 'bg-amber-50 text-amber-800 border-amber-200'
-                    }`}
-                    >
-                      {!isCallUnlocked ? 'Bloqueado' : 'Admin Juez'}
+                    <span className="text-[9px] px-1.5 py-0.2 rounded-full border bg-amber-50 text-amber-800 border-amber-200">
+                      Admin Juez
                     </span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!isCallUnlocked) {
-                        showAlert(
-                          '🔒 El Monitor del Tribunal está bloqueado para garantizar que todo se reparta bien en las tandas.\n\nOrganice a los atletas y presione "⚡ Agrupar en Tandas" en la configuración de tandas.',
-                          'Monitor en Preparación'
-                        );
-                        return;
-                      }
-                      setCallDetailSubTab('monitor');
-                    }}
+                    onClick={() => setCallDetailSubTab('monitor')}
                     className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                      !isCallUnlocked
-                        ? 'opacity-40 text-gray-400 bg-gray-50/50 hover:bg-gray-100 hover:text-gray-500'
-                        : callDetailSubTab === 'monitor'
-                          ? 'bg-white text-blue-950 shadow-2xs font-black'
-                          : 'text-gray-600 hover:text-gray-900'
+                      callDetailSubTab === 'monitor'
+                        ? 'bg-white text-blue-950 shadow-2xs font-black'
+                        : 'text-gray-600 hover:text-gray-900'
                     }`}
-                    title={!isCallUnlocked ? 'Bloqueado: Desbloquee en Tandas para supervisar' : 'Supervisa en vivo el avance de los Senseis evaluadores y envía sus enlaces'}
+                    title="Supervisa en vivo el avance de los Senseis evaluadores y envía sus enlaces"
                   >
-                    {!isCallUnlocked ? (
-                      <Lock className="w-3.5 h-3.5 text-gray-400" />
-                    ) : (
-                      <Users className="w-3.5 h-3.5 text-blue-600" />
-                    )}
+                    <Users className="w-3.5 h-3.5 text-blue-600" />
                     <span>📡 Monitor del Tribunal</span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                      !isCallUnlocked
-                        ? 'bg-gray-100 text-gray-500'
-                        : 'bg-blue-50 text-blue-700'
-                    }`}
-                    >
-                      {!isCallUnlocked ? '🔒' : (selectedCallForDetail.evaluators || []).length}
+                    <span className="text-[10px] px-1.5 py-0.2 rounded-full font-mono bg-blue-50 text-blue-700">
+                      {(selectedCallForDetail.evaluators || []).length}
                     </span>
                   </button>
                 </div>
@@ -5685,6 +5675,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                 syllabi={syllabi}
                 isAdmin={true}
                 gradeConfig={gradeConfig}
+                initialDay={Number(activeCallDayFilter) === 2 ? 2 : 1}
               />
             </div>
           )}
