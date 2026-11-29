@@ -288,16 +288,16 @@ function StudentMonitorDrawer({
   const colegiadoKumite = kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null;
   const colegiadoAspectos = aspectosVals.length ? Math.round(aspectosVals.reduce((a, b) => a + b, 0) / aspectosVals.length) : null;
 
-  // Bases numéricas de cada fase
+  // Bases numéricas de cada fase (inician al 100% de estrellas oficiales)
   const baseKihon = colegiadoKihon !== null 
     ? colegiadoKihon 
-    : (consolidation?.phaseScores?.kihon ?? (consolidation?.technicalPercentage || 80));
+    : (consolidation?.phaseScores?.kihon ?? (consolidation?.technicalPercentage || 100));
   const baseKata = colegiadoKata !== null 
     ? colegiadoKata 
-    : (consolidation?.phaseScores?.kata ?? (consolidation?.technicalPercentage || 80));
+    : (consolidation?.phaseScores?.kata ?? (consolidation?.technicalPercentage || 100));
   const baseKumite = colegiadoKumite !== null 
     ? colegiadoKumite 
-    : (consolidation?.phaseScores?.kumite ?? (consolidation?.technicalPercentage || 80));
+    : (consolidation?.phaseScores?.kumite ?? (consolidation?.technicalPercentage || 100));
 
   // Calificaciones finales ajustadas por fase (clamped 0 a 100%)
   const finalKihon = Math.min(100, Math.max(0, baseKihon + (phaseAdjustments.kihon || 0)));
@@ -459,12 +459,12 @@ function StudentMonitorDrawer({
   }, [evalItems, studentTechs, studentSyllabus]);
 
   const defaultKihonBullets = useMemo(() => {
-    const effScore = colegiadoKihon || baseKihon || 80;
+    const effScore = colegiadoKihon || baseKihon || 100;
     return getPhaseImprovementBullets('kihon', kihonNotesList, kihonTechScores, effScore, targetRankStr, '', kihonAspectScores);
   }, [kihonNotesList, kihonTechScores, colegiadoKihon, baseKihon, targetRankStr, kihonAspectScores]);
 
   const defaultKataBullets = useMemo(() => {
-    const effScore = colegiadoKata || baseKata || 80;
+    const effScore = colegiadoKata || baseKata || 100;
     if (kataTechScores.length > 1) {
       return kataTechScores.map((kt, idx) => {
         const rawNote = evalItems.map(e => {
@@ -479,12 +479,12 @@ function StudentMonitorDrawer({
   }, [kataNotesList, kataTechScores, colegiadoKata, baseKata, targetRankStr, studentKatas, kataAspectScores]);
 
   const defaultKumiteBullets = useMemo(() => {
-    const effScore = colegiadoKumite || baseKumite || 80;
+    const effScore = colegiadoKumite || baseKumite || 100;
     return getPhaseImprovementBullets('kumite', kumiteNotesList, kumiteTechScores, effScore, targetRankStr, '', kumiteAspectScores);
   }, [kumiteNotesList, kumiteTechScores, colegiadoKumite, baseKumite, targetRankStr, kumiteAspectScores]);
 
   const defaultAspectosBullets = useMemo(() => {
-    const effScore = colegiadoAspectos || 80;
+    const effScore = colegiadoAspectos || 100;
     return getPhaseImprovementBullets('aspectos', aspectosNotesList, [], effScore, targetRankStr, '', aspectosAspectScores);
   }, [aspectosNotesList, colegiadoAspectos, targetRankStr, aspectosAspectScores]);
 
@@ -1803,13 +1803,13 @@ export default function TribunalProgressMonitor({
 
       const kScore = cons?.phaseScores?.kihon !== undefined
         ? Number(cons.phaseScores.kihon)
-        : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : (cons?.finalGrade || 80));
+        : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : (cons?.finalGrade || 100));
       const kaScore = cons?.phaseScores?.kata !== undefined
         ? Number(cons.phaseScores.kata)
-        : (kataVals.length ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : (cons?.finalGrade || 80));
+        : (kataVals.length ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : (cons?.finalGrade || 100));
       const kuScore = cons?.phaseScores?.kumite !== undefined
         ? Number(cons.phaseScores.kumite)
-        : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : (cons?.finalGrade || 80));
+        : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : (cons?.finalGrade || 100));
 
       // El promedio colegiado final es estrictamente el promedio automático de las 3 fases
       const phaseScoresList = [kScore, kaScore, kuScore].filter(v => typeof v === 'number' && v > 0);
@@ -1817,7 +1817,7 @@ export default function TribunalProgressMonitor({
         ? Number(cons.finalGrade)
         : (phaseScoresList.length > 0
             ? Math.round(phaseScoresList.reduce((a, b) => a + b, 0) / phaseScoresList.length)
-            : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : 80));
+            : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : 100));
 
       const allSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
       const studentSyllabus = findSyllabusForStudent(allSyllabi, st);
@@ -2244,7 +2244,7 @@ export default function TribunalProgressMonitor({
 
           <div className="flex items-center justify-between text-[11px] text-slate-300 font-medium flex-wrap gap-2 pt-0.5">
             <span>
-              Tandas programadas: <strong className="text-white font-mono">{schedules.length} tandas</strong>
+              Bloques programados: <strong className="text-white font-mono">{schedules.length} bloques</strong>
             </span>
             <span>
               Aspirantes convocados: <strong className="text-white font-mono">{collectiveStats.totalAspirants} karatecas</strong>
@@ -2328,7 +2328,7 @@ export default function TribunalProgressMonitor({
 
                 return {
                   tandaIndex: sIdx + 1,
-                  blockName: sch.blockName || `Tanda ${sIdx + 1}`,
+                  blockName: sch.blockName || `Bloque ${sIdx + 1}`,
                   startTime: sch.startTime,
                   endTime: sch.endTime,
                   evaluatedInTanda: startedCount,
@@ -2349,26 +2349,26 @@ export default function TribunalProgressMonitor({
               let activeTandaBadge = null;
               if (schedules.length === 0) {
                 activeTandaBadge = {
-                  label: 'Sin Tandas',
+                  label: 'Sin Bloques',
                   status: 'Configuración pendiente',
                   badgeBg: 'bg-gray-100 text-gray-600 border border-gray-200'
                 };
               } else if (completedTandas.length === schedules.length && schedules.length > 0) {
                 activeTandaBadge = {
-                  label: '✓ Concluyó Todas las Tandas',
-                  status: `${completedTandas.length} de ${schedules.length} tandas evaluadas`,
+                  label: '✓ Concluyó Todos los Bloques',
+                  status: `${completedTandas.length} de ${schedules.length} bloques evaluados`,
                   badgeBg: 'bg-emerald-50 text-emerald-800 border border-emerald-300 font-black'
                 };
               } else if (inProgressTanda) {
                 activeTandaBadge = {
                   label: `Evaluando: ${inProgressTanda.blockName} (${inProgressTanda.phaseSummaryText})`,
-                  status: `${inProgressTanda.evaluatedInTanda} de ${inProgressTanda.totalInTanda} karatecas (${inProgressTanda.tandaPercent}% de tanda)`,
+                  status: `${inProgressTanda.evaluatedInTanda} de ${inProgressTanda.totalInTanda} karatecas (${inProgressTanda.tandaPercent}% de bloque)`,
                   badgeBg: 'bg-amber-100 text-amber-950 border border-amber-400 font-black ring-2 ring-amber-400/50'
                 };
               } else if (completedTandas.length > 0 && nextPendingTanda) {
                 activeTandaBadge = {
                   label: `Siguiente: ${nextPendingTanda.blockName}`,
-                  status: `Tandas previas listas (${completedTandas.length}/${schedules.length})`,
+                  status: `Bloques previos listos (${completedTandas.length}/${schedules.length})`,
                   badgeBg: 'bg-blue-50 text-blue-800 border border-blue-300 font-black'
                 };
               } else if (nextPendingTanda) {
@@ -2379,7 +2379,7 @@ export default function TribunalProgressMonitor({
                 };
               } else {
                 activeTandaBadge = {
-                  label: 'Tandas Vacías',
+                  label: 'Bloques Vacíos',
                   status: 'Sin karatecas asignados',
                   badgeBg: 'bg-gray-100 text-gray-600 border border-gray-200'
                 };
@@ -2420,7 +2420,7 @@ export default function TribunalProgressMonitor({
                       </span>
                     </div>
 
-                    {/* EN QUÉ TANDA VA EL SENSEI (DESTACADO PRINCIPAL) */}
+                    {/* EN QUÉ BLOQUE VA EL SENSEI (DESTACADO PRINCIPAL) */}
                     <div className={`p-3 rounded-xl border flex flex-col gap-1 transition-all ${
                       inProgressTanda 
                         ? 'bg-amber-50/90 border-amber-300 shadow-2xs' 
@@ -2466,13 +2466,13 @@ export default function TribunalProgressMonitor({
                       </div>
                     </div>
 
-                    {/* DESGLOSE VISUAL DE TODAS LAS TANDAS CON LLENADO PROGRESIVO Y MICRO-FASES */}
+                    {/* DESGLOSE VISUAL DE TODOS LOS BLOQUES CON LLENADO PROGRESIVO Y MICRO-FASES */}
                     {schedules.length > 0 && (
                       <div className="space-y-1.5 pt-0.5">
                         <div className="flex items-center justify-between text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-                          <span>Recorrido de Tandas</span>
+                          <span>Recorrido de Bloques</span>
                           <span className="font-mono text-indigo-700 font-black">
-                            {completedTandas.length} / {schedules.length} listas
+                            {completedTandas.length} / {schedules.length} listos
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
@@ -2501,7 +2501,7 @@ export default function TribunalProgressMonitor({
 
                               {/* Contenido en capa superior legible */}
                               <div className="relative z-10 space-y-1.5 w-full">
-                                {/* Cabecera de la tanda: Nombre y Badge de Porcentaje */}
+                                {/* Cabecera del bloque: Nombre y Badge de Porcentaje */}
                                 <div className="flex items-center justify-between gap-1">
                                   <span className={`text-[11px] font-black truncate ${
                                     tp.isComplete ? 'text-emerald-950' : tp.isInProgress ? 'text-amber-950 font-black' : 'text-gray-600'
@@ -2534,11 +2534,11 @@ export default function TribunalProgressMonitor({
                                   />
                                 </div>
 
-                                {/* Contador de karatecas de la tanda */}
+                                {/* Contador de karatecas del bloque */}
                                 <div className="flex items-center justify-between text-[9px] font-mono text-gray-600">
                                   <span>{tp.evaluatedInTanda} de {tp.totalInTanda} kar.</span>
                                   <span className="font-semibold text-gray-500">
-                                    {tp.isComplete ? 'Completa' : tp.isInProgress ? 'En Tatami' : 'En Espera'}
+                                    {tp.isComplete ? 'Completo' : tp.isInProgress ? 'En Tatami' : 'En Espera'}
                                   </span>
                                 </div>
 
@@ -2649,7 +2649,7 @@ export default function TribunalProgressMonitor({
                 <Layers className="w-4 h-4 text-[#2D2E83]" />
                 <div>
                   <h4 className="text-xs sm:text-sm font-black text-gray-900">
-                    Evaluaciones Tanda por Tanda de los demás Senseis
+                    Evaluaciones Bloque por Bloque de los demás Senseis
                   </h4>
                   <p className="text-[11px] text-gray-500">
                     Supervisa qué ha calificado cada sensei colega para cada karateca
@@ -2657,7 +2657,7 @@ export default function TribunalProgressMonitor({
                 </div>
               </div>
 
-              {/* Selector de Pestañas de Tandas */}
+              {/* Selector de Pestañas de Bloques */}
               {schedules.length > 1 && (
                 <div className="flex items-center gap-1 overflow-x-auto pb-2 custom-scrollbar">
                   <button
@@ -2669,7 +2669,7 @@ export default function TribunalProgressMonitor({
                         : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     }`}
                   >
-                    Todas las Tandas ({schedules.length})
+                    Todos los Bloques ({schedules.length})
                   </button>
                   {schedules.map((sch, sIdx) => (
                     <button
@@ -2682,7 +2682,7 @@ export default function TribunalProgressMonitor({
                           : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                       }`}
                     >
-                      {sch.blockName || `Tanda ${sIdx + 1}`}
+                      {sch.blockName || `Bloque ${sIdx + 1}`}
                     </button>
                   ))}
                 </div>
@@ -2691,7 +2691,7 @@ export default function TribunalProgressMonitor({
 
             {displayedSchedules.length === 0 ? (
               <div className="py-8 text-center text-xs text-gray-400 font-bold">
-                No hay tandas configuradas para esta convocatoria.
+                No hay bloques configurados para esta convocatoria.
               </div>
             ) : (
               <div className="space-y-4">
@@ -2730,14 +2730,14 @@ export default function TribunalProgressMonitor({
 
                   return (
                     <div key={tanda.id || tIdx} className="border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
-                      {/* Cabecera de la Tanda */}
+                      {/* Cabecera del Bloque */}
                       <div className="bg-gray-50 px-4 py-3 flex items-center justify-between border-b border-gray-200 flex-wrap gap-2">
                         <div className="flex items-center gap-2">
                           <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-800 font-black text-xs flex items-center justify-center">
                             #{tIdx + 1}
                           </span>
                           <span className="text-xs sm:text-sm font-black text-gray-900">
-                            {tanda.blockName || `Tanda ${tIdx + 1}`}
+                            {tanda.blockName || `Bloque ${tIdx + 1}`}
                           </span>
                           <span className="text-[11px] text-gray-500 font-mono">
                             ({tanda.startTime || '09:00 AM'} - {tanda.endTime || '10:00 AM'})
@@ -2748,7 +2748,7 @@ export default function TribunalProgressMonitor({
                         </span>
                       </div>
 
-                      {/* Tabla de la Tanda */}
+                      {/* Tabla del Bloque */}
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
                           <thead>
@@ -2772,7 +2772,7 @@ export default function TribunalProgressMonitor({
                             {tandaStudentsList.length === 0 ? (
                               <tr>
                                 <td colSpan={evaluatorsProgress.length + 3} className="py-6 text-center text-xs text-gray-400 font-medium">
-                                  No hay karatecas matriculados en esta tanda todavía.
+                                  No hay karatecas matriculados en este bloque todavía.
                                 </td>
                               </tr>
                             ) : (

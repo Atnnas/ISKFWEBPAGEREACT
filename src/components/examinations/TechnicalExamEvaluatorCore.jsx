@@ -175,7 +175,7 @@ export default function TechnicalExamEvaluatorCore({
             setLiveStudents([...res.students].sort(compareStudentsForExam));
           }
           if (oldSig) {
-            setRosterAlert('¡Tandas y orden de karatecas actualizados en vivo por la administración!');
+            setRosterAlert('¡Bloques y orden de karatecas actualizados en vivo por la administración!');
 
             // Feedback de audio marcial suave (campanilla de tatami)
             try {
@@ -1590,8 +1590,8 @@ export default function TechnicalExamEvaluatorCore({
       setSelectedTechniqueIndex(0);
       setStudentTechOverrides({});
       setTandaToast({
-        title: `Tanda Anterior: ${tandas[prevTIdx]?.blockName || `Tanda ${prevTIdx + 1}`}`,
-        desc: `Regresando a los karatecas de la tanda ${prevTIdx + 1}`
+        title: `Bloque Anterior: ${tandas[prevTIdx]?.blockName || `Bloque ${prevTIdx + 1}`}`,
+        desc: `Regresando a los karatecas del bloque ${prevTIdx + 1}`
       });
       if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -1926,7 +1926,7 @@ export default function TechnicalExamEvaluatorCore({
       if (unrated.length > 0) {
         const names = unrated.map(s => s.name).join(', ');
         alert(
-          `⚠️ Atención: Los siguientes karatecas de la tanda no tienen notas registradas en ${phaseToReview.toUpperCase()}:\n\n${names}\n\nPor favor asígneles nota con los botones ▲ / ▼ en este recuadro o regrese a las técnicas para calificarlos con estrellas antes de aprobar la fase.`
+          `⚠️ Atención: Los siguientes karatecas del bloque no tienen notas registradas en ${phaseToReview.toUpperCase()}:\n\n${names}\n\nPor favor asígneles nota con los botones ▲ / ▼ en este recuadro o regrese a las técnicas para calificarlos con estrellas antes de aprobar la fase.`
         );
         return;
       }
@@ -2012,7 +2012,7 @@ export default function TechnicalExamEvaluatorCore({
       setSelectedTechniqueIndex(0);
       setStudentTechOverrides({});
       setTandaToast({
-        title: `¡Avanzando a ${tandas[nextTIdx]?.blockName || `Tanda ${nextTIdx + 1}`}!`,
+        title: `¡Avanzando a ${tandas[nextTIdx]?.blockName || `Bloque ${nextTIdx + 1}`}!`,
         desc: `Cargando el siguiente grupo de karatecas en el tatami.`
       });
       if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2126,7 +2126,7 @@ export default function TechnicalExamEvaluatorCore({
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-400 font-bold shadow-xl">
           <div className="max-w-md mx-auto space-y-2">
             <div className="text-3xl">🥋</div>
-            <div className="text-sm font-black text-white">Esta tanda no tiene karatecas asignados aún</div>
+            <div className="text-sm font-black text-white">Este bloque no tiene karatecas asignados aún</div>
             <div className="text-xs text-slate-400">
               La administración está organizando el tatami. En cuanto se asigne un karateca, aparecerá automáticamente en pantalla en tiempo real.
             </div>
@@ -2355,7 +2355,7 @@ export default function TechnicalExamEvaluatorCore({
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
                         <tr className="bg-slate-950/70 border-b border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                          <th className="py-2.5 px-3 min-w-[210px] sm:min-w-[240px] align-middle sticky left-0 z-30 bg-slate-950 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
+                          <th className="py-2.5 px-3 min-w-[250px] sm:min-w-[280px] align-middle sticky left-0 z-30 bg-slate-950 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
                             Karateca
                           </th>
                           {displayedCriteria.map((criterion, cIdx) => (
@@ -2417,7 +2417,7 @@ export default function TechnicalExamEvaluatorCore({
                               key={sId}
                               className="hover:bg-slate-800/40 transition-colors group"
                             >
-                              <td className="py-2.5 px-3 min-w-[210px] sm:min-w-[240px] align-middle sticky left-0 z-20 bg-slate-900 group-hover:bg-slate-800 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
+                              <td className="py-2.5 px-3 min-w-[250px] sm:min-w-[280px] align-middle sticky left-0 z-20 bg-slate-900 group-hover:bg-slate-800 border-r-2 border-slate-700/80 shadow-[4px_0_12px_rgba(0,0,0,0.6)]">
                                 <div className="flex items-center gap-2">
                                   {isDirectorRoy && (
                                     <button
@@ -2448,6 +2448,13 @@ export default function TechnicalExamEvaluatorCore({
                                         className="w-full h-full object-cover"
                                         onError={(e) => {
                                           e.currentTarget.style.display = 'none';
+                                          const parent = e.currentTarget.parentElement;
+                                          if (parent && !parent.querySelector('.fallback-initials')) {
+                                            const span = document.createElement('span');
+                                            span.className = 'fallback-initials font-black text-xs text-slate-300';
+                                            span.innerText = student.name ? student.name.substring(0, 2).toUpperCase() : '🥋';
+                                            parent.appendChild(span);
+                                          }
                                         }}
                                       />
                                     ) : (
@@ -2708,7 +2715,7 @@ export default function TechnicalExamEvaluatorCore({
                 </div>
               )}
 
-              <span className="text-[11px] font-bold text-slate-400 px-1 hidden md:inline">Tanda:</span>
+              <span className="text-[11px] font-bold text-slate-400 px-1 hidden md:inline">Bloque:</span>
               {visibleTandas.map((tanda) => {
                 const tIdx = tandas.findIndex(t => (t.id || t) === (tanda.id || tanda));
                 const isSelected = selectedTandaIndex === tIdx;
@@ -2726,7 +2733,7 @@ export default function TechnicalExamEvaluatorCore({
                       : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                       }`}
                   >
-                    <span>{tanda.blockName || `Tanda ${tIdx + 1}`}</span>
+                    <span>{tanda.blockName || `Bloque ${tIdx + 1}`}</span>
                     {call?.isMultiDay && (
                       <span className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${Number(tanda.day) === 2 ? 'bg-red-500/20 text-rose-300' : 'bg-blue-500/20 text-blue-300'
                         }`}>
@@ -2747,7 +2754,7 @@ export default function TechnicalExamEvaluatorCore({
                 onClick={() => pollCallRoster(true)}
                 disabled={isSyncingRoster}
                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-all cursor-pointer active:scale-95"
-                title="Sincronizar tandas y orden de karatecas en vivo"
+                title="Sincronizar bloques y orden de karatecas en vivo"
               >
                 <RefreshCw className={`w-3 h-3 ${isSyncingRoster ? 'animate-spin text-amber-400' : 'text-slate-400'}`} />
               </button>
@@ -2789,10 +2796,10 @@ export default function TechnicalExamEvaluatorCore({
                 type="button"
                 onClick={handlePrevTechnique}
                 className="h-10 px-3 bg-indigo-950 hover:bg-indigo-900 text-amber-300 border border-amber-400/40 rounded-xl text-xs font-black transition-all flex items-center gap-1 cursor-pointer shadow-md active:scale-95 shrink-0"
-                title={`Volver a ${tandas[selectedTandaIndex - 1]?.blockName || `Tanda ${selectedTandaIndex}`}`}
+                title={`Volver a ${tandas[selectedTandaIndex - 1]?.blockName || `Bloque ${selectedTandaIndex}`}`}
               >
                 <ChevronLeft className="w-4 h-4 text-amber-400 stroke-[3]" />
-                <span className="hidden sm:inline">Tanda Anterior</span>
+                <span className="hidden sm:inline">Bloque Anterior</span>
               </button>
             ) : (
               <button
@@ -2815,7 +2822,7 @@ export default function TechnicalExamEvaluatorCore({
                 setShowPhaseReviewModal(true);
               }}
               className="h-10 px-3 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-amber-400/30 shrink-0"
-              title="Verificar y afinar notas de la tanda para esta fase"
+              title="Verificar y afinar notas del bloque para esta fase"
             >
               <span>Revisar <strong>{effectivePhase.toUpperCase()}</strong></span>
             </button>
@@ -2826,7 +2833,7 @@ export default function TechnicalExamEvaluatorCore({
                 type="button"
                 onClick={handleNextTechnique}
                 className="h-10 px-4 sm:px-5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black rounded-xl text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-300 active:scale-95 shrink-0"
-                title={`Verificar fin de fase y avanzar a ${tandas[selectedTandaIndex + 1]?.blockName || `Tanda ${selectedTandaIndex + 2}`}`}
+                title={`Verificar fin de fase y avanzar a ${tandas[selectedTandaIndex + 1]?.blockName || `Bloque ${selectedTandaIndex + 2}`}`}
               >
                 <span>Fin de {effectivePhase.toUpperCase()} ►</span>
               </button>
@@ -2835,7 +2842,7 @@ export default function TechnicalExamEvaluatorCore({
                 type="button"
                 onClick={handleNextTechnique}
                 className="h-10 px-4 sm:px-5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95 shrink-0"
-                title="Has concluido la última tanda del examen"
+                title="Has concluido el último bloque del examen"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
                 <span>Fin de {effectivePhase.toUpperCase()} ►</span>
@@ -3115,7 +3122,7 @@ export default function TechnicalExamEvaluatorCore({
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-400">
-                      Revisión de Fin de Tanda • {tandas[selectedTandaIndex]?.blockName || `Tanda ${selectedTandaIndex + 1}`}
+                      Revisión de Fin de Bloque • {tandas[selectedTandaIndex]?.blockName || `Bloque ${selectedTandaIndex + 1}`}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                       <span className="text-xs sm:text-sm font-black text-slate-300 uppercase tracking-wider">
@@ -3319,7 +3326,7 @@ export default function TechnicalExamEvaluatorCore({
                   ) : !isLastPhaseInTanda ? (
                     <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black uppercase text-sm sm:text-base ml-1 px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40">{availablePhaseKeys[currentPhaseIndex + 1]?.toUpperCase()}</span> ►</>
                   ) : hasNextTanda ? (
-                    <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black ml-1">Siguiente Tanda</span> ►</>
+                    <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black ml-1">Siguiente Bloque</span> ►</>
                   ) : (
                     <>Concluir Examen y Ver <span className="text-amber-300 font-black ml-1">Dictamen Final</span> ►</>
                   )}
@@ -3331,7 +3338,7 @@ export default function TechnicalExamEvaluatorCore({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: MONITOR DEL TRIBUNAL (SUPERVISIÓN TANDA POR TANDA DE COLEGAS) */}
+      {/* MODAL: MONITOR DEL TRIBUNAL (SUPERVISIÓN BLOQUE POR BLOQUE DE COLEGAS) */}
       {/* ========================================================================= */}
       {showTribunalMonitorModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
@@ -3345,7 +3352,7 @@ export default function TechnicalExamEvaluatorCore({
                 <div>
                   <h3 className="text-sm font-black text-white">Monitor del Tribunal Examinador</h3>
                   <p className="text-[11px] text-slate-400">
-                    Supervisión en tiempo real tanda por tanda de los demás Senseis
+                    Supervisión en tiempo real bloque por bloque de los demás Senseis
                   </p>
                 </div>
               </div>
