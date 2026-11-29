@@ -30,7 +30,8 @@ import {
   RefreshCw,
   Maximize2,
   Minimize2,
-  Zap
+  Zap,
+  Filter
 } from 'lucide-react';
 import { saveEvaluatorAtomicGrade, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
@@ -54,6 +55,32 @@ import {
   DEFAULT_TECHNIQUES,
   getMartialCriterionIcon
 } from '../../lib/utils/evaluatorHelpers';
+
+const DEFAULT_KIHON_PILLARS_POINTS = {
+  piernas: [
+    'Demuestra y ejecuta bien las posiciones básicas',
+    'Distribuye el peso y coloca los pies correctamente según la posición',
+    'Evita mover los pies innecesariamente al desplazarse',
+    'Mantiene balance y equilibrio; se desplaza con rapidez adecuada',
+    'Aplica la técnica de pateo (preparación y ejecución) con extensión y contracción',
+    'Coloca bien el pie base y el pie de impacto'
+  ],
+  tronco: [
+    'Mueve las caderas según la técnica y las mantiene al mismo nivel',
+    'Mantiene la postura erguida',
+    'Sostiene la mirada y dirige la cabeza hacia el objetivo (real o imaginario)'
+  ],
+  brazos: [
+    'Define dirección y nivel de la técnica',
+    'Realiza correctamente la preparación y la acción',
+    'Mantiene hombros y muñecas en posición adecuada',
+    'Demuestra tensión y relajación correctas'
+  ],
+  estado_fisico_mental: [
+    'Fuerza, rapidez de reacción, potencia, agilidad y equilibrio',
+    'Carácter marcial, concentración, kime, kiai y control'
+  ]
+};
 
 export default function TechnicalExamEvaluatorCore({
   call,
@@ -436,6 +463,9 @@ export default function TechnicalExamEvaluatorCore({
 
   // Control manual independiente de técnica por karateca en caso de desajuste en tatami
   const [studentTechOverrides, setStudentTechOverrides] = useState({});
+
+  // Filtro de categoría de aspectos en Kihon (para enfocar o ver todos)
+  const [selectedAspectCategory, setSelectedAspectCategory] = useState('all');
 
   // Modal rápido de observaciones por estudiante
   const [activeObsStudent, setActiveObsStudent] = useState(null);
@@ -900,57 +930,51 @@ export default function TechnicalExamEvaluatorCore({
       return (defaultKumite?.points || []).map((p, pIdx) => parseAspectPoint(p, pIdx, 'kumite')).filter(Boolean);
     }
 
-    // 4. Fase de Kihon: Clasificación oficial en 4 pilares corporales ISKF
-    return [
-      {
-        key: 'piernas',
-        label: 'Piernas',
-        short: 'Piernas',
-        desc: 'Posiciones básicas, distribución de peso, desplazamientos, balance, patadas y pie base/impacto',
-        bullets: [
-          'Demuestra y ejecuta bien las posiciones básicas',
-          'Distribuye el peso y coloca los pies correctamente según la posición',
-          'Evita mover los pies innecesariamente al desplazarse',
-          'Mantiene balance y equilibrio; se desplaza con rapidez adecuada',
-          'Aplica la técnica de pateo (preparación y ejecución) con extensión y contracción',
-          'Coloca bien el pie base y el pie de impacto'
-        ]
-      },
-      {
-        key: 'tronco',
-        label: 'Tronco',
-        short: 'Tronco',
-        desc: 'Movimiento de caderas a nivel, postura erguida, mirada y dirección de cabeza',
-        bullets: [
-          'Mueve las caderas según la técnica y las mantiene al mismo nivel',
-          'Mantiene la postura erguida',
-          'Sostiene la mirada y dirige la cabeza hacia el objetivo (real o imaginario)'
-        ]
-      },
-      {
-        key: 'brazos',
-        label: 'Brazos',
-        short: 'Brazos',
-        desc: 'Dirección y nivel, preparación y acción, posición de hombros y muñecas, tensión y relajación',
-        bullets: [
-          'Define dirección y nivel de la técnica',
-          'Realiza correctamente la preparación y la acción',
-          'Mantiene hombros y muñecas en posición adecuada',
-          'Demuestra tensión y relajación correctas'
-        ]
-      },
-      {
-        key: 'estado_fisico_mental',
-        label: 'Estado Físico y Mental',
-        short: 'Físico / Mental',
-        desc: 'Fuerza, rapidez de reacción, potencia, agilidad, equilibrio, carácter marcial, concentración, kime, kiai y control',
-        bullets: [
-          'Fuerza, rapidez de reacción, potencia, agilidad y equilibrio',
-          'Carácter marcial, concentración, kime, kiai y control'
-        ]
-      }
-    ];
+    // 4. Fase de Kihon: Cada aspecto registrado en la base de datos ordenado por Piernas, Tronco, Brazos y Físico/Mental
+    const CANONICAL_ORDER = ['piernas', 'tronco', 'brazos', 'estado_fisico_mental'];
+    const allKihonCriteria = [];
 
+    CANONICAL_ORDER.forEach(catKey => {
+      const matchedAspect = sylAspects.find(a => {
+        const cat = (a.category || a.id || '').toLowerCase();
+        return cat === catKey || cat.includes(catKey);
+      });
+
+      const pointsList = Array.isArray(matchedAspect?.points) && matchedAspect.points.length > 0
+        ? matchedAspect.points
+        : (DEFAULT_KIHON_PILLARS_POINTS[catKey] || []);
+
+      const catMeta = {
+        piernas: { title: 'Piernas', icon: '🦵', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+        tronco: { title: 'Tronco', icon: '🥋', badge: 'bg-blue-500/20 text-blue-300 border-blue-500/40' },
+        brazos: { title: 'Brazos', icon: '🥊', badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+        estado_fisico_mental: { title: 'Físico / Mental', icon: '⚡', badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' }
+      }[catKey] || { title: catKey, icon: '🥋', badge: 'bg-slate-800 text-slate-300 border-slate-700' };
+
+      pointsList.forEach((p, pIdx) => {
+        const rawText = typeof p === 'object' && p !== null ? (p.text || p.point || p.rawText || '') : String(p || '');
+        if (!rawText.trim()) return;
+
+        allKihonCriteria.push({
+          key: `${catKey}_${pIdx}`,
+          category: catKey,
+          categoryTitle: catMeta.title,
+          categoryIcon: catMeta.icon,
+          categoryBadge: catMeta.badge,
+          pointIndex: pIdx,
+          label: rawText,
+          short: `${catMeta.icon} ${catMeta.title} #${pIdx + 1}`,
+          desc: rawText,
+          rawText
+        });
+      });
+    });
+
+    if (allKihonCriteria.length > 0) {
+      return allKihonCriteria;
+    }
+
+    return [];
   }, [getStudentSyllabus]);
 
   // Agrupar los estudiantes de la tanda activa por su respectivo cinturón / temario oficial
@@ -2039,6 +2063,10 @@ export default function TechnicalExamEvaluatorCore({
               ? getStudentCriteriaForPhase(group.students[0], effectivePhase, groupActiveTech)
               : [];
 
+            const displayedCriteria = (selectedAspectCategory === 'all' || effectivePhase !== 'kihon')
+              ? groupCriteria
+              : groupCriteria.filter(c => c.category === selectedAspectCategory);
+
             const phaseTitleName = {
               kihon: 'Kihon',
               kumite: 'Kumite',
@@ -2161,6 +2189,45 @@ export default function TechnicalExamEvaluatorCore({
                     </span>
                   </div>
 
+                  {/* Selector rápido de categorías para enfocar o ver todos los aspectos de Kihon */}
+                  {effectivePhase === 'kihon' && (
+                    <div className="flex items-center gap-1.5 flex-wrap p-2 bg-slate-900 border border-slate-800 rounded-xl">
+                      <span className="text-[11px] font-bold text-slate-400 mr-1 flex items-center gap-1">
+                        <Filter className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Aspectos Técnicos:</span>
+                      </span>
+                      {[
+                        { key: 'all', label: 'Ver Todos', count: groupCriteria.length, icon: '🌟' },
+                        { key: 'piernas', label: 'Piernas', count: groupCriteria.filter(c => c.category === 'piernas').length, icon: '🦵' },
+                        { key: 'tronco', label: 'Tronco', count: groupCriteria.filter(c => c.category === 'tronco').length, icon: '🥋' },
+                        { key: 'brazos', label: 'Brazos', count: groupCriteria.filter(c => c.category === 'brazos').length, icon: '🥊' },
+                        { key: 'estado_fisico_mental', label: 'Físico / Mental', count: groupCriteria.filter(c => c.category === 'estado_fisico_mental').length, icon: '⚡' }
+                      ].map(cat => {
+                        const isSelected = selectedAspectCategory === cat.key;
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            onClick={() => setSelectedAspectCategory(cat.key)}
+                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                              isSelected
+                                ? 'bg-amber-500 text-black border-amber-400 shadow-xs font-black scale-102'
+                                : 'bg-slate-950/80 text-slate-300 hover:bg-slate-800 hover:text-white border-slate-800'
+                            }`}
+                          >
+                            <span>{cat.icon}</span>
+                            <span>{cat.label}</span>
+                            <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                              isSelected ? 'bg-black/20 text-black' : 'bg-slate-800 text-slate-400'
+                            }`}>
+                              {cat.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="overflow-x-auto custom-scrollbar pb-2">
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
@@ -2168,19 +2235,21 @@ export default function TechnicalExamEvaluatorCore({
                           <th className="py-2 px-2 min-w-[145px] sm:min-w-[165px] align-middle">
                             Karateca
                           </th>
-                          {groupCriteria.map((criterion, cIdx) => (
+                          {displayedCriteria.map((criterion, cIdx) => (
                             <th
                               key={criterion.key}
-                              className={`py-2 px-1 text-center align-middle min-w-[100px] sm:min-w-[110px] ${
+                              className={`py-2 px-1 text-center align-middle min-w-[120px] sm:min-w-[140px] max-w-[200px] ${
                                 cIdx > 0 ? 'border-l border-red-500/35' : 'border-l border-slate-800/60'
                               }`}
                             >
-                              <div className="flex flex-col items-center gap-0.5">
-                                <span className="text-[9px] font-black uppercase tracking-wider text-amber-300 bg-amber-400/10 border border-amber-400/25 px-1.5 py-0.2 rounded-md whitespace-nowrap flex items-center gap-1 shadow-2xs">
-                                  <span>{getMartialCriterionIcon(criterion)}</span>
-                                  <span>{criterion.short || `Aspecto #${cIdx + 1}`}</span>
+                              <div className="flex flex-col items-center gap-1">
+                                <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap flex items-center gap-1 shadow-2xs border ${
+                                  criterion.categoryBadge || 'bg-amber-400/10 border-amber-400/25 text-amber-300'
+                                }`}>
+                                  <span>{criterion.categoryIcon || getMartialCriterionIcon(criterion)}</span>
+                                  <span>{criterion.categoryTitle || criterion.short || `Aspecto #${cIdx + 1}`}</span>
                                 </span>
-                                <span className="text-[11px] font-bold text-slate-200 leading-tight text-center" title={criterion.desc || criterion.label}>
+                                <span className="text-[11px] font-bold text-slate-200 leading-tight text-center line-clamp-3 hover:line-clamp-none cursor-help px-1" title={criterion.desc || criterion.label}>
                                   {criterion.label}
                                 </span>
                               </div>
@@ -2263,7 +2332,7 @@ export default function TechnicalExamEvaluatorCore({
                               </td>
 
                               {/* Celdas con las 10 estrellas por criterio (10/10 pre-llenadas) */}
-                              {groupCriteria.map((criterion, cIdx) => {
+                              {displayedCriteria.map((criterion, cIdx) => {
                                 const criterionKey = `${effectivePhase}_${criterion.key}`;
                                 const currentVal = scores[criterionKey] !== undefined
                                   ? Number(scores[criterionKey])
