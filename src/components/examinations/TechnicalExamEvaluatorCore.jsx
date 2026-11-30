@@ -682,7 +682,10 @@ export default function TechnicalExamEvaluatorCore({
     return Boolean(cached && cached.lastUpdated);
   });
   const [tandaToast, setTandaToast] = useState(null);
-  const [isOnline, setIsOnline] = useState(true);
+  const [isOnline, setIsOnline] = useState(() => (typeof window !== 'undefined' ? navigator.onLine : true));
+  const [lastConfirmedSyncTime, setLastConfirmedSyncTime] = useState(null);
+  const [phaseSyncError, setPhaseSyncError] = useState(null);
+  const [phaseSyncSuccess, setPhaseSyncSuccess] = useState(false);
 
   // Auto-ocultar notificación de restauración
   useEffect(() => {
@@ -1158,11 +1161,6 @@ export default function TechnicalExamEvaluatorCore({
 
     setSaveStatus('saving');
 
-    // Timeout de seguridad: a los 2.5s garantizar que el estado visual regrese a 'saved'
-    setTimeout(() => {
-      setSaveStatus(prev => prev === 'saving' ? 'saved' : prev);
-    }, 2500);
-
     if (saveTimeoutRefs.current[studentId]) {
       clearTimeout(saveTimeoutRefs.current[studentId]);
     }
@@ -1201,18 +1199,23 @@ export default function TechnicalExamEvaluatorCore({
 
         if (res.success) {
           setSaveStatus('saved');
+          setLastConfirmedSyncTime(new Date());
+          setIsOnline(true);
         } else if (attempt < 3) {
           setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
         } else {
           console.warn('Advertencia al guardar nota atómica:', res.error);
-          setSaveStatus('error');
+          setSaveStatus(typeof window !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+          if (typeof window !== 'undefined' && !navigator.onLine) setIsOnline(false);
         }
       } catch (err) {
         if (attempt < 3) {
           setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
         } else {
           console.error('Error al persistir nota atómica:', err);
-          setSaveStatus(navigator.onLine ? 'error' : 'offline');
+          const isOff = typeof window !== 'undefined' && !navigator.onLine;
+          setSaveStatus(isOff ? 'offline' : 'error');
+          if (isOff) setIsOnline(false);
         }
       }
     };
@@ -1948,8 +1951,19 @@ export default function TechnicalExamEvaluatorCore({
     }
 
     setIsConfirmingPhase(true);
+    setPhaseSyncError(null);
+    setPhaseSyncSuccess(false);
 
-    // 2. Forzar guardado atómico en MongoDB en segundo plano (sin bloquear ni congelar la pantalla de los Senseis)
+    // Verificación preliminar de conectividad en el navegador
+    if (typeof window !== 'undefined' && !navigator.onLine) {
+      setIsOnline(false);
+      setSaveStatus('offline');
+      setPhaseSyncError('⚠️ SIN CONEXIÓN AL SERVIDOR: Su dispositivo no tiene internet. Conéctese a Wi-Fi o active datos móviles para confirmar y enviar las calificaciones a la Base de Datos antes de continuar.');
+      setIsConfirmingPhase(false);
+      return;
+    }
+
+    // Limpiar temporizadores locales de guardado diferido
     Object.keys(saveTimeoutRefs.current).forEach(sId => {
       if (saveTimeoutRefs.current[sId]) {
         clearTimeout(saveTimeoutRefs.current[sId]);
@@ -1958,88 +1972,133 @@ export default function TechnicalExamEvaluatorCore({
     });
 
     setSaveStatus('saving');
-    Promise.all(tandaStudents.map(async (student) => {
-      const sId = String(student._id || student.id);
-      const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
-      const stSyllabus = getStudentSyllabus(student);
-      const phaseSum = getStudentPhaseSummary(student, phaseToReview);
 
-      const mergedPhaseAverages = {
-        ...(evalData.phaseAverages || {}),
-        [phaseToReview]: phaseSum.baseScore
-      };
-      const mergedPhaseScores = {
-        ...(evalData.phaseScores || {}),
-        [phaseToReview]: phaseSum.finalScore
-      };
-      const mergedPhaseAdjustments = {
-        ...(evalData.phaseAdjustments || {}),
-        [phaseToReview]: phaseSum.adjustment
-      };
+    try {
+      // 2. Guardado atómico OBLIGATORIO en MongoDB con confirmación por alumno
+      const saveResults = await Promise.all(tandaStudents.map(async (student) => {
+        const sId = String(student._id || student.id);
+        const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
+        const stSyllabus = getStudentSyllabus(student);
+        const phaseSum = getStudentPhaseSummary(student, phaseToReview);
 
-      return saveEvaluatorAtomicGrade({
-        callId: String(callId || call?._id || call?.id || '').trim() || null,
-        studentId: sId,
-        evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
-        evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
-        syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
-        syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
-        scores: evalData.scores || {},
-        techniqueAverages: evalData.techniqueAverages || {},
-        observations: evalData.observations || {},
-        percentage: Number(evalData.percentage) || phaseSum.finalScore,
-        pointsEarned: Number(evalData.pointsEarned) || 0,
-        pointsPossible: Number(evalData.pointsPossible) || 0,
-        isPassed: Boolean(evalData.isPassed !== undefined ? evalData.isPassed : (phaseSum.finalScore >= 70)),
-        phaseNotes: evalData.phaseNotes || {},
-        phaseAverages: mergedPhaseAverages,
-        phaseAdjustments: mergedPhaseAdjustments,
-        phaseScores: mergedPhaseScores,
-        finalComments: evalData.finalComments || '',
-        notes: evalData.notes || ''
-      });
-    })).then(() => {
+        const mergedPhaseAverages = {
+          ...(evalData.phaseAverages || {}),
+          [phaseToReview]: phaseSum.baseScore
+        };
+        const mergedPhaseScores = {
+          ...(evalData.phaseScores || {}),
+          [phaseToReview]: phaseSum.finalScore
+        };
+        const mergedPhaseAdjustments = {
+          ...(evalData.phaseAdjustments || {}),
+          [phaseToReview]: phaseSum.adjustment
+        };
+
+        return saveEvaluatorAtomicGrade({
+          callId: String(callId || call?._id || call?.id || '').trim() || null,
+          studentId: sId,
+          evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
+          evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
+          syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
+          syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
+          scores: evalData.scores || {},
+          techniqueAverages: evalData.techniqueAverages || {},
+          observations: evalData.observations || {},
+          percentage: Number(evalData.percentage) || phaseSum.finalScore,
+          pointsEarned: Number(evalData.pointsEarned) || 0,
+          pointsPossible: Number(evalData.pointsPossible) || 0,
+          isPassed: Boolean(evalData.isPassed !== undefined ? evalData.isPassed : (phaseSum.finalScore >= 70)),
+          phaseNotes: evalData.phaseNotes || {},
+          phaseAverages: mergedPhaseAverages,
+          phaseAdjustments: mergedPhaseAdjustments,
+          phaseScores: mergedPhaseScores,
+          finalComments: evalData.finalComments || '',
+          notes: evalData.notes || ''
+        });
+      }));
+
+      // Validar si algún alumno no devolvió confirmación exitosa
+      const failed = saveResults.filter(r => !r || !r.success);
+      if (failed.length > 0) {
+        console.error('Fallo de guardado en el servidor:', failed);
+        setPhaseSyncError(`⚠️ ERROR EN EL SERVIDOR: ${failed.length} de ${tandaStudents.length} notas no pudieron confirmarse en la Base de Datos. Sus notas siguen protegidas en esta tablet. Por favor verifique la conexión y presione "Reintentar Guardado en Servidor".`);
+        setSaveStatus('error');
+        setIsConfirmingPhase(false);
+        return; // BLOQUEO SEVERO: NO AVANZAR
+      }
+
+      // Confirmación exitosa en servidor
+      setLastConfirmedSyncTime(new Date());
       setSaveStatus('saved');
-    }).catch(err => {
-      console.error('Error al forzar guardado de tanda:', err);
-      setSaveStatus('saved');
-    }).finally(() => {
+      setIsOnline(true);
+      setPhaseSyncError(null);
+      setPhaseSyncSuccess(true);
+
+      // Esperar 800ms para que el Sensei vea el mensaje verde de éxito
+      await new Promise(resolve => setTimeout(resolve, 800));
+
+      setPhaseSyncSuccess(false);
       setIsConfirmingPhase(false);
-    });
+      setShowPhaseReviewModal(false);
 
-    // ⚡ Avance instantáneo en 0ms: cerrar modal y continuar a la siguiente fase o tanda
-    setShowPhaseReviewModal(false);
+      // 1. Si faltan fases en esta tanda (Kihon -> Kumite -> Kata...)
+      if (!isLastPhaseInTanda) {
+        setSelectedPhase(availablePhaseKeys[currentPhaseIndex + 1]);
+        setSelectedTechniqueIndex(0);
+        setStudentTechOverrides({});
+        if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
 
-    // 1. Si faltan fases en esta tanda (Kihon -> Kumite -> Kata...)
-    if (!isLastPhaseInTanda) {
-      setSelectedPhase(availablePhaseKeys[currentPhaseIndex + 1]);
-      setSelectedTechniqueIndex(0);
-      setStudentTechOverrides({});
-      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
+      // 2. Concluyó la última fase de esta tanda, ¿hay siguiente tanda?
+      if (hasNextTanda) {
+        const nextTIdx = selectedTandaIndex + 1;
+        setSelectedTandaIndex(nextTIdx);
+        setSelectedPhase(availablePhaseKeys[0] || 'kihon');
+        setSelectedTechniqueIndex(0);
+        setStudentTechOverrides({});
+        setTandaToast({
+          title: `¡Avanzando a ${formatBlockTitle(tandas[nextTIdx]?.blockName, `Bloque ${nextTIdx + 1}`)}!`,
+          desc: `Cargando el siguiente grupo de karatecas en el tatami.`
+        });
+        if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // 3. Último paso de la última tanda del examen completo: abrir el monitor del tribunal
+      setShowTribunalMonitorModal(true);
+    } catch (err) {
+      console.error('Error al forzar guardado de tanda:', err);
+      const isOff = typeof window !== 'undefined' && !navigator.onLine;
+      setSaveStatus(isOff ? 'offline' : 'error');
+      if (isOff) setIsOnline(false);
+      setPhaseSyncError('⚠️ SIN CONEXIÓN AL SERVIDOR: Falló la comunicación con la Base de Datos. Sus notas están respaldadas localmente pero NO han subido a la nube. Conéctese a internet y reintente.');
+      setIsConfirmingPhase(false);
+      return; // BLOQUEO SEVERO: NO AVANZAR
     }
-
-    // 2. Concluyó la última fase de esta tanda, ¿hay siguiente tanda?
-    if (hasNextTanda) {
-      const nextTIdx = selectedTandaIndex + 1;
-      setSelectedTandaIndex(nextTIdx);
-      setSelectedPhase(availablePhaseKeys[0] || 'kihon');
-      setSelectedTechniqueIndex(0);
-      setStudentTechOverrides({});
-      setTandaToast({
-        title: `¡Avanzando a ${formatBlockTitle(tandas[nextTIdx]?.blockName, `Bloque ${nextTIdx + 1}`)}!`,
-        desc: `Cargando el siguiente grupo de karatecas en el tatami.`
-      });
-      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    // 3. Último paso de la última tanda del examen completo: abrir el monitor del tribunal
     setShowTribunalMonitorModal(true);
   };
 
   return (
     <div className="space-y-3 w-full pb-20 select-none">
+      {/* ALERTA CRÍTICA: SIN CONEXIÓN AL SERVIDOR */}
+      {(!isOnline || saveStatus === 'offline' || saveStatus === 'error') && (
+        <div className="bg-rose-600 border-2 border-rose-400 text-white p-3.5 sm:p-4 rounded-2xl flex items-center justify-between gap-3 shadow-2xl shadow-rose-950/60 animate-pulse sticky top-2 z-50">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+              <WifiOff className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+                🔴 SIN CONEXIÓN AL SERVIDOR DE BASE DE DATOS
+              </h4>
+              <p className="text-xs text-rose-100 font-semibold mt-0.5 leading-snug">
+                Atención Sensei: El dispositivo no tiene comunicación con el servidor. Sus notas están guardadas localmente en este dispositivo pero NO se han enviado a la Base de Datos. No podrá avanzar de bloque hasta restablecer la conexión.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
       {/* 1. NOTIFICACIÓN DE PROGRESO RESTAURADO */}
       {restoredToast && (
         <div className="bg-emerald-950/80 border border-emerald-500/50 text-emerald-200 px-3.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-bold animate-in fade-in duration-150">
@@ -2906,23 +2965,31 @@ export default function TechnicalExamEvaluatorCore({
                 <span>{tatamiClock}</span>
               </div>
             )}
-            <div className="hidden xl:flex items-center gap-1 shrink-0">
-              {saveStatus === 'saving' ? (
-                <span className="text-[10px] text-amber-300 flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/10 border border-amber-400/20">
-                  <RotateCcw className="w-3 h-3 animate-spin" />
-                  <span>Guardando</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(!isOnline || saveStatus === 'offline') ? (
+                <span className="text-xs font-black text-white flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-600 shadow-md animate-pulse" title="Sin conexión al servidor">
+                  <WifiOff className="w-3.5 h-3.5" />
+                  <span>🔴 SIN CONEXIÓN</span>
+                </span>
+              ) : saveStatus === 'saving' ? (
+                <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400/20 border border-amber-400/30">
+                  <RotateCcw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                  <span>Enviando a BD...</span>
+                </span>
+              ) : saveStatus === 'error' ? (
+                <span className="text-xs font-black text-rose-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-950/80 border border-rose-500/40">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Error BD</span>
                 </span>
               ) : (
-                <span className="text-[10px] text-emerald-400 flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-400/10 border border-emerald-400/20" title="Guardado">
-                  <Check className="w-3 h-3" />
-                  <span>Guardado</span>
-                </span>
-              )}
-
-              {!isOnline && (
-                <span className="text-[10px] text-rose-400 flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-500/10 border border-rose-500/20" title="Sin conexión">
-                  <WifiOff className="w-3 h-3" />
-                  <span>Offline</span>
+                <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30" title="Conexión activa con el servidor ISKF">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span>En Línea</span>
+                  {lastConfirmedSyncTime && (
+                    <span className="text-[10px] text-emerald-400/70 font-mono hidden sm:inline">
+                      ({lastConfirmedSyncTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})
+                    </span>
+                  )}
                 </span>
               )}
             </div>
@@ -3348,6 +3415,35 @@ export default function TechnicalExamEvaluatorCore({
               })}
             </div>
 
+            {/* AVISOS DE CONFIRMACIÓN O BLOQUEO POR RED */}
+            {phaseSyncError && (
+              <div className="mx-5 sm:mx-6 my-3 p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-900 flex items-start gap-3 shadow-lg animate-bounce">
+                <WifiOff className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-black text-sm text-rose-800">
+                    BLOQUEO PREVENTIVO: SIN CONFIRMACIÓN DEL SERVIDOR
+                  </p>
+                  <p className="text-xs text-rose-700 leading-relaxed font-semibold">
+                    {phaseSyncError}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {phaseSyncSuccess && (
+              <div className="mx-5 sm:mx-6 my-3 p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-500 text-emerald-900 flex items-center gap-3 shadow-lg animate-in fade-in">
+                <Check className="w-6 h-6 text-emerald-600 shrink-0" />
+                <div>
+                  <p className="font-black text-sm text-emerald-800">
+                    ✅ ¡CALIFICACIONES CONFIRMADAS EN BASE DE DATOS!
+                  </p>
+                  <p className="text-xs text-emerald-700 font-semibold">
+                    Las notas de todos los alumnos de este bloque se guardaron con éxito en el servidor. Avanzando...
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Pie del Modal con Botones Grandes Cómodos para Tablet */}
             <div className="px-5 sm:px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
               <button
@@ -3362,12 +3458,18 @@ export default function TechnicalExamEvaluatorCore({
                 type="button"
                 onClick={handleConfirmPhaseReview}
                 disabled={isConfirmingPhase}
-                className="h-13 sm:h-14 px-6 sm:px-7 rounded-xl font-bold bg-[#2D2E83] hover:bg-[#232468] text-white text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+                className={`h-13 sm:h-14 px-6 sm:px-7 rounded-xl font-bold text-white text-xs sm:text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50 ${
+                  phaseSyncError
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/30 animate-pulse'
+                    : 'bg-[#2D2E83] hover:bg-[#232468]'
+                }`}
               >
                 {isConfirmingPhase && <RefreshCw className="w-4 h-4 animate-spin text-amber-300" />}
                 <span>
                   {isConfirmingPhase ? (
-                    'Guardando y avanzando...'
+                    'Verificando y Guardando en Base de Datos...'
+                  ) : phaseSyncError ? (
+                    '🔄 Reintentar Guardado en Servidor Ahora'
                   ) : !isLastPhaseInTanda ? (
                     <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black uppercase text-sm sm:text-base ml-1 px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40">{availablePhaseKeys[currentPhaseIndex + 1]?.toUpperCase()}</span> ►</>
                   ) : hasNextTanda ? (
