@@ -35,6 +35,9 @@ import { isKyuExemptFromWrittenExam, isSameRank, findSyllabusForStudent, getKata
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConfigHelper';
 
+// Caché en memoria del cliente para renderizado instantáneo (0ms) sin spinner bloqueante
+const TRIBUNAL_CLIENT_CACHE = new Map();
+
 // Helper para formatear tiempo relativo transcurrido
 function formatTimeAgo(dateStr) {
   if (!dateStr) return null;
@@ -1848,9 +1851,10 @@ export default function TribunalProgressMonitor({
   gradeConfig: propGradeConfig = null
 }) {
   const callId = call?._id || call?.id;
-  const [isLoading, setIsLoading] = useState(true);
+  const initialCache = callId ? TRIBUNAL_CLIENT_CACHE.get(String(callId)) : null;
+  const [isLoading, setIsLoading] = useState(!initialCache);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [progressData, setProgressData] = useState(null);
+  const [progressData, setProgressData] = useState(initialCache);
   const gradeConfig = propGradeConfig || progressData?.gradeConfig || null;
   const [copiedToken, setCopiedToken] = useState(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
@@ -2117,12 +2121,14 @@ export default function TribunalProgressMonitor({
   const fetchProgress = useCallback(async (silent = false) => {
     if (!callId || isFetchingRef.current) return;
     isFetchingRef.current = true;
-    if (!silent) setIsLoading(true);
+    const hasData = Boolean(TRIBUNAL_CLIENT_CACHE.get(String(callId)) || progressData);
+    if (!silent && !hasData) setIsLoading(true);
     else setIsRefreshing(true);
 
     try {
       const res = await getTribunalProgressForCall({ callId });
       if (res && res.success) {
+        TRIBUNAL_CLIENT_CACHE.set(String(callId), res);
         setProgressData(res);
         setLastRefreshedAt(new Date());
       }
@@ -2133,7 +2139,7 @@ export default function TribunalProgressMonitor({
       setIsRefreshing(false);
       isFetchingRef.current = false;
     }
-  }, [callId]);
+  }, [callId, progressData]);
 
   // Carga inicial y sondeo periódico cada 12 segundos para mantener sincronización fluida y sin sobrecarga
   useEffect(() => {

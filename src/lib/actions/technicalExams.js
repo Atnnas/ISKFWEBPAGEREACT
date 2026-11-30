@@ -32,6 +32,7 @@ const MEMORY_CACHE = {
   syllabi: { data: null, expiresAt: 0 },
   dojos: new Map(), // dojoId -> { data, expiresAt }
   callsMeta: new Map(), // callId -> { data, expiresAt }
+  tribunalProgress: new Map(), // callId -> { data, expiresAt }
 };
 
 const getCachedGradeConfig = async () => {
@@ -2731,6 +2732,10 @@ export async function saveEvaluatorAtomicGrade({
       );
     }
 
+    if (safeCallId) {
+      MEMORY_CACHE.tribunalProgress.delete(String(safeCallId));
+    }
+
     return {
       success: true,
       evaluation: {
@@ -2809,6 +2814,13 @@ export async function getTribunalProgressForCall(params) {
       return { success: false, error: 'ID de convocatoria inválido.' };
     }
 
+    const cIdStr = String(callId);
+    const nowTime = Date.now();
+    const cachedEntry = MEMORY_CACHE.tribunalProgress?.get(cIdStr);
+    if (cachedEntry && cachedEntry.expiresAt > nowTime) {
+      return cachedEntry.data;
+    }
+
     const call = await TechnicalExamCall.findById(callId).lean();
     if (!call) {
       return { success: false, error: 'Convocatoria no encontrada.' };
@@ -2839,11 +2851,21 @@ export async function getTribunalProgressForCall(params) {
 
     const callObjId = new mongoose.Types.ObjectId(call._id);
 
-    // 2. Cargar todas las evaluaciones registradas en ESTA convocatoria de una sola consulta eficiente
-    const allCallEvals = await TechnicalExamEvaluation.find({
-      callId: callObjId,
-      studentId: { $in: studentObjIds }
-    }).lean();
+    // 2. Ejecutar consultas en PARALELO para velocidad instantánea del monitor (0 latencia acumulada)
+    const [allCallEvals, consolidations, dbStudents, gradeConfigDoc, rawDbSyllabi] = await Promise.all([
+      TechnicalExamEvaluation.find({
+        callId: callObjId,
+        studentId: { $in: studentObjIds }
+      }).lean(),
+      TechnicalExamConsolidation.find({
+        callId: callObjId
+      }).lean(),
+      studentObjIds.length > 0
+        ? Student.find({ _id: { $in: studentObjIds } }).select('name currentRank targetRank positiveAspects birthDate hasSpecialCondition specialCondition').lean()
+        : Promise.resolve([]),
+      getCachedGradeConfig(),
+      getCachedAllSyllabi()
+    ]);
 
     const seenEmails = new Set(configuredEvaluators.map(e => (e.email || '').toLowerCase().trim()));
     allCallEvals.forEach(ev => {
@@ -2882,7 +2904,6 @@ export async function getTribunalProgressForCall(params) {
     if (expectedKata === 0) expectedKata = 1;
     if (expectedKumite === 0) expectedKumite = 1;
     const totalExpectedTechniques = expectedKihon + expectedKata + expectedKumite;
-    const gradeConfigDoc = await getCachedGradeConfig();
 
     const progressByEvaluator = configuredEvaluators.map((ev) => {
       const cleanEmail = String(ev.email || '').trim().toLowerCase();
@@ -3009,8 +3030,9 @@ export async function getTribunalProgressForCall(params) {
 
         phaseAverages.total = balancedPercentage;
 
-        const studentObj = (call.students || []).find(s => (s._id || s.id)?.toString() === stId);
-        const studentRank = studentObj?.targetRank || studentObj?.currentRank || item.studentRank || '10° Kyu (Cinta Blanca)';
+        const studentObj = (call.aspirants || []).find(s => (s.studentId || s._id || s.id)?.toString() === stId);
+        const dbSt = dbStudentsMap.get(stId);
+        const studentRank = studentObj?.targetRank || dbSt?.targetRank || studentObj?.currentRank || dbSt?.currentRank || item.studentRank || '10° Kyu (Cinta Blanca)';
         const minPassingScore = getMinPassingScore(studentRank, gradeConfigDoc);
 
         evaluationsByStudent[stId] = {
@@ -3093,11 +3115,6 @@ export async function getTribunalProgressForCall(params) {
       };
     });
 
-    // Cargar consolidaciones registradas para esta convocatoria de forma indexada
-    const consolidations = await TechnicalExamConsolidation.find({
-      callId: callObjId
-    }).lean();
-
     const consolidationsByStudent = {};
     consolidations.forEach(c => {
       consolidationsByStudent[c.studentId.toString()] = {
@@ -3121,10 +3138,6 @@ export async function getTribunalProgressForCall(params) {
       };
     });
 
-    // Cargar información de los estudiantes para complementar datos de aspirantes (targetRank, positiveAspects)
-    const dbStudents = studentObjIds.length > 0
-      ? await Student.find({ _id: { $in: studentObjIds } }).select('name currentRank targetRank positiveAspects birthDate hasSpecialCondition specialCondition').lean()
-      : [];
     const dbStudentsMap = new Map();
     dbStudents.forEach(st => {
       dbStudentsMap.set(st._id.toString(), st);
@@ -3160,8 +3173,7 @@ export async function getTribunalProgressForCall(params) {
       }))
     }));
 
-    const rawDbSyllabi = await getCachedAllSyllabi();
-    const cleanAllDbSyllabi = rawDbSyllabi.map(s => ({
+    const cleanAllDbSyllabi = (rawDbSyllabi || []).map(s => ({
       _id: String(s._id || s.id || ''),
       id: String(s.id || s._id || ''),
       name: String(s.name || ''),
@@ -3287,7 +3299,9 @@ export async function getTribunalProgressForCall(params) {
         studentIds: (s.studentIds || []).map(String)
       }))
     };
-    return JSON.parse(JSON.stringify(progressPayload));
+    const sanitizedProgress = JSON.parse(JSON.stringify(progressPayload));
+    MEMORY_CACHE.tribunalProgress.set(cIdStr, { data: sanitizedProgress, expiresAt: Date.now() + 5000 }); // 5s TTL
+    return sanitizedProgress;
   } catch (error) {
     console.error('Error al obtener progreso del tribunal:', error);
     return { success: false, error: error.message || 'Error al obtener progreso del tribunal.' };
