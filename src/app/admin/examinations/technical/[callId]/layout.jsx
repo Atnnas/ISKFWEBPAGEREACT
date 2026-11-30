@@ -28,7 +28,7 @@ export default async function TechnicalExamCallLayout({ children, params }) {
   const { call } = detailsRes;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col w-full -mx-1 sm:-mx-1.5 md:-mx-2 -mt-16 md:-mt-2">
       <TechnicalExamTabNav
         callId={callId}
         callTitle={call.title}
@@ -37,7 +37,7 @@ export default async function TechnicalExamCallLayout({ children, params }) {
         evaluatorsCount={(call.evaluators || []).length}
         status={call.status}
       />
-      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4">
+      <main className="flex-1 w-full px-2 sm:px-3 md:px-4 py-2">
         {children}
       </main>
     </div>

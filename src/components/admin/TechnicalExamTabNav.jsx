@@ -20,8 +20,8 @@ export default function TechnicalExamTabNav({
   const isMonitor = pathname.includes('/monitor');
 
   return (
-    <div className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-xs">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-xs w-full">
+      <div className="w-full px-2 sm:px-4 md:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
         {/* Lado izquierdo: Botón volver + Título de Convocatoria */}
         <div className="flex items-center gap-3 min-w-0">
           <Link
