@@ -2154,7 +2154,9 @@ export async function updateExamCallMaxPerTanda({ callId, maxPerTanda, maxPerBlo
   }
 }
 
-export const updateExamCallMaxPerBloque = updateExamCallMaxPerTanda;
+export async function updateExamCallMaxPerBloque(params) {
+  return updateExamCallMaxPerTanda(params);
+}
 
 /**
  * Guardar las tandas y sus horarios para una convocatoria
