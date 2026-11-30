@@ -2116,15 +2116,16 @@ export async function getStudentsReadyForExam(dojoId) {
 /**
  * Actualizar la capacidad máxima de karatecas por tanda en una convocatoria
  */
-export async function updateExamCallMaxPerTanda({ callId, maxPerTanda }) {
+export async function updateExamCallMaxPerTanda({ callId, maxPerTanda, maxPerBloque }) {
   try {
     await dbConnect();
     if (!callId || !mongoose.Types.ObjectId.isValid(callId)) {
       return { success: false, error: 'ID de convocatoria inválido.' };
     }
-    const safeMax = parseInt(maxPerTanda, 10);
+    const val = maxPerBloque !== undefined ? maxPerBloque : maxPerTanda;
+    const safeMax = parseInt(val, 10);
     if (isNaN(safeMax) || safeMax < 1 || safeMax > 50) {
-      return { success: false, error: 'La capacidad por tanda debe ser un número entre 1 y 50.' };
+      return { success: false, error: 'La capacidad por bloque debe ser un número entre 1 y 50.' };
     }
 
     const call = await TechnicalExamCall.findById(callId);
@@ -2141,13 +2142,16 @@ export async function updateExamCallMaxPerTanda({ callId, maxPerTanda }) {
     return {
       success: true,
       maxPerTanda: call.maxPerTanda,
-      message: `Capacidad de tandas configurada a ${call.maxPerTanda} karatecas.`
+      maxPerBloque: call.maxPerTanda,
+      message: `Capacidad de bloques configurada a ${call.maxPerTanda} karatecas.`
     };
   } catch (error) {
-    console.error('Error al actualizar capacidad por tanda:', error);
-    return { success: false, error: error.message || 'Error al actualizar capacidad por tanda.' };
+    console.error('Error al actualizar capacidad por bloque:', error);
+    return { success: false, error: error.message || 'Error al actualizar capacidad por bloque.' };
   }
 }
+
+export const updateExamCallMaxPerBloque = updateExamCallMaxPerTanda;
 
 /**
  * Guardar las tandas y sus horarios para una convocatoria
