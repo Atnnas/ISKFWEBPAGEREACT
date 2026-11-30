@@ -1006,7 +1006,7 @@ export default function TribunalProgressMonitor({
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         fetchProgress(true);
       }
-    }, 12000);
+    }, 4000);
 
     return () => {
       clearInterval(interval);
@@ -1034,21 +1034,48 @@ export default function TribunalProgressMonitor({
     return progressData?.schedules || call?.schedules || [];
   }, [progressData, call]);
 
-  const evaluatorsProgress = useMemo(() => {
-    if (!isSenseiSession || rawEvaluatorsProgress.length <= 1) return rawEvaluatorsProgress;
-    return rawEvaluatorsProgress.filter(item => {
-      const ev = item.evaluator;
-      const matchEmail = currentEvaluatorEmail && ev.email?.toLowerCase() === currentEvaluatorEmail.toLowerCase();
-      const matchToken = currentEvaluatorToken && ev.token === currentEvaluatorToken;
-      return !matchEmail && !matchToken;
+  // El monitor siempre muestra a todos los evaluadores en tatami, tanto para admin como en sesión de Sensei
+  const evaluatorsProgress = rawEvaluatorsProgress;
+
+  // Karatecas evaluados en base de datos que no estén en un bloque específico de horario
+  const allEvaluatedStudentIds = useMemo(() => {
+    const ids = new Set();
+    rawEvaluatorsProgress.forEach(p => {
+      Object.keys(p.evaluationsByStudent || {}).forEach(sid => ids.add(String(sid).trim()));
     });
-  }, [rawEvaluatorsProgress, isSenseiSession, currentEvaluatorEmail, currentEvaluatorToken]);
+    return Array.from(ids);
+  }, [rawEvaluatorsProgress]);
+
+  const scheduledStudentIds = useMemo(() => {
+    const ids = new Set();
+    schedules.forEach(s => (s.studentIds || []).forEach(sid => ids.add(String(sid).trim())));
+    return ids;
+  }, [schedules]);
+
+  const unscheduledEvaluatedIds = useMemo(() => {
+    return allEvaluatedStudentIds.filter(id => !scheduledStudentIds.has(id));
+  }, [allEvaluatedStudentIds, scheduledStudentIds]);
 
   const displayedSchedules = useMemo(() => {
-    if (selectedBloqueIndex === 'all') return schedules;
-    const idx = Number(selectedBloqueIndex);
-    return schedules[idx] ? [schedules[idx]] : schedules;
-  }, [schedules, selectedBloqueIndex]);
+    let list = [];
+    if (selectedBloqueIndex === 'all') {
+      list = [...schedules];
+      if (unscheduledEvaluatedIds.length > 0) {
+        list.push({
+          id: 'bloque_adicionales_evaluados',
+          blockName: 'Karatecas Evaluados en Convocatoria',
+          startTime: '',
+          endTime: '',
+          day: 1,
+          studentIds: unscheduledEvaluatedIds
+        });
+      }
+    } else {
+      const idx = Number(selectedBloqueIndex);
+      list = schedules[idx] ? [schedules[idx]] : schedules;
+    }
+    return list;
+  }, [schedules, selectedBloqueIndex, unscheduledEvaluatedIds]);
 
   return (
     <div className="space-y-4">
@@ -1197,18 +1224,18 @@ export default function TribunalProgressMonitor({
               const studentIds = bloque.studentIds || [];
               const bloqueStudentsList = studentIds
                 .map(id => {
-                  const sId = String(id);
-                  const fromProps = (students || []).find(s => String(s._id || s.id) === sId);
-                  const fromAspirants = (progressData?.aspirants || []).find(a => String(a.studentId) === sId)
-                    || (call?.aspirants || []).find(a => String(a.studentId) === sId);
+                  const sId = String(id).trim();
+                  const fromProps = (students || []).find(s => String(s._id || s.id).trim() === sId);
+                  const fromAspirants = (progressData?.aspirants || []).find(a => String(a.studentId || a._id || a.id).trim() === sId)
+                    || (call?.aspirants || []).find(a => String(a.studentId || a._id || a.id).trim() === sId);
                   const fromCons = progressData?.consolidationsByStudent?.[sId];
+                  const fromEvals = rawEvaluatorsProgress.flatMap(p => Object.values(p.evaluationsByStudent || {})).find(e => String(e.studentId || e._id || '').trim() === sId);
 
-                  if (!fromProps && !fromAspirants) return null;
-
-                  const currentRank = fromAspirants?.currentRank || fromProps?.currentRank || '10° Kyu (Cinta Blanca)';
+                  const currentRank = fromAspirants?.currentRank || fromProps?.currentRank || fromEvals?.studentRank || '10° Kyu (Cinta Blanca)';
                   const targetRank = fromCons?.promotedRank
                     || fromAspirants?.targetRank
                     || fromProps?.targetRank
+                    || fromEvals?.targetRank
                     || currentRank
                     || '9° Kyu (Cinta Amarilla)';
 
@@ -1216,7 +1243,7 @@ export default function TribunalProgressMonitor({
                     ...(fromProps || {}),
                     _id: sId,
                     id: sId,
-                    name: fromProps?.name || fromAspirants?.studentName || 'Estudiante',
+                    name: fromProps?.name || fromAspirants?.studentName || fromEvals?.studentName || `Karateca (${sId.slice(-4)})`,
                     currentRank,
                     targetRank
                   };
@@ -1248,16 +1275,22 @@ export default function TribunalProgressMonitor({
                     <table className="w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-gray-200 bg-white text-[10px] font-black text-gray-500 uppercase tracking-wider">
-                          <th className="py-2 px-3">Karateca (Clic para desglose)</th>
-                          <th className="py-2 px-3">Grado</th>
-                          {evaluatorsProgress.map((item, evIdx) => (
-                            <th key={evIdx} className="py-2 px-3 text-center">
-                              <div className="font-bold text-gray-800 normal-case text-xs">
-                                🥋 {item.evaluator.name.split(' ')[0]} {item.evaluator.name.split(' ')[1] || ''}
-                              </div>
-                            </th>
-                          ))}
-                          <th className="py-2 px-3 text-center">Promedio Colegiado</th>
+                          <th className="py-2.5 px-3">Karateca (Clic para desglose)</th>
+                          <th className="py-2.5 px-3">Grado</th>
+                          {evaluatorsProgress.map((item, evIdx) => {
+                            const evCount = Object.keys(item.evaluationsByStudent || {}).length;
+                            return (
+                              <th key={evIdx} className="py-2.5 px-3 text-center">
+                                <div className="font-bold text-gray-900 normal-case text-xs">
+                                  🥋 {item.evaluator.name}
+                                </div>
+                                <div className="text-[10px] text-indigo-600 font-mono font-semibold normal-case">
+                                  {evCount > 0 ? `${evCount} evaluados` : '0 evaluados'}
+                                </div>
+                              </th>
+                            );
+                          })}
+                          <th className="py-2.5 px-3 text-center">Promedio Colegiado</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100 bg-white">
@@ -1270,18 +1303,30 @@ export default function TribunalProgressMonitor({
                         ) : (
                           bloqueStudentsList.map((st, sIdx) => {
                             const sId = String(st._id || st.id);
-                            const isExpanded = expandedStudentId === sId;
-                            const cons = progressData?.consolidationsByStudent?.[sId] || null;
+                            const cleanSId = sId.trim();
+                            const isExpanded = expandedStudentId === cleanSId;
+                            const cons = progressData?.consolidationsByStudent?.[cleanSId] || null;
 
                             // Promedio colegiado de fases
                             const stKihonVals = evaluatorsProgress
-                              .map(item => getPhaseAvgFromEvalRecord(item.evaluationsByStudent?.[sId], 'kihon'))
+                              .map(item => {
+                                const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                return getPhaseAvgFromEvalRecord(rec, 'kihon');
+                              })
                               .filter(v => typeof v === 'number');
+
                             const stKataVals = evaluatorsProgress
-                              .map(item => getPhaseAvgFromEvalRecord(item.evaluationsByStudent?.[sId], 'kata'))
+                              .map(item => {
+                                const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                return getPhaseAvgFromEvalRecord(rec, 'kata');
+                              })
                               .filter(v => typeof v === 'number');
+
                             const stKumiteVals = evaluatorsProgress
-                              .map(item => getPhaseAvgFromEvalRecord(item.evaluationsByStudent?.[sId], 'kumite'))
+                              .map(item => {
+                                const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                return getPhaseAvgFromEvalRecord(rec, 'kumite');
+                              })
                               .filter(v => typeof v === 'number');
 
                             const stKihonAvg = stKihonVals.length ? Math.round(stKihonVals.reduce((a, b) => a + b, 0) / stKihonVals.length) : null;
@@ -1293,7 +1338,10 @@ export default function TribunalProgressMonitor({
                               ? Math.round(activePhaseAvgs.reduce((a, b) => a + b, 0) / activePhaseAvgs.length)
                               : (() => {
                                   const grades = evaluatorsProgress
-                                    .map(item => item.evaluationsByStudent?.[sId]?.percentage)
+                                    .map(item => {
+                                      const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                      return rec?.percentage;
+                                    })
                                     .filter(p => typeof p === 'number' && p > 0);
                                   return grades.length > 0 ? Math.round(grades.reduce((a, b) => a + b, 0) / grades.length) : null;
                                 })();
@@ -1303,15 +1351,15 @@ export default function TribunalProgressMonitor({
                             const isStPassed = finalVal !== null ? finalVal >= stMinScore : false;
 
                             return (
-                              <React.Fragment key={sId}>
+                              <React.Fragment key={cleanSId}>
                                 <tr
-                                  onClick={() => setExpandedStudentId(prev => prev === sId ? null : sId)}
+                                  onClick={() => setExpandedStudentId(prev => prev === cleanSId ? null : cleanSId)}
                                   className={`transition-colors cursor-pointer ${
                                     isExpanded ? 'bg-indigo-50/60 border-b border-indigo-200' : 'hover:bg-gray-50/80'
                                   }`}
                                 >
                                   {/* Nombre y toggle */}
-                                  <td className="py-2 px-3 font-bold text-gray-900">
+                                  <td className="py-2.5 px-3 font-bold text-gray-900">
                                     <div className="flex items-center gap-2">
                                       <button type="button" className="p-0.5 text-gray-400">
                                         {isExpanded ? <ChevronDown className="w-4 h-4 text-[#2D2E83]" /> : <ChevronRight className="w-4 h-4" />}
@@ -1329,13 +1377,14 @@ export default function TribunalProgressMonitor({
                                   </td>
 
                                   {/* Grado actual */}
-                                  <td className="py-2 px-3 text-gray-600 font-medium">
+                                  <td className="py-2.5 px-3 text-gray-600 font-medium">
                                     {st.currentRank}
                                   </td>
 
                                   {/* Calificaciones por cada Sensei (Desglose por Fase) */}
                                   {evaluatorsProgress.map((item, evIdx) => {
-                                    const evRecord = item.evaluationsByStudent?.[sId];
+                                    const evRecord = item.evaluationsByStudent?.[cleanSId]
+                                      || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
                                     const kScore = getPhaseAvgFromEvalRecord(evRecord, 'kihon');
                                     const kaScore = getPhaseAvgFromEvalRecord(evRecord, 'kata');
                                     const kuScore = getPhaseAvgFromEvalRecord(evRecord, 'kumite');
@@ -1356,7 +1405,7 @@ export default function TribunalProgressMonitor({
                                         })();
 
                                     return (
-                                      <td key={evIdx} className="py-2 px-3 text-center">
+                                      <td key={evIdx} className="py-2.5 px-3 text-center">
                                         {isRated && senseiTotal !== null ? (
                                           <div className="inline-flex flex-col items-center gap-0.5">
                                             <span className={`px-2 py-0.5 rounded-md text-xs font-mono font-black ${
@@ -1386,7 +1435,7 @@ export default function TribunalProgressMonitor({
                                   })}
 
                                   {/* Promedio Colegiado y Dictamen */}
-                                  <td className="py-2 px-3 text-center font-bold font-mono">
+                                  <td className="py-2.5 px-3 text-center font-bold font-mono">
                                     {finalVal !== null ? (
                                       <div className="inline-flex flex-col items-center gap-0.5">
                                         <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${
@@ -1426,17 +1475,19 @@ export default function TribunalProgressMonitor({
                                       <StudentMonitorDrawer
                                         student={st}
                                         consolidation={cons}
-                                        evalItems={rawEvaluatorsProgress.map((item, idx) => ({
-                                          evaluator: item.evaluator,
-                                          evalRecord: item.evaluationsByStudent?.[sId] || null,
-                                          key: item.evaluator.email || item.evaluator.token || `ev-${idx}`
-                                        }))}
+                                        evalItems={rawEvaluatorsProgress.map((item, idx) => {
+                                          const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                          return {
+                                            evaluator: item.evaluator,
+                                            evalRecord: rec || null,
+                                            key: item.evaluator.email || item.evaluator.token || `ev-${idx}`
+                                          };
+                                        })}
                                         call={call}
                                         gradeConfig={gradeConfig}
                                         onDownloadPdf={handleDownloadCertificateForStudent}
-                                        isDownloading={downloadingStudentId === sId}
+                                        isDownloading={downloadingStudentId === cleanSId}
                                         onRefresh={() => fetchProgress(true)}
-                                        syllabusTechniques={progressData?.syllabusTechniques || []}
                                       />
                                     </td>
                                   </tr>

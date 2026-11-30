@@ -2861,10 +2861,10 @@ export async function getTribunalProgressForCall(params) {
     // 2. Ejecutar consultas en PARALELO para velocidad instantánea del monitor (0 latencia acumulada)
     const [allCallEvals, consolidations, dbStudents, gradeConfigDoc, rawDbSyllabi] = await Promise.all([
       TechnicalExamEvaluation.find({
-        callId: callObjId
+        $or: [{ callId: callObjId }, { callId: cIdStr }]
       }).lean(),
       TechnicalExamConsolidation.find({
-        callId: callObjId
+        $or: [{ callId: callObjId }, { callId: cIdStr }]
       }).lean(),
       studentObjIds.length > 0
         ? Student.find({ _id: { $in: studentObjIds } }).select('name currentRank targetRank positiveAspects birthDate hasSpecialCondition specialCondition').lean()
