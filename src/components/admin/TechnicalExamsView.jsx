@@ -90,7 +90,7 @@ import {
   saveCallSchedules,
   toggleStudentPromotionForCall,
   updateExamCallSchedulesAndEvaluators,
-  updateExamCallMaxPerTanda,
+  updateExamCallMaxPerBloque,
   transferStudentExamDay
 } from '../../lib/actions/technicalExams';
 import { getExamCostConfig } from '../../lib/actions/examCosts';
@@ -1090,7 +1090,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     startTimeDay2: '09:00 AM',
     location: '',
     notes: '',
-    maxPerTanda: 6,
+    maxPerBloque: 6,
   });
   const [selectedSenseisForCall, setSelectedSenseisForCall] = useState([]);
 
@@ -1117,7 +1117,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     };
   }, [isModalDojoDropdownOpen]);
 
-  // Detalle de Convocatoria Activa y Configuración de Tandas
+  // Detalle de Convocatoria Activa y Configuración de bloques
   const [selectedCallForDetail, setSelectedCallForDetail] = useState(null);
   const [activeCallDayFilter, setActiveCallDayFilter] = useState(1); // 1 | 2 (Exclusión mutua estricta: nunca 'all')
   const [callReadyStudents, setCallReadyStudents] = useState([]);
@@ -1126,23 +1126,23 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
   const [studentListFilterTab, setStudentListFilterTab] = useState('promoted'); // 'promoted' | 'unpromoted'
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [isTogglingPromotionId, setIsTogglingPromotionId] = useState(null);
-  const [callTandas, setCallTandas] = useState([]);
-  const [draggedStudentData, setDraggedStudentData] = useState(null); // { studentId, sourceTandaId }
-  const [dragOverTargetId, setDragOverTargetId] = useState(null); // tanda.id o 'unassigned'
+  const [callBloques, setCallBloques] = useState([]);
+  const [draggedStudentData, setDraggedStudentData] = useState(null); // { studentId, sourceBloqueId }
+  const [dragOverTargetId, setDragOverTargetId] = useState(null); // bloque.id o 'unassigned'
   const [dragOverStudentId, setDragOverStudentId] = useState(null); // stId para intercambio directo
-  const [draggedTandaData, setDraggedTandaData] = useState(null); // { tandaId, index }
-  const [dragOverTandaReorderIndex, setDragOverTandaReorderIndex] = useState(null);
-  const [detailMaxPerTanda, setDetailMaxPerTanda] = useState(6);
-  const [isUpdatingMaxPerTanda, setIsUpdatingMaxPerTanda] = useState(false);
-  const [callDetailSubTab, setCallDetailSubTab] = useState('tandas'); // 'tandas' | 'evaluation' | 'monitor'
+  const [draggedBloqueData, setDraggedBloqueData] = useState(null); // { bloqueId, index }
+  const [dragOverBloqueReorderIndex, setDragOverBloqueReorderIndex] = useState(null);
+  const [detailMaxPerBloque, setDetailMaxPerBloque] = useState(6);
+  const [isUpdatingMaxPerBloque, setIsUpdatingMaxPerBloque] = useState(false);
+  const [callDetailSubTab, setCallDetailSubTab] = useState('bloques'); // 'bloques' | 'evaluation' | 'monitor'
 
-  // Las pestañas de evaluación y monitor están siempre disponibles para administradores y convocatorias con tandas o aspirantes
+  // Las pestañas de evaluación y monitor están siempre disponibles para administradores y convocatorias con bloques o aspirantes
   const _isCallUnlocked = useMemo(() => {
-    const hasSchedules = (Array.isArray(callTandas) && callTandas.length > 0) || 
+    const hasSchedules = (Array.isArray(callBloques) && callBloques.length > 0) || 
                          (Array.isArray(selectedCallForDetail?.schedules) && selectedCallForDetail.schedules.length > 0);
     const hasAspirants = Array.isArray(selectedCallForDetail?.aspirants) && selectedCallForDetail.aspirants.length > 0;
     return Boolean(selectedCallForDetail && (selectedCallForDetail.isUnlocked || hasSchedules || hasAspirants || true));
-  }, [selectedCallForDetail, callTandas]);
+  }, [selectedCallForDetail, callBloques]);
 
   const callEvaluationStudents = useMemo(() => {
     const map = new Map();
@@ -1164,10 +1164,10 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
   }, [callReadyStudents, dojoAllStudents]);
 
   useEffect(() => {
-    if (selectedCallForDetail?.maxPerTanda) {
-      setDetailMaxPerTanda(Number(selectedCallForDetail.maxPerTanda) || 6);
+    if (selectedCallForDetail?.maxPerBloque) {
+      setDetailMaxPerBloque(Number(selectedCallForDetail.maxPerBloque) || 6);
     }
-  }, [selectedCallForDetail?.maxPerTanda]);
+  }, [selectedCallForDetail?.maxPerBloque]);
 
   // Refrescar temarios y criterios oficiales automáticamente al ingresar a la mesa de evaluación
   useEffect(() => {
@@ -1183,28 +1183,28 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   }, [callDetailSubTab, selectedCallForDetail]);
 
-  const handleChangeMaxPerTanda = async (newVal) => {
+  const handleChangeMaxPerBloque = async (newVal) => {
     const parsed = parseInt(newVal, 10);
     if (isNaN(parsed) || parsed < 1 || parsed > 50) return;
-    setDetailMaxPerTanda(parsed);
+    setDetailMaxPerBloque(parsed);
     if (!selectedCallForDetail) return;
     const callId = selectedCallForDetail._id || selectedCallForDetail.id;
     if (!callId) return;
 
-    setSelectedCallForDetail(prev => prev ? ({ ...prev, maxPerTanda: parsed }) : null);
-    setExamCalls(prev => prev.map(c => ((c._id || c.id) === callId ? { ...c, maxPerTanda: parsed } : c)));
+    setSelectedCallForDetail(prev => prev ? ({ ...prev, maxPerBloque: parsed }) : null);
+    setExamCalls(prev => prev.map(c => ((c._id || c.id) === callId ? { ...c, maxPerBloque: parsed } : c)));
 
-    setIsUpdatingMaxPerTanda(true);
+    setIsUpdatingMaxPerBloque(true);
     try {
-      const res = await updateExamCallMaxPerTanda({ callId, maxPerTanda: parsed });
+      const res = await updateExamCallMaxPerBloque({ callId, maxPerBloque: parsed });
       if (!res.success) {
-        showAlert(res.error || 'Error al actualizar cupo por tanda.', 'Error', true);
+        showAlert(res.error || 'Error al actualizar cupo por bloque.', 'Error', true);
       }
     } catch (err) {
-      console.error('Error al actualizar maxPerTanda:', err);
-      showAlert('Error de conexión al actualizar cupo por tanda.', 'Error', true);
+      console.error('Error al actualizar maxPerBloque:', err);
+      showAlert('Error de conexión al actualizar cupo por bloque.', 'Error', true);
     } finally {
-      setIsUpdatingMaxPerTanda(false);
+      setIsUpdatingMaxPerBloque(false);
     }
   };
 
@@ -1286,8 +1286,8 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     };
   }, [selectedCallForDetail, currentUser]);
 
-  // Persistir tandas directamente en MongoDB ante eventos específicos del usuario
-  const persistTandasEvent = useCallback(async (newTandas) => {
+  // Persistir bloques directamente en MongoDB ante eventos específicos del usuario
+  const persistBloquesEvent = useCallback(async (newBloques) => {
     if (!selectedCallForDetail) return;
     const callId = selectedCallForDetail._id || selectedCallForDetail.id;
     if (!callId) return;
@@ -1295,13 +1295,13 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     try {
       const res = await saveCallSchedules({
         callId,
-        schedules: newTandas,
-        maxPerTanda: detailMaxPerTanda
+        schedules: newBloques,
+        maxPerBloque: detailMaxPerBloque
       });
       if (res.success) {
         setSelectedCallForDetail(prev => prev ? ({
           ...prev,
-          schedulesCount: newTandas.length,
+          schedulesCount: newBloques.length,
           schedules: res.schedules,
           status: res.status || prev.status,
           isUnlocked: Boolean(res.isUnlocked)
@@ -1310,7 +1310,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
           if ((c._id || c.id) === callId) {
             return {
               ...c,
-              schedulesCount: newTandas.length,
+              schedulesCount: newBloques.length,
               schedules: res.schedules,
               status: res.status || c.status,
               isUnlocked: Boolean(res.isUnlocked)
@@ -1320,9 +1320,9 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         }));
       }
     } catch (err) {
-      console.error('Error al persistir tandas por evento:', err);
+      console.error('Error al persistir bloques por evento:', err);
     }
-  }, [selectedCallForDetail, detailMaxPerTanda]);
+  }, [selectedCallForDetail, detailMaxPerBloque]);
 
   // Estudiantes del dojo que NO están postulados para examen
   const unpromotedDojoStudents = useMemo(() => {
@@ -1747,7 +1747,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   };
 
-  // Guardar permanentemente en MongoDB las notas de la tanda / grupo evaluado para el Sensei Activo
+  // Guardar permanentemente en MongoDB las notas de el bloque / grupo evaluado para el Sensei Activo
   const handleSaveTatamiScores = async () => {
     if (!selectedDojo) {
       showAlert('Por favor selecciona un dojo válido.', 'Atención', true);
@@ -1755,7 +1755,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
 
     if (currentTatamiGroup.length === 0) {
-      showAlert('No hay estudiantes en esta tanda para guardar.', 'Atención', true);
+      showAlert('No hay estudiantes en este bloque para guardar.', 'Atención', true);
       return;
     }
 
@@ -2191,7 +2191,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       startTime: '09:00 AM',
       location: targetDojo?.location || targetDojo?.address || '',
       notes: '',
-      maxPerTanda: 6,
+      maxPerBloque: 6,
     });
     setShowNewCallModal(true);
   };
@@ -2235,7 +2235,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         notes: newCallForm.notes,
         evaluators: evaluatorsList,
         syllabusIds: [selectedSyllabusId],
-        maxPerTanda: Number(newCallForm.maxPerTanda) > 0 ? Number(newCallForm.maxPerTanda) : 6
+        maxPerBloque: Number(newCallForm.maxPerBloque) > 0 ? Number(newCallForm.maxPerBloque) : 6
       });
 
       if (res.success) {
@@ -2404,7 +2404,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   };
 
-  // Funciones utilitarias para cálculo y sincronización de horarios de tandas
+  // Funciones utilitarias para cálculo y sincronización de horarios de bloques
   const parseTimeToMinutes = (timeStr) => {
     if (!timeStr || typeof timeStr !== 'string') return 9 * 60;
     const clean = timeStr.trim().toUpperCase();
@@ -2420,19 +2420,19 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     return (hours * 60) + minutes;
   };
 
-  // Abrir vista detallada de una convocatoria para gestionar examinandos y tandas
+  // Abrir vista detallada de una convocatoria para gestionar examinandos y bloques
   const handleOpenCallDetail = async (call) => {
     setSelectedCallForDetail(call);
     setActiveCallDayFilter(1);
-    setDetailMaxPerTanda(Number(call.maxPerTanda) || 6);
+    setDetailMaxPerBloque(Number(call.maxPerBloque) || 6);
     setStudentListFilterTab('promoted');
     setStudentSearchQuery('');
-    setCallDetailSubTab('tandas');
+    setCallDetailSubTab('bloques');
 
-    // ⚡ Carga inmediata en 0ms: las tandas y aspirantes ya vienen guardados en el objeto call
+    // ⚡ Carga inmediata en 0ms: los bloques y aspirantes ya vienen guardados en el objeto call
     if (Array.isArray(call.schedules) && call.schedules.length > 0) {
-      setCallTandas(call.schedules.map((s, idx) => ({
-        id: s.id || (s._id ? String(s._id) : `tanda_${idx}`),
+      setCallBloques(call.schedules.map((s, idx) => ({
+        id: s.id || (s._id ? String(s._id) : `bloque_${idx}`),
         blockName: s.blockName || `Bloque ${idx + 1}`,
         startTime: s.startTime || '09:00 AM',
         endTime: s.endTime || '10:00 AM',
@@ -2440,7 +2440,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         studentIds: Array.isArray(s.studentIds) ? s.studentIds.map(String) : []
       })));
     } else {
-      setCallTandas([]);
+      setCallBloques([]);
     }
 
     if (Array.isArray(call.aspirants) && call.aspirants.length > 0) {
@@ -2528,19 +2528,19 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       return s;
     }));
 
-    // Exclusión mutua en tandas: removerlo de cualquier tanda del otro día
-    const updatedTandas = callTandas.map(tanda => {
-      const tDay = Number(tanda.day) === 2 ? 2 : 1;
-      if (tDay !== dayNum && (tanda.studentIds || []).includes(studentId)) {
+    // Exclusión mutua en bloques: removerlo de cualquier bloque del otro día
+    const updatedBloques = callBloques.map(bloque => {
+      const tDay = Number(bloque.day) === 2 ? 2 : 1;
+      if (tDay !== dayNum && (bloque.studentIds || []).includes(studentId)) {
         return {
-          ...tanda,
-          studentIds: (tanda.studentIds || []).filter(id => id !== studentId)
+          ...bloque,
+          studentIds: (bloque.studentIds || []).filter(id => id !== studentId)
         };
       }
-      return tanda;
+      return bloque;
     });
-    setCallTandas(updatedTandas);
-    persistTandasEvent(updatedTandas);
+    setCallBloques(updatedBloques);
+    persistBloquesEvent(updatedBloques);
 
     try {
       const res = await transferStudentExamDay({ callId, studentId, targetDay: dayNum });
@@ -2571,14 +2571,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   };
 
-  // Reagrupar automáticamente a los examinandos en tandas según detailMaxPerTanda
-  const handleAutoGroupTandas = () => {
+  // Reagrupar automáticamente a los examinandos en bloques según detailMaxPerBloque
+  const handleAutoGroupBloques = () => {
     if (callReadyStudents.length === 0) {
       showAlert('No hay estudiantes listos para examen en este dojo para agrupar.', 'Sin Examinandos', true);
       return;
     }
-    const maxPerTanda = detailMaxPerTanda || 6;
-    const chunkSize = maxPerTanda;
+    const maxPerBloque = detailMaxPerBloque || 6;
+    const chunkSize = maxPerBloque;
 
     const fmt = (min) => {
       const h = Math.floor(min / 60) % 24;
@@ -2589,9 +2589,9 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     };
 
     /**
-     * Agrupa una lista de estudiantes en tandas priorizando que pertenezcan estrictamente
+     * Agrupa una lista de estudiantes en bloques priorizando que pertenezcan estrictamente
      * al mismo Kyu (cinturón). Si hay 3 blancos y 3 amarillos, no se revuelven:
-     * crea 1 tanda exclusiva de blancos y 1 tanda exclusiva de amarillos
+     * crea 1 bloque exclusiva de blancos y 1 bloque exclusiva de amarillos
      * (solo se mezclarán si el organizador decide moverlos manualmente).
      */
     const groupStudentsByKyuChunks = (studentsList, startBaseMinutes, dayNumber = 1) => {
@@ -2608,7 +2608,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         rankGroups.get(rKey).push(s);
       });
 
-      // 3. Crear tandas respetando los grupos de Kyu (cada grupo se divide en tandas de chunkSize)
+      // 3. Crear bloques respetando los grupos de Kyu (cada grupo se divide en bloques de chunkSize)
       const chunks = [];
       rankGroups.forEach((groupStudents, rankKey) => {
         for (let i = 0; i < groupStudents.length; i += chunkSize) {
@@ -2622,13 +2622,13 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
       // 4. Asignar nombres, horarios continuos y metadatos
       return chunks.map((item, idx) => {
-        const tandaNum = idx + 1;
+        const bloqueNum = idx + 1;
         const startM = startBaseMinutes + (idx * 60);
         const endM = startM + 60;
         const dayPrefix = selectedCallForDetail?.isMultiDay ? `Día ${dayNumber} - ` : '';
         return {
-          id: `tanda_d${dayNumber}_${tandaNum}_${Date.now()}_${idx}`,
-          blockName: `${dayPrefix}Bloque ${tandaNum}`,
+          id: `bloque_d${dayNumber}_${bloqueNum}_${Date.now()}_${idx}`,
+          blockName: `${dayPrefix}Bloque ${bloqueNum}`,
           startTime: fmt(startM),
           endTime: fmt(endM),
           day: dayNumber,
@@ -2653,15 +2653,15 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
         const newChunksForDay = groupStudentsByKyuChunks(studentsForDay, startBaseMinutes, targetDay);
 
-        // Mantener las tandas del otro día
-        const otherDayTandas = callTandas.filter(t => (Number(t.day) === 2 ? 2 : 1) !== targetDay);
+        // Mantener los bloques del otro día
+        const otherDayBloques = callBloques.filter(t => (Number(t.day) === 2 ? 2 : 1) !== targetDay);
         const combined = targetDay === 1
-          ? [...newChunksForDay, ...otherDayTandas]
-          : [...otherDayTandas, ...newChunksForDay];
+          ? [...newChunksForDay, ...otherDayBloques]
+          : [...otherDayBloques, ...newChunksForDay];
 
-        setCallTandas(combined);
-        persistTandasEvent(combined);
-        showAlert(`Se organizaron ${studentsForDay.length} examinandos del Día ${targetDay} en ${newChunksForDay.length} tandas agrupadas por Kyu.`, `Tandas Día ${targetDay} Organizadas`);
+        setCallBloques(combined);
+        persistBloquesEvent(combined);
+        showAlert(`Se organizaron ${studentsForDay.length} examinandos del Día ${targetDay} en ${newChunksForDay.length} bloques agrupadas por Kyu.`, `Bloques Día ${targetDay} Organizadas`);
         return;
       }
 
@@ -2676,17 +2676,17 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       const day2Chunks = groupStudentsByKyuChunks(day2Students, startBaseDay2, 2);
       const allChunks = [...day1Chunks, ...day2Chunks];
 
-      setCallTandas(allChunks);
-      persistTandasEvent(allChunks);
-      showAlert(`Se organizaron ${callReadyStudents.length} examinandos (${day1Students.length} en Día 1 y ${day2Students.length} en Día 2) en ${allChunks.length} tandas agrupadas por Kyu.`, 'Tandas Multidía Organizadas');
+      setCallBloques(allChunks);
+      persistBloquesEvent(allChunks);
+      showAlert(`Se organizaron ${callReadyStudents.length} examinandos (${day1Students.length} en Día 1 y ${day2Students.length} en Día 2) en ${allChunks.length} bloques agrupadas por Kyu.`, 'Bloques Multidía Organizadas');
       return;
     }
 
     const startBase = parseTimeToMinutes(selectedCallForDetail?.startTime || '09:00 AM');
     const chunks = groupStudentsByKyuChunks(callReadyStudents, startBase, 1);
-    setCallTandas(chunks);
-    persistTandasEvent(chunks);
-    showAlert(`Se organizaron ${callReadyStudents.length} examinandos en ${chunks.length} tandas agrupadas estrictamente por Kyu sin mezclarse.`, 'Tandas Organizadas');
+    setCallBloques(chunks);
+    persistBloquesEvent(chunks);
+    showAlert(`Se organizaron ${callReadyStudents.length} examinandos en ${chunks.length} bloques agrupadas estrictamente por Kyu sin mezclarse.`, 'Bloques Organizadas');
   };
 
   const minutesToFormattedTime = (totalMinutes) => {
@@ -2698,7 +2698,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     return `${String(hours12).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${meridiem}`;
   };
 
-  const getTandaDurationStr = (startTime, endTime) => {
+  const getBloqueDurationStr = (startTime, endTime) => {
     const startM = parseTimeToMinutes(startTime);
     const endM = parseTimeToMinutes(endTime);
     let diff = endM - startM;
@@ -2706,27 +2706,27 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     return `${diff} min`;
   };
 
-  // Sincronización en cascada de tandas para evitar solapamientos y desfases (aislado por día)
-  const syncTandasCascade = (tandas, tIdx, field, targetMinutes) => {
-    const list = tandas.map(t => ({ ...t }));
-    const currentTandaDay = Number(list[tIdx]?.day) === 2 ? 2 : 1;
+  // Sincronización en cascada de bloques para evitar solapamientos y desfases (aislado por día)
+  const syncBloquesCascade = (bloques, tIdx, field, targetMinutes) => {
+    const list = bloques.map(t => ({ ...t }));
+    const currentBloqueDay = Number(list[tIdx]?.day) === 2 ? 2 : 1;
 
     if (field === 'endTime') {
       const startM = parseTimeToMinutes(list[tIdx].startTime);
       let endM = targetMinutes;
-      // La hora fin no puede ser menor o igual a la hora de inicio de la misma tanda
+      // La hora fin no puede ser menor o igual a la hora de inicio de la misma bloque
       if (endM <= startM) {
         endM = startM + 15;
       }
       list[tIdx].endTime = minutesToFormattedTime(endM);
 
-      // Sincronizar en cascada hacia la tanda siguiente y posteriores (del mismo día)
+      // Sincronizar en cascada hacia el bloque siguiente y posteriores (del mismo día)
       if (tIdx < list.length - 1) {
         let currentHandover = endM;
         for (let nextIdx = tIdx + 1; nextIdx < list.length; nextIdx++) {
           const nextDay = Number(list[nextIdx]?.day) === 2 ? 2 : 1;
-          if (list[nextIdx]?.day && nextDay !== currentTandaDay) {
-            break; // No desbordar hacia tandas de otro día
+          if (list[nextIdx]?.day && nextDay !== currentBloqueDay) {
+            break; // No desbordar hacia bloques de otro día
           }
           const nextStartM = parseTimeToMinutes(list[nextIdx].startTime);
           const nextEndM = parseTimeToMinutes(list[nextIdx].endTime);
@@ -2747,11 +2747,11 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         list[tIdx].endTime = minutesToFormattedTime(startM + 15);
       }
 
-      // Sincronizar hacia la tanda anterior (su fin es el inicio de la actual, del mismo día)
+      // Sincronizar hacia el bloque anterior (su fin es el inicio de la actual, del mismo día)
       if (tIdx > 0) {
         const prevIdx = tIdx - 1;
         const prevDay = Number(list[prevIdx]?.day) === 2 ? 2 : 1;
-        if (!list[prevIdx]?.day || prevDay === currentTandaDay) {
+        if (!list[prevIdx]?.day || prevDay === currentBloqueDay) {
           list[prevIdx].endTime = minutesToFormattedTime(startM);
           const prevStartM = parseTimeToMinutes(list[prevIdx].startTime);
           if (prevStartM >= startM) {
@@ -2760,14 +2760,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         }
       }
 
-      // Asegurar que las tandas siguientes mantengan continuidad (del mismo día)
+      // Asegurar que los bloques siguientes mantengan continuidad (del mismo día)
       const updatedEndM = parseTimeToMinutes(list[tIdx].endTime);
       if (tIdx < list.length - 1) {
         let currentHandover = updatedEndM;
         for (let nextIdx = tIdx + 1; nextIdx < list.length; nextIdx++) {
           const nextDay = Number(list[nextIdx]?.day) === 2 ? 2 : 1;
-          if (list[nextIdx]?.day && nextDay !== currentTandaDay) {
-            break; // No desbordar hacia tandas de otro día
+          if (list[nextIdx]?.day && nextDay !== currentBloqueDay) {
+            break; // No desbordar hacia bloques de otro día
           }
           const nextStartM = parseTimeToMinutes(list[nextIdx].startTime);
           const nextEndM = parseTimeToMinutes(list[nextIdx].endTime);
@@ -2784,106 +2784,106 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     return list;
   };
 
-  // Ajustar hora de tanda mediante botones arriba/abajo (stepper de 15 min, acepta tandaId o index)
-  const handleStepTandaTime = (tandaIdOrIdx, field, deltaMinutes) => {
-    if (!callTandas) return;
-    const tIdx = typeof tandaIdOrIdx === 'string'
-      ? callTandas.findIndex(t => t.id === tandaIdOrIdx)
-      : tandaIdOrIdx;
-    if (tIdx < 0 || !callTandas[tIdx]) return;
-    const currentM = parseTimeToMinutes(callTandas[tIdx][field]);
+  // Ajustar hora de bloque mediante botones arriba/abajo (stepper de 15 min, acepta bloqueId o index)
+  const handleStepBloqueTime = (bloqueIdOrIdx, field, deltaMinutes) => {
+    if (!callBloques) return;
+    const tIdx = typeof bloqueIdOrIdx === 'string'
+      ? callBloques.findIndex(t => t.id === bloqueIdOrIdx)
+      : bloqueIdOrIdx;
+    if (tIdx < 0 || !callBloques[tIdx]) return;
+    const currentM = parseTimeToMinutes(callBloques[tIdx][field]);
     const targetM = currentM + deltaMinutes;
-    const updated = syncTandasCascade(callTandas, tIdx, field, targetM);
-    setCallTandas(updated);
-    persistTandasEvent(updated);
+    const updated = syncBloquesCascade(callBloques, tIdx, field, targetM);
+    setCallBloques(updated);
+    persistBloquesEvent(updated);
   };
 
-  // Ajustar hora de tanda mediante tipeo directo (acepta tandaId o index)
-  const handleUpdateTandaTime = (tandaIdOrIdx, field, value) => {
-    if (!callTandas) return;
-    const tIdx = typeof tandaIdOrIdx === 'string'
-      ? callTandas.findIndex(t => t.id === tandaIdOrIdx)
-      : tandaIdOrIdx;
-    if (tIdx < 0 || !callTandas[tIdx]) return;
-    const newTandas = callTandas.map(t => ({ ...t }));
-    newTandas[tIdx][field] = value;
+  // Ajustar hora de bloque mediante tipeo directo (acepta bloqueId o index)
+  const handleUpdateBloqueTime = (bloqueIdOrIdx, field, value) => {
+    if (!callBloques) return;
+    const tIdx = typeof bloqueIdOrIdx === 'string'
+      ? callBloques.findIndex(t => t.id === bloqueIdOrIdx)
+      : bloqueIdOrIdx;
+    if (tIdx < 0 || !callBloques[tIdx]) return;
+    const newBloques = callBloques.map(t => ({ ...t }));
+    newBloques[tIdx][field] = value;
     const match = value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
     if (match) {
       const targetM = parseTimeToMinutes(value);
-      const updated = syncTandasCascade(newTandas, tIdx, field, targetM);
-      setCallTandas(updated);
-      persistTandasEvent(updated);
+      const updated = syncBloquesCascade(newBloques, tIdx, field, targetM);
+      setCallBloques(updated);
+      persistBloquesEvent(updated);
     } else {
-      setCallTandas(newTandas);
+      setCallBloques(newBloques);
     }
   };
 
 
 
-  // Eliminar una tanda y resincronizar
-  const handleRemoveTanda = (tandaId) => {
-    const newTandas = callTandas.filter(t => t.id !== tandaId);
-    setCallTandas(newTandas);
-    persistTandasEvent(newTandas);
+  // Eliminar un bloque y resincronizar
+  const handleRemoveBloque = (bloqueId) => {
+    const newBloques = callBloques.filter(t => t.id !== bloqueId);
+    setCallBloques(newBloques);
+    persistBloquesEvent(newBloques);
   };
 
-  // Modificar campo de una tanda (blockName)
-  const handleUpdateTandaField = (tandaId, field, value) => {
-    const newTandas = callTandas.map(t => {
-      if (t.id === tandaId) {
+  // Modificar campo de un bloque (blockName)
+  const handleUpdateBloqueField = (bloqueId, field, value) => {
+    const newBloques = callBloques.map(t => {
+      if (t.id === bloqueId) {
         return { ...t, [field]: value };
       }
       return t;
     });
-    setCallTandas(newTandas);
-    persistTandasEvent(newTandas);
+    setCallBloques(newBloques);
+    persistBloquesEvent(newBloques);
   };
 
-  // Asignar estudiante a una tanda respetando el límite configurado detailMaxPerTanda
-  const handleAddStudentToTanda = (tandaId, studentId) => {
-    const maxPerTanda = detailMaxPerTanda || 6;
-    const target = callTandas.find(t => t.id === tandaId);
+  // Asignar estudiante a un bloque respetando el límite configurado detailMaxPerBloque
+  const handleAddStudentToBloque = (bloqueId, studentId) => {
+    const maxPerBloque = detailMaxPerBloque || 6;
+    const target = callBloques.find(t => t.id === bloqueId);
     if (!target) return;
     if (target.studentIds.includes(studentId)) return;
-    if (target.studentIds.length >= maxPerTanda) {
-      showAlert(`Esta tanda ya tiene el aforo completo de ${maxPerTanda} karatecas.`, 'Tanda Completa', true);
+    if (target.studentIds.length >= maxPerBloque) {
+      showAlert(`este bloque ya tiene el aforo completo de ${maxPerBloque} karatecas.`, 'Bloque Completa', true);
       return;
     }
 
     if (selectedCallForDetail?.isMultiDay) {
       const studentObj = callReadyStudents.find(s => (s._id || s.id) === studentId);
       const studentDay = Number(studentObj?.examDay) === 2 ? 2 : 1;
-      const tandaDay = Number(target.day) === 2 ? 2 : 1;
-      if (studentDay !== tandaDay) {
-        showAlert(`Este karateca está asignado al Día ${studentDay}. Para agregarlo a una tanda del Día ${tandaDay}, trasládalo primero al Día ${tandaDay}.`, 'Día Diferente', true);
+      const bloqueDay = Number(target.day) === 2 ? 2 : 1;
+      if (studentDay !== bloqueDay) {
+        showAlert(`Este karateca está asignado al Día ${studentDay}. Para agregarlo a un bloque del Día ${bloqueDay}, trasládalo primero al Día ${bloqueDay}.`, 'Día Diferente', true);
         return;
       }
     }
 
-    const newTandas = callTandas.map(t => {
-      if (t.id === tandaId) {
+    const newBloques = callBloques.map(t => {
+      if (t.id === bloqueId) {
         return { ...t, studentIds: [...t.studentIds, studentId] };
       }
-      // Si el estudiante ya estaba en otra tanda, removerlo de esa para mantener unicidad
+      // Si el estudiante ya estaba en otro bloque, removerlo de esa para mantener unicidad
       return { ...t, studentIds: t.studentIds.filter(id => id !== studentId) };
     });
-    setCallTandas(newTandas);
-    persistTandasEvent(newTandas);
+    setCallBloques(newBloques);
+    persistBloquesEvent(newBloques);
   };
 
-  // Remover estudiante de una tanda
-  const handleRemoveStudentFromTanda = (tandaId, studentId) => {
-    const newTandas = callTandas.map(t => {
-      if (t.id === tandaId) {
+  // Remover estudiante de un bloque
+  const handleRemoveStudentFromBloque = (bloqueId, studentId) => {
+    const newBloques = callBloques.map(t => {
+      if (t.id === bloqueId) {
         return { ...t, studentIds: t.studentIds.filter(id => id !== studentId) };
       }
       return t;
     });
-    setCallTandas(newTandas);
-    persistTandasEvent(newTandas);
+    setCallBloques(newBloques);
+    persistBloquesEvent(newBloques);
   };
 
-  // Convocar o despostular a un karateca directamente desde la vista de tandas (sin recargar)
+  // Convocar o despostular a un karateca directamente desde la vista de bloques (sin recargar)
   const handleToggleStudentPromotion = async (student, shouldPromote) => {
     if (!selectedCallForDetail) return;
     const sId = student._id || student.id;
@@ -2910,12 +2910,12 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         });
       } else {
         setCallReadyStudents(prev => prev.filter(s => (s._id || s.id) !== sId));
-        const updated = callTandas.map(t => ({
+        const updated = callBloques.map(t => ({
           ...t,
           studentIds: (t.studentIds || []).filter(id => id !== sId)
         }));
-        setCallTandas(updated);
-        persistTandasEvent(updated);
+        setCallBloques(updated);
+        persistBloquesEvent(updated);
       }
     } catch (err) {
       console.error('Error al cambiar postulación de alumno:', err);
@@ -2925,9 +2925,9 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   };
 
-  // Drag and Drop de karatecas entre tandas y lista de convocados
-  const handleStudentDragStart = (e, studentId, sourceTandaId) => {
-    const payload = { studentId, sourceTandaId };
+  // Drag and Drop de karatecas entre bloques y lista de convocados
+  const handleStudentDragStart = (e, studentId, sourceBloqueId) => {
+    const payload = { studentId, sourceBloqueId };
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
     e.dataTransfer.setData('text/plain', studentId);
     e.dataTransfer.effectAllowed = 'move';
@@ -2957,8 +2957,8 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   };
 
-  // Intercambiar karatecas (dentro de la misma tanda para reordenar, o entre diferentes tandas)
-  const handleDropOnStudent = (e, targetStudentId, targetTandaId) => {
+  // Intercambiar karatecas (dentro de la misma bloque para reordenar, o entre diferentes bloques)
+  const handleDropOnStudent = (e, targetStudentId, targetBloqueId) => {
     e.preventDefault();
     e.stopPropagation();
     setDragOverStudentId(null);
@@ -2975,17 +2975,17 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
     if (!data || !data.studentId) return;
 
-    const { studentId, sourceTandaId } = data;
+    const { studentId, sourceBloqueId } = data;
     if (studentId === targetStudentId) {
       setDraggedStudentData(null);
       return;
     }
 
-    let updated = callTandas;
-    // 1. Misma tanda: Intercambiar posiciones entre los dos karatecas (reordenar)
-    if (sourceTandaId === targetTandaId) {
-      updated = callTandas.map(t => {
-        if (t.id === targetTandaId) {
+    let updated = callBloques;
+    // 1. Misma bloque: Intercambiar posiciones entre los dos karatecas (reordenar)
+    if (sourceBloqueId === targetBloqueId) {
+      updated = callBloques.map(t => {
+        if (t.id === targetBloqueId) {
           const ids = [...(t.studentIds || [])];
           const idxSource = ids.indexOf(studentId);
           const idxTarget = ids.indexOf(targetStudentId);
@@ -2997,31 +2997,31 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         }
         return t;
       });
-    } else if (sourceTandaId && sourceTandaId !== targetTandaId) {
-      // 2. Diferentes tandas: Intercambio 1 a 1 entre tandas (no altera el aforo total de ninguna)
-      updated = callTandas.map(t => {
-        if (t.id === targetTandaId) {
+    } else if (sourceBloqueId && sourceBloqueId !== targetBloqueId) {
+      // 2. Diferentes bloques: Intercambio 1 a 1 entre bloques (no altera el aforo total de ninguna)
+      updated = callBloques.map(t => {
+        if (t.id === targetBloqueId) {
           const ids = (t.studentIds || []).map(id => id === targetStudentId ? studentId : id);
           return { ...t, studentIds: ids };
         }
-        if (t.id === sourceTandaId) {
+        if (t.id === sourceBloqueId) {
           const ids = (t.studentIds || []).map(id => id === studentId ? targetStudentId : id);
           return { ...t, studentIds: ids };
         }
         return t;
       });
     } else {
-      // 3. Viene de la lista de convocados (sin asignar): sustituye al karateca en la tanda
-      updated = callTandas.map(t => {
-        if (t.id === targetTandaId) {
+      // 3. Viene de la lista de convocados (sin asignar): sustituye al karateca en el bloque
+      updated = callBloques.map(t => {
+        if (t.id === targetBloqueId) {
           const ids = (t.studentIds || []).map(id => id === targetStudentId ? studentId : id);
           return { ...t, studentIds: ids };
         }
         return { ...t, studentIds: (t.studentIds || []).filter(id => id !== studentId) };
       });
     }
-    setCallTandas(updated);
-    persistTandasEvent(updated);
+    setCallBloques(updated);
+    persistBloquesEvent(updated);
 
     // Si el estudiante arrastrado aún no estaba postulado en la convocatoria, autopostularlo de inmediato
     const unpromotedStudent = dojoAllStudents.find(s => (s._id || s.id) === studentId);
@@ -3038,22 +3038,22 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     setDraggedStudentData(null);
   };
 
-  const handleTandaDragOver = (e, tandaId) => {
+  const handleBloqueDragOver = (e, bloqueId) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    if (dragOverTargetId !== tandaId) {
-      setDragOverTargetId(tandaId);
+    if (dragOverTargetId !== bloqueId) {
+      setDragOverTargetId(bloqueId);
     }
   };
 
-  const handleTandaDragLeave = (e, tandaId) => {
+  const handleBloqueDragLeave = (e, bloqueId) => {
     if (e.currentTarget.contains(e.relatedTarget)) return;
-    if (dragOverTargetId === tandaId) {
+    if (dragOverTargetId === bloqueId) {
       setDragOverTargetId(null);
     }
   };
 
-  const handleDropOnTanda = (e, targetTandaId) => {
+  const handleDropOnBloque = (e, targetBloqueId) => {
     e.preventDefault();
     setDragOverTargetId(null);
     let data = draggedStudentData;
@@ -3067,18 +3067,18 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
     if (!data || !data.studentId) return;
 
-    const { studentId, sourceTandaId } = data;
-    if (sourceTandaId === targetTandaId) {
+    const { studentId, sourceBloqueId } = data;
+    if (sourceBloqueId === targetBloqueId) {
       setDraggedStudentData(null);
       return;
     }
 
-    const maxPerTanda = detailMaxPerTanda || 6;
-    const target = callTandas.find(t => t.id === targetTandaId);
+    const maxPerBloque = detailMaxPerBloque || 6;
+    const target = callBloques.find(t => t.id === targetBloqueId);
     if (!target) return;
     if ((target.studentIds || []).includes(studentId)) return;
-    if ((target.studentIds || []).length >= maxPerTanda) {
-      showAlert(`Esta tanda ya tiene el aforo completo de ${maxPerTanda} karatecas.`, 'Tanda Completa', true);
+    if ((target.studentIds || []).length >= maxPerBloque) {
+      showAlert(`este bloque ya tiene el aforo completo de ${maxPerBloque} karatecas.`, 'Bloque Completa', true);
       return;
     }
 
@@ -3094,17 +3094,17 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       }).catch(err => console.error('Error al autopostular karateca:', err));
     }
 
-    const updated = callTandas.map(t => {
-      if (t.id === targetTandaId) {
+    const updated = callBloques.map(t => {
+      if (t.id === targetBloqueId) {
         return { ...t, studentIds: [...(t.studentIds || []), studentId] };
       }
-      if (t.id === sourceTandaId || (t.studentIds || []).includes(studentId)) {
+      if (t.id === sourceBloqueId || (t.studentIds || []).includes(studentId)) {
         return { ...t, studentIds: (t.studentIds || []).filter(id => id !== studentId) };
       }
       return t;
     });
-    setCallTandas(updated);
-    persistTandasEvent(updated);
+    setCallBloques(updated);
+    persistBloquesEvent(updated);
     setDraggedStudentData(null);
   };
 
@@ -3121,78 +3121,78 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       }
     }
     if (!data || !data.studentId) return;
-    const { studentId, sourceTandaId } = data;
-    if (!sourceTandaId) {
+    const { studentId, sourceBloqueId } = data;
+    if (!sourceBloqueId) {
       setDraggedStudentData(null);
       return;
     }
 
-    const updated = callTandas.map(t => {
-      if (t.id === sourceTandaId || (t.studentIds || []).includes(studentId)) {
+    const updated = callBloques.map(t => {
+      if (t.id === sourceBloqueId || (t.studentIds || []).includes(studentId)) {
         return { ...t, studentIds: (t.studentIds || []).filter(id => id !== studentId) };
       }
       return t;
     });
-    setCallTandas(updated);
-    persistTandasEvent(updated);
+    setCallBloques(updated);
+    persistBloquesEvent(updated);
     setDraggedStudentData(null);
   };
 
-  // Drag and Drop para reordenar tandas completas
-  const handleTandaDragStart = (e, tandaId, index) => {
+  // Drag and Drop para reordenar bloques completas
+  const handleBloqueDragStart = (e, bloqueId, index) => {
     e.stopPropagation();
-    const payload = { type: 'tanda', tandaId, index };
+    const payload = { type: 'bloque', bloqueId, index };
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
-    e.dataTransfer.setData('text/plain', `tanda:${tandaId}`);
+    e.dataTransfer.setData('text/plain', `bloque:${bloqueId}`);
     e.dataTransfer.effectAllowed = 'move';
-    setDraggedTandaData(payload);
+    setDraggedBloqueData(payload);
   };
 
-  const handleTandaDragEnd = () => {
-    setDraggedTandaData(null);
-    setDragOverTandaReorderIndex(null);
+  const handleBloqueDragEnd = () => {
+    setDraggedBloqueData(null);
+    setDragOverBloqueReorderIndex(null);
   };
 
-  const handleDropReorderTanda = (e, targetTandaIdOrIdx) => {
+  const handleDropReorderBloque = (e, targetBloqueIdOrIdx) => {
     e.preventDefault();
     e.stopPropagation();
-    setDragOverTandaReorderIndex(null);
+    setDragOverBloqueReorderIndex(null);
 
-    let data = draggedTandaData;
+    let data = draggedBloqueData;
     if (!data) {
       try {
         const raw = e.dataTransfer.getData('application/json');
         if (raw) data = JSON.parse(raw);
       } catch (err) {
-        console.debug('Error al leer datos de tanda arrastrada:', err);
+        console.debug('Error al leer datos de bloque arrastrada:', err);
       }
     }
-    if (!data || data.type !== 'tanda') return;
+    if (!data || data.type !== 'bloque') return;
 
-    const sourceTandaId = data.tandaId;
+    const sourceBloqueId = data.bloqueId;
     const sourceIndex = typeof data.index === 'number' && data.index >= 0
       ? data.index
-      : callTandas.findIndex(t => t.id === sourceTandaId);
+      : callBloques.findIndex(t => t.id === sourceBloqueId);
 
-    const targetIndex = typeof targetTandaIdOrIdx === 'number'
-      ? targetTandaIdOrIdx
-      : callTandas.findIndex(t => t.id === targetTandaIdOrIdx);
+    const targetIndex = typeof targetBloqueIdOrIdx === 'number'
+      ? targetBloqueIdOrIdx
+      : callBloques.findIndex(t => t.id === targetBloqueIdOrIdx);
 
     if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) {
-      setDraggedTandaData(null);
+      setDraggedBloqueData(null);
       return;
     }
 
-    const list = [...callTandas];
-    const [movedTanda] = list.splice(sourceIndex, 1);
-    list.splice(targetIndex, 0, movedTanda);
+    const list = [...callBloques];
+    const [movedBloque] = list.splice(sourceIndex, 1);
+    list.splice(targetIndex, 0, movedBloque);
 
     // Recalcular horarios continuos manteniendo la duración de cada bloque (aislado por día)
     const recalculateDayTimes = (dayNumber, defaultStart) => {
-      const dayTandas = list.filter(t => (Number(t.day) === 2 ? 2 : 1) === dayNumber);
-      if (dayTandas.length === 0) return;
+      const dayBloques = list.filter(t => (Number(t.day) === 2 ? 2 : 1) === dayNumber);
+      if (dayBloques.length === 0) return;
       let currentM = parseTimeToMinutes(defaultStart || '09:00 AM');
-      dayTandas.forEach((t) => {
+      dayBloques.forEach((t) => {
         const prevStart = parseTimeToMinutes(t.startTime);
         const prevEnd = parseTimeToMinutes(t.endTime);
         const duration = Math.max(15, prevEnd - prevStart);
@@ -3210,23 +3210,23 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       recalculateDayTimes(1, selectedCallForDetail?.startTime || '09:00 AM');
     }
 
-    setCallTandas(list);
-    persistTandasEvent(list);
-    setDraggedTandaData(null);
+    setCallBloques(list);
+    persistBloquesEvent(list);
+    setDraggedBloqueData(null);
   };
 
-  // Mover tanda arriba o abajo con botones step (acepta tandaId o index)
-  const handleMoveTandaStep = (tandaIdOrIdx, delta) => {
-    const list = [...callTandas];
-    const sourceIndex = typeof tandaIdOrIdx === 'number'
-      ? tandaIdOrIdx
-      : list.findIndex(t => t.id === tandaIdOrIdx);
+  // Mover bloque arriba o abajo con botones step (acepta bloqueId o index)
+  const handleMoveBloqueStep = (bloqueIdOrIdx, delta) => {
+    const list = [...callBloques];
+    const sourceIndex = typeof bloqueIdOrIdx === 'number'
+      ? bloqueIdOrIdx
+      : list.findIndex(t => t.id === bloqueIdOrIdx);
     if (sourceIndex < 0 || !list[sourceIndex]) return;
 
-    const tanda = list[sourceIndex];
-    const currentDay = Number(tanda.day) === 2 ? 2 : 1;
+    const bloque = list[sourceIndex];
+    const currentDay = Number(bloque.day) === 2 ? 2 : 1;
 
-    // Encontrar índices de tandas del mismo día en la lista completa
+    // Encontrar índices de bloques del mismo día en la lista completa
     const dayIndices = list
       .map((t, idx) => ((Number(t.day) === 2 ? 2 : 1) === currentDay ? idx : -1))
       .filter(idx => idx !== -1);
@@ -3240,10 +3240,10 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     list.splice(targetIndex, 0, moved);
 
     const recalculateDayTimes = (dayNumber, defaultStart) => {
-      const dayTandas = list.filter(t => (Number(t.day) === 2 ? 2 : 1) === dayNumber);
-      if (dayTandas.length === 0) return;
+      const dayBloques = list.filter(t => (Number(t.day) === 2 ? 2 : 1) === dayNumber);
+      if (dayBloques.length === 0) return;
       let currentM = parseTimeToMinutes(defaultStart || '09:00 AM');
-      dayTandas.forEach((t) => {
+      dayBloques.forEach((t) => {
         const prevStart = parseTimeToMinutes(t.startTime);
         const prevEnd = parseTimeToMinutes(t.endTime);
         const duration = Math.max(15, prevEnd - prevStart);
@@ -3261,8 +3261,8 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       recalculateDayTimes(1, selectedCallForDetail?.startTime || '09:00 AM');
     }
 
-    setCallTandas(list);
-    persistTandasEvent(list);
+    setCallBloques(list);
+    persistBloquesEvent(list);
   };
 
   const [togglingCallId, setTogglingCallId] = useState(null);
@@ -3650,7 +3650,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     return Math.max(1, Math.ceil(candidateStudents.length / 6));
   }, [candidateStudents]);
 
-  // Asegurar que el índice de tanda esté siempre dentro de los límites si cambia la lista
+  // Asegurar que el índice de bloque esté siempre dentro de los límites si cambia la lista
   useEffect(() => {
     if (tatamiBatchIndex >= totalTatamiBatches) {
       setTatamiBatchIndex(0);
@@ -4159,14 +4159,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   </div>
                                 </td>
 
-                                {/* Col 5: Padrón & Tandas */}
+                                {/* Col 5: Padrón & Bloques */}
                                 <td className="py-4 px-4 align-middle text-center">
                                   <div className="inline-flex flex-col items-center gap-1">
                                     <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs">
                                       {call.aspirantsCount || 0} aspirantes
                                     </span>
                                     <span className="text-[10px] text-gray-500 font-mono">
-                                      {call.schedulesCount || (call.schedules?.length) || 0} bloques (máx {call.maxPerTanda || 6})
+                                      {call.schedulesCount || (call.schedules?.length) || 0} bloques (máx {call.maxPerBloque || 6})
                                     </span>
                                   </div>
                                 </td>
@@ -4178,7 +4178,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                       type="button"
                                       onClick={() => handleOpenCallDetail(call)}
                                       className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer shrink-0"
-                                      title={`Configurar bloques de ${call.maxPerTanda || 6} y examinandos`}
+                                      title={`Configurar bloques de ${call.maxPerBloque || 6} y examinandos`}
                                     >
                                       <SlidersHorizontal className="w-3.5 h-3.5" />
                                       <span>Configurar</span>
@@ -4229,7 +4229,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         <div className="space-y-3.5 w-full">
           {selectedCallForDetail ? (
             /* ========================================================================= */
-            /* VISTA DETALLE: GESTIÓN DE EXAMINANDOS Y CONFIGURACIÓN DE TANDAS DE 6 */
+            /* VISTA DETALLE: GESTIÓN DE EXAMINANDOS Y CONFIGURACIÓN DE BLOQUES DE 6 */
             /* ========================================================================= */
             <div className="space-y-3.5">
               {/* Barra Superior de Navegación de la Convocatoria: Sub-Pestañas Ágiles */}
@@ -4277,21 +4277,21 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                   </div>
                 )}
 
-                {/* Selector de Pestañas: Tandas vs Mi Evaluación (Admin) vs Monitor del Tribunal */}
+                {/* Selector de Pestañas: Bloques vs Mi Evaluación (Admin) vs Monitor del Tribunal */}
                 <div className="flex items-center gap-1.5 p-1 bg-gray-100/90 rounded-xl text-xs font-bold">
                   <button
                     type="button"
-                    onClick={() => setCallDetailSubTab('tandas')}
+                    onClick={() => setCallDetailSubTab('bloques')}
                     className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                      callDetailSubTab === 'tandas'
+                      callDetailSubTab === 'bloques'
                         ? 'bg-white text-indigo-950 shadow-2xs font-black'
                         : 'text-gray-600 hover:text-gray-900'
                     }`}
                   >
                     <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>📋 Tandas y Horarios</span>
+                    <span>📋 Bloques y Horarios</span>
                     <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-50 text-indigo-700 font-mono">
-                      {callTandas.length}
+                      {callBloques.length}
                     </span>
                   </button>
 
@@ -4378,7 +4378,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                 </div>
               </div>
 
-              {callDetailSubTab === 'tandas' && (
+              {callDetailSubTab === 'bloques' && (
                 <>
                   {/* Selector de Días con Exclusión Mutua Estricta para Convocatoria de 2 Días */}
                   {selectedCallForDetail?.isMultiDay && (
@@ -4440,7 +4440,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                     </div>
                   )}
 
-                  {/* Barra de Acciones Superior Compacta de Tandas */}
+                  {/* Barra de Acciones Superior Compacta de bloques */}
                   <div className="bg-white/95 backdrop-blur-md border border-gray-200/90 rounded-2xl p-3 sm:p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 flex-wrap">
                       <div className="text-xs font-bold text-gray-700">
@@ -4455,10 +4455,10 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         <div className="flex items-center gap-1 bg-white border border-indigo-300 rounded-lg p-0.5 shadow-2xs">
                           <button
                             type="button"
-                            disabled={detailMaxPerTanda <= 1 || isUpdatingMaxPerTanda}
-                            onClick={() => handleChangeMaxPerTanda(detailMaxPerTanda - 1)}
+                            disabled={detailMaxPerBloque <= 1 || isUpdatingMaxPerBloque}
+                            onClick={() => handleChangeMaxPerBloque(detailMaxPerBloque - 1)}
                             className="w-6 h-6 rounded flex items-center justify-center font-black text-indigo-700 hover:bg-indigo-100 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                            title="Reducir capacidad de karatecas por tanda"
+                            title="Reducir capacidad de karatecas por bloque"
                           >
                             -
                           </button>
@@ -4466,35 +4466,35 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                             type="number"
                             min={1}
                             max={50}
-                            value={detailMaxPerTanda}
-                            onChange={(e) => handleChangeMaxPerTanda(e.target.value)}
+                            value={detailMaxPerBloque}
+                            onChange={(e) => handleChangeMaxPerBloque(e.target.value)}
                             className="w-10 text-center font-mono font-black text-xs text-indigo-950 focus:outline-none"
-                            title="Capacidad máxima de aspirantes por tanda"
+                            title="Capacidad máxima de aspirantes por bloque"
                           />
                           <button
                             type="button"
-                            disabled={detailMaxPerTanda >= 50 || isUpdatingMaxPerTanda}
-                            onClick={() => handleChangeMaxPerTanda(detailMaxPerTanda + 1)}
+                            disabled={detailMaxPerBloque >= 50 || isUpdatingMaxPerBloque}
+                            onClick={() => handleChangeMaxPerBloque(detailMaxPerBloque + 1)}
                             className="w-6 h-6 rounded flex items-center justify-center font-black text-indigo-700 hover:bg-indigo-100 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                            title="Aumentar capacidad de karatecas por tanda"
+                            title="Aumentar capacidad de karatecas por bloque"
                           >
                             +
                           </button>
                         </div>
-                        {isUpdatingMaxPerTanda && (
+                        {isUpdatingMaxPerBloque && (
                           <Loader2 className="w-3.5 h-3.5 text-indigo-600 animate-spin ml-0.5" />
                         )}
                       </div>
                     </div>
 
-                {/* Botones de Acción de Tandas y Convocatoria Alineados */}
+                {/* Botones de Acción de bloques y Convocatoria Alineados */}
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {/* Ver y Compartir Enlace Público de Tandas */}
+                  {/* Ver y Compartir Enlace Público de bloques */}
                   {selectedCallForDetail?.isMultiDay ? (
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {/* Ver Día Activo */}
                       <a
-                        href={`/tandas/${selectedCallForDetail?.accessToken}?dia=${Number(activeCallDayFilter) === 2 ? 2 : 1}`}
+                        href={`/bloques/${selectedCallForDetail?.accessToken}?dia=${Number(activeCallDayFilter) === 2 ? 2 : 1}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-3.5 py-2.5 bg-gradient-to-r from-[#2D2E83] to-indigo-800 hover:from-indigo-900 hover:to-indigo-950 text-white rounded-xl text-xs font-black transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer active:scale-95"
@@ -4509,7 +4509,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         type="button"
                         onClick={() => {
                           if (typeof window !== 'undefined' && selectedCallForDetail?.accessToken) {
-                            const url = `${window.location.origin}/tandas/${selectedCallForDetail.accessToken}?dia=1`;
+                            const url = `${window.location.origin}/bloques/${selectedCallForDetail.accessToken}?dia=1`;
                             navigator.clipboard.writeText(url);
                             showAlert(`✓ Enlace exclusivo del DÍA 1 copiado al portapapeles:\n${url}`, 'Enlace Día 1 Copiado');
                           }
@@ -4526,7 +4526,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         type="button"
                         onClick={() => {
                           if (typeof window !== 'undefined' && selectedCallForDetail?.accessToken) {
-                            const url = `${window.location.origin}/tandas/${selectedCallForDetail.accessToken}?dia=2`;
+                            const url = `${window.location.origin}/bloques/${selectedCallForDetail.accessToken}?dia=2`;
                             navigator.clipboard.writeText(url);
                             showAlert(`✓ Enlace exclusivo del DÍA 2 copiado al portapapeles:\n${url}`, 'Enlace Día 2 Copiado');
                           }
@@ -4543,7 +4543,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         type="button"
                         onClick={() => {
                           if (typeof window !== 'undefined' && selectedCallForDetail?.accessToken) {
-                            const url = `${window.location.origin}/tandas/${selectedCallForDetail.accessToken}?dia=all`;
+                            const url = `${window.location.origin}/bloques/${selectedCallForDetail.accessToken}?dia=all`;
                             navigator.clipboard.writeText(url);
                             showAlert(`✓ Enlace completo de AMBOS DÍAS copiado al portapapeles:\n${url}`, 'Enlace Copiado');
                           }
@@ -4556,16 +4556,16 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                     </div>
                   ) : (
                     <>
-                      {/* Ver y Compartir Enlace Público de Tandas */}
+                      {/* Ver y Compartir Enlace Público de bloques */}
                       <a
-                        href={`/tandas/${selectedCallForDetail?.accessToken}`}
+                        href={`/bloques/${selectedCallForDetail?.accessToken}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-4 py-2.5 bg-gradient-to-r from-[#2D2E83] to-indigo-800 hover:from-indigo-900 hover:to-indigo-950 text-white rounded-xl text-xs font-black transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-                        title="Abrir enlace público de tandas y horarios"
+                        title="Abrir enlace público de bloques y horarios"
                       >
                         <ExternalLink className="w-4 h-4 text-amber-300" />
-                        <span>📋 Ver / Compartir Tandas</span>
+                        <span>📋 Ver / Compartir Bloques</span>
                       </a>
 
                       {/* Copiar Enlace Directo */}
@@ -4573,31 +4573,31 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         type="button"
                         onClick={() => {
                           if (typeof window !== 'undefined' && selectedCallForDetail?.accessToken) {
-                            const url = `${window.location.origin}/tandas/${selectedCallForDetail.accessToken}`;
+                            const url = `${window.location.origin}/bloques/${selectedCallForDetail.accessToken}`;
                             navigator.clipboard.writeText(url);
-                            showAlert('✓ Enlace público de tandas y horarios copiado al portapapeles. Puedes compartirlo con el Sensei o terceros.', 'Enlace Copiado');
+                            showAlert('✓ Enlace público de bloques y horarios copiado al portapapeles. Puedes compartirlo con el Sensei o terceros.', 'Enlace Copiado');
                           }
                         }}
                         className="p-2.5 text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition-colors border border-indigo-200 flex items-center justify-center cursor-pointer active:scale-95"
-                        title="Copiar enlace directo de tandas para compartir con terceros"
+                        title="Copiar enlace directo de bloques para compartir con terceros"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
                     </>
                   )}
 
-                  {/* 2. Agrupar en Tandas */}
+                  {/* 2. Agrupar en bloques */}
                   <button
                     type="button"
-                    onClick={handleAutoGroupTandas}
+                    onClick={handleAutoGroupBloques}
                     className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-black transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
-                    title={`Divide a los examinandos listos en tandas de máximo ${detailMaxPerTanda} karatecas`}
+                    title={`Divide a los examinandos listos en bloques de máximo ${detailMaxPerBloque} karatecas`}
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>
                       {selectedCallForDetail?.isMultiDay
-                        ? `⚡ Agrupar Tandas Día ${Number(activeCallDayFilter) === 2 ? 2 : 1}`
-                        : `⚡ Agrupar en Tandas de ${detailMaxPerTanda}`}
+                        ? `⚡ Agrupar Bloques Día ${Number(activeCallDayFilter) === 2 ? 2 : 1}`
+                        : `⚡ Agrupar en bloques de ${detailMaxPerBloque}`}
                     </span>
                   </button>
 
@@ -4613,17 +4613,17 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                 </div>
               </div>
 
-              {/* Paneles de Dos Columnas: Examinandos Listos vs Configuración de Tandas */}
+              {/* Paneles de Dos Columnas: Examinandos Listos vs Configuración de bloques */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* Columna Izquierda: Gestión Ágil de Examinandos (Postulados vs No Postulados del Dojo) */}
                 <div 
                   className={`lg:col-span-5 space-y-4 rounded-2xl transition-all ${
-                    dragOverTargetId === 'unassigned' && draggedStudentData?.sourceTandaId
+                    dragOverTargetId === 'unassigned' && draggedStudentData?.sourceBloqueId
                       ? 'ring-2 ring-amber-400 bg-amber-50/50 p-1'
                       : ''
                   }`}
                   onDragOver={(e) => {
-                    if (draggedStudentData?.sourceTandaId) {
+                    if (draggedStudentData?.sourceBloqueId) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (dragOverTargetId !== 'unassigned') setDragOverTargetId('unassigned');
@@ -4740,14 +4740,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                       )}
                     </div>
 
-                    {/* Aviso visual al arrastrar un karateca desde una tanda para desasignarlo */}
-                    {draggedStudentData?.sourceTandaId && (
+                    {/* Aviso visual al arrastrar un karateca desde un bloque para desasignarlo */}
+                    {draggedStudentData?.sourceBloqueId && (
                       <div className={`mb-3 py-2 px-3 rounded-xl text-center text-xs font-bold border transition-all ${
                         dragOverTargetId === 'unassigned'
                           ? 'bg-amber-100 text-amber-900 border-amber-300 animate-pulse'
                           : 'bg-amber-50 text-amber-700 border-amber-200 border-dashed'
                       }`}>
-                        ⬇️ Suelta aquí para desasignar de la tanda
+                        ⬇️ Suelta aquí para desasignar de el bloque
                       </div>
                     )}
 
@@ -4785,7 +4785,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         <div className="divide-y divide-gray-100 max-h-[580px] overflow-y-auto pr-2 space-y-0.5 custom-scrollbar">
                           {filteredReadyStudents.map((st, idx) => {
                             const sId = st._id || st.id;
-                            const assignedTanda = callTandas.find(t => (t.studentIds || []).includes(sId));
+                            const assignedBloque = callBloques.find(t => (t.studentIds || []).includes(sId));
                             const belt = getBeltBadge(st.currentRank);
                             const isBeingDragged = draggedStudentData?.studentId === sId;
 
@@ -4793,14 +4793,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                               <div 
                                 key={sId}
                                 draggable={true}
-                                onDragStart={(e) => handleStudentDragStart(e, sId, assignedTanda?.id || null)}
+                                onDragStart={(e) => handleStudentDragStart(e, sId, assignedBloque?.id || null)}
                                 onDragEnd={handleStudentDragEnd}
                                 className={`group py-2 flex items-center justify-between gap-2 px-2 rounded-xl transition-all cursor-grab active:cursor-grabbing border select-none ${
                                   isBeingDragged
                                     ? 'opacity-40 border-dashed border-indigo-400 bg-indigo-50/40 scale-98'
                                     : 'border-transparent hover:border-gray-200 hover:bg-gray-50/90 hover:shadow-2xs'
                                 }`}
-                                title="Arrastra a cualquier tanda, o usa el botón rojo para despostularlo"
+                                title="Arrastra a cualquier bloque, o usa el botón rojo para despostularlo"
                               >
                                 <div className="flex items-center gap-2 min-w-0 flex-1">
                                   <GripVertical className="w-3.5 h-3.5 text-gray-300 group-hover:text-indigo-600 shrink-0 transition-colors" />
@@ -4877,9 +4877,9 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                     </div>
                                   )}
 
-                                  {assignedTanda ? (
+                                  {assignedBloque ? (
                                     <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 text-right">
-                                      {assignedTanda.blockName || 'Tanda'}
+                                      {assignedBloque.blockName || 'Bloque'}
                                     </span>
                                   ) : (
                                     <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
@@ -4943,7 +4943,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                     ? 'opacity-40 border-dashed border-emerald-400 bg-emerald-50/40 scale-98'
                                     : 'border-transparent hover:border-gray-200 hover:bg-gray-50/90 hover:shadow-2xs'
                                 }`}
-                                title="Presiona 'Convocar' o arrastra directamente a una tanda"
+                                title="Presiona 'Convocar' o arrastra directamente a un bloque"
                               >
                                 <div className="flex items-center gap-2 min-w-0 flex-1">
                                   <GripVertical className="w-3.5 h-3.5 text-gray-300 group-hover:text-emerald-600 shrink-0 transition-colors" />
@@ -5099,17 +5099,17 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                   })()}
                 </div>
 
-                {/* Columna Derecha: Configuración de Tandas */}
+                {/* Columna Derecha: Configuración de bloques */}
                 <div className="lg:col-span-7 space-y-4">
                   <div className="bg-white rounded-2xl border border-gray-200/90 p-4 shadow-xs">
                     <div className="flex items-center justify-between gap-2 pb-3 border-b border-gray-100">
                       <div>
                         <h3 className="text-sm font-black text-gray-900 flex items-center gap-1.5">
                           <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
-                          <span>Configuración de Tandas (Máximo {detailMaxPerTanda})</span>
+                          <span>Configuración de bloques (Máximo {detailMaxPerBloque})</span>
                         </h3>
                         <p className="text-[11px] text-gray-500">
-                          Arrastra tandas para darles orden, o mueve e intercambia karatecas entre ellas
+                          Arrastra bloques para darles orden, o mueve e intercambia karatecas entre ellas
                         </p>
                       </div>
 
@@ -5118,37 +5118,37 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                     {(() => {
                       const currentActiveDay = Number(activeCallDayFilter) === 2 ? 2 : 1;
-                      const visibleTandas = callTandas.filter(tanda => 
-                        !selectedCallForDetail?.isMultiDay || (Number(tanda.day) === 2 ? 2 : 1) === currentActiveDay
+                      const visibleBloques = callBloques.filter(bloque => 
+                        !selectedCallForDetail?.isMultiDay || (Number(bloque.day) === 2 ? 2 : 1) === currentActiveDay
                       );
                       const studentsForActiveDay = callReadyStudents.filter(s => 
                         !selectedCallForDetail?.isMultiDay || (Number(s.examDay) === 2 ? 2 : 1) === currentActiveDay
                       );
 
-                      if (visibleTandas.length === 0) {
+                      if (visibleBloques.length === 0) {
                         return (
                           <div className="py-12 text-center border-2 border-dashed border-gray-200 rounded-2xl p-6 mt-4">
                             <Clock className="w-8 h-8 text-gray-300 mx-auto mb-2" />
                             <h4 className="text-xs font-bold text-gray-800">
                               {selectedCallForDetail?.isMultiDay
-                                ? `No hay tandas configuradas para el Día ${currentActiveDay} aún`
-                                : 'No hay tandas configuradas aún'}
+                                ? `No hay bloques configuradas para el Día ${currentActiveDay} aún`
+                                : 'No hay bloques configuradas aún'}
                             </h4>
                             <p className="text-[11px] text-gray-400 max-w-sm mx-auto mt-1 mb-4">
                               {selectedCallForDetail?.isMultiDay
-                                ? `Presione "⚡ Organizar Tandas Día ${currentActiveDay}" para estructurar a los ${studentsForActiveDay.length} examinandos del Día ${currentActiveDay}.`
-                                : `Presione "⚡ Organizar en Tandas de ${detailMaxPerTanda}" para organizar automáticamente a los ${callReadyStudents.length} examinandos en bloques de ${detailMaxPerTanda}.`}
+                                ? `Presione "⚡ Organizar Bloques Día ${currentActiveDay}" para estructurar a los ${studentsForActiveDay.length} examinandos del Día ${currentActiveDay}.`
+                                : `Presione "⚡ Organizar en bloques de ${detailMaxPerBloque}" para organizar automáticamente a los ${callReadyStudents.length} examinandos en bloques de ${detailMaxPerBloque}.`}
                             </p>
                             <button
                               type="button"
-                              onClick={handleAutoGroupTandas}
+                              onClick={handleAutoGroupBloques}
                               className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-black transition-all shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Sparkles className="w-4 h-4" />
                               <span>
                                 {selectedCallForDetail?.isMultiDay
-                                  ? `⚡ Organizar Tandas Día ${currentActiveDay}`
-                                  : `⚡ Organizar en Tandas de ${detailMaxPerTanda}`}
+                                  ? `⚡ Organizar Bloques Día ${currentActiveDay}`
+                                  : `⚡ Organizar en bloques de ${detailMaxPerBloque}`}
                               </span>
                             </button>
                           </div>
@@ -5157,63 +5157,63 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                       return (
                         <div className="space-y-4 mt-4">
-                          {visibleTandas.map((tanda, tIdx) => {
-                            const assignedCount = (tanda.studentIds || []).length;
-                            const isFull = assignedCount >= detailMaxPerTanda;
-                            const isOver = assignedCount > detailMaxPerTanda;
-                            const tandaDay = Number(tanda.day) === 2 ? 2 : 1;
+                          {visibleBloques.map((bloque, tIdx) => {
+                            const assignedCount = (bloque.studentIds || []).length;
+                            const isFull = assignedCount >= detailMaxPerBloque;
+                            const isOver = assignedCount > detailMaxPerBloque;
+                            const bloqueDay = Number(bloque.day) === 2 ? 2 : 1;
 
-                            // Alumnos disponibles que no están en esta tanda y pertenecen al mismo día (en multidía)
-                            const availableForThisTanda = callReadyStudents.filter(
-                              s => !(tanda.studentIds || []).includes(s._id || s.id) &&
-                                   (!selectedCallForDetail?.isMultiDay || (Number(s.examDay) === 2 ? 2 : 1) === tandaDay)
+                            // Alumnos disponibles que no están en este bloque y pertenecen al mismo día (en multidía)
+                            const availableForThisBloque = callReadyStudents.filter(
+                              s => !(bloque.studentIds || []).includes(s._id || s.id) &&
+                                   (!selectedCallForDetail?.isMultiDay || (Number(s.examDay) === 2 ? 2 : 1) === bloqueDay)
                             );
 
                             return (
-                              <React.Fragment key={tanda.id || tIdx}>
+                              <React.Fragment key={bloque.id || tIdx}>
                                 <div 
                                   onDragOver={(e) => {
-                                    if (draggedTandaData) {
+                                    if (draggedBloqueData) {
                                       e.preventDefault();
                                       e.dataTransfer.dropEffect = 'move';
-                                      if (dragOverTandaReorderIndex !== tIdx) {
-                                        setDragOverTandaReorderIndex(tIdx);
+                                      if (dragOverBloqueReorderIndex !== tIdx) {
+                                        setDragOverBloqueReorderIndex(tIdx);
                                       }
                                     } else {
-                                      handleTandaDragOver(e, tanda.id);
+                                      handleBloqueDragOver(e, bloque.id);
                                     }
                                   }}
                                   onDragLeave={(e) => {
-                                    if (draggedTandaData) {
+                                    if (draggedBloqueData) {
                                       if (e.currentTarget.contains(e.relatedTarget)) return;
-                                      if (dragOverTandaReorderIndex === tIdx) {
-                                        setDragOverTandaReorderIndex(null);
+                                      if (dragOverBloqueReorderIndex === tIdx) {
+                                        setDragOverBloqueReorderIndex(null);
                                       }
                                     } else {
-                                      handleTandaDragLeave(e, tanda.id);
+                                      handleBloqueDragLeave(e, bloque.id);
                                     }
                                   }}
                                   onDrop={(e) => {
-                                    if (draggedTandaData) {
-                                      handleDropReorderTanda(e, tanda.id);
+                                    if (draggedBloqueData) {
+                                      handleDropReorderBloque(e, bloque.id);
                                     } else {
-                                      handleDropOnTanda(e, tanda.id);
+                                      handleDropOnBloque(e, bloque.id);
                                     }
                                   }}
                                   className={`p-4 rounded-2xl border transition-all space-y-3 ${
-                                    draggedTandaData?.tandaId === tanda.id
+                                    draggedBloqueData?.bloqueId === bloque.id
                                       ? 'opacity-30 border-dashed border-indigo-400 bg-indigo-50/20 scale-[0.99]'
-                                      : dragOverTandaReorderIndex === tIdx
+                                      : dragOverBloqueReorderIndex === tIdx
                                       ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-500 scale-[1.01] shadow-md'
-                                      : dragOverTargetId === tanda.id
-                                      ? isFull && !tanda.studentIds?.includes(draggedStudentData?.studentId)
+                                      : dragOverTargetId === bloque.id
+                                      ? isFull && !bloque.studentIds?.includes(draggedStudentData?.studentId)
                                         ? 'bg-rose-50/80 border-rose-300 ring-2 ring-rose-400 scale-[1.01]'
                                         : 'bg-indigo-50/80 border-indigo-400 ring-2 ring-indigo-500 scale-[1.01]'
                                       : 'bg-gray-50/60 border-gray-200/90 shadow-2xs'
                                   }`}
                                 >
-                                  {/* Banner visual durante reordenamiento de tanda completa */}
-                                  {dragOverTandaReorderIndex === tIdx && draggedTandaData?.tandaId !== tanda.id && (
+                                  {/* Banner visual durante reordenamiento de bloque completa */}
+                                  {dragOverBloqueReorderIndex === tIdx && draggedBloqueData?.bloqueId !== bloque.id && (
                                     <div className="py-2 px-3 rounded-xl bg-indigo-600 text-white text-center text-xs font-black shadow-sm flex items-center justify-center gap-2 animate-in fade-in duration-150">
                                       <ArrowUpDown className="w-4 h-4 text-indigo-200 animate-bounce" />
                                       <span>Soltar aquí para mover a la Posición #{tIdx + 1}</span>
@@ -5221,28 +5221,28 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   )}
 
                                   {/* Indicador visual durante Drag & Drop de karateca */}
-                                  {dragOverTargetId === tanda.id && !draggedTandaData && (
+                                  {dragOverTargetId === bloque.id && !draggedBloqueData && (
                                     <div className={`py-1.5 px-3 rounded-xl text-center text-xs font-bold border transition-all animate-pulse ${
-                                      isFull && !tanda.studentIds?.includes(draggedStudentData?.studentId)
+                                      isFull && !bloque.studentIds?.includes(draggedStudentData?.studentId)
                                         ? 'bg-rose-100 text-rose-800 border-rose-300'
                                         : 'bg-indigo-100 text-indigo-800 border-indigo-300'
                                     }`}>
-                                      {isFull && !tanda.studentIds?.includes(draggedStudentData?.studentId)
-                                        ? `⚠️ Capacidad máxima alcanzada (${detailMaxPerTanda} karatecas)`
-                                        : `⬇️ Suelta al karateca aquí para asignarlo a ${tanda.blockName || `Tanda ${tIdx + 1}`}`}
+                                      {isFull && !bloque.studentIds?.includes(draggedStudentData?.studentId)
+                                        ? `⚠️ Capacidad máxima alcanzada (${detailMaxPerBloque} karatecas)`
+                                        : `⬇️ Suelta al karateca aquí para asignarlo a ${bloque.blockName || `Bloque ${tIdx + 1}`}`}
                                     </div>
                                   )}
 
-                                  {/* Encabezado de la Tanda */}
+                                  {/* Encabezado de el bloque */}
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2 border-b border-gray-200/80">
                                     <div className="flex items-center gap-2 flex-1 flex-wrap">
-                                      {/* Drag Handle para reordenar la tanda completa */}
+                                      {/* Drag Handle para reordenar el bloque completa */}
                                       <div
                                         draggable={true}
-                                        onDragStart={(e) => handleTandaDragStart(e, tanda.id, callTandas.findIndex(ct => ct.id === tanda.id))}
-                                        onDragEnd={handleTandaDragEnd}
+                                        onDragStart={(e) => handleBloqueDragStart(e, bloque.id, callBloques.findIndex(ct => ct.id === bloque.id))}
+                                        onDragEnd={handleBloqueDragEnd}
                                         className="p-1 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-100/70 cursor-grab active:cursor-grabbing shrink-0 transition-colors"
-                                        title="Arrastrar para mover y reordenar esta tanda completa"
+                                        title="Arrastrar para mover y reordenar este bloque completa"
                                       >
                                         <GripVertical className="w-4 h-4" />
                                       </div>
@@ -5251,23 +5251,23 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                         {tIdx + 1}
                                       </span>
 
-                                      {/* Botones rápidos subir/bajar tanda de orden */}
+                                      {/* Botones rápidos subir/bajar bloque de orden */}
                                       <div className="flex items-center border border-gray-200 bg-white rounded-lg p-0.5 shadow-2xs">
                                         <button
                                           type="button"
                                           disabled={tIdx === 0}
-                                          onClick={() => handleMoveTandaStep(tanda.id, -1)}
+                                          onClick={() => handleMoveBloqueStep(bloque.id, -1)}
                                           className="p-1 text-gray-400 hover:text-indigo-600 disabled:opacity-25 disabled:pointer-events-none rounded hover:bg-indigo-50 transition-colors"
-                                          title="Subir tanda de posición"
+                                          title="Subir bloque de posición"
                                         >
                                           <ChevronUp className="w-3.5 h-3.5" />
                                         </button>
                                         <button
                                           type="button"
-                                          disabled={tIdx === visibleTandas.length - 1}
-                                          onClick={() => handleMoveTandaStep(tanda.id, 1)}
+                                          disabled={tIdx === visibleBloques.length - 1}
+                                          onClick={() => handleMoveBloqueStep(bloque.id, 1)}
                                           className="p-1 text-gray-400 hover:text-indigo-600 disabled:opacity-25 disabled:pointer-events-none rounded hover:bg-indigo-50 transition-colors"
-                                          title="Bajar tanda de posición"
+                                          title="Bajar bloque de posición"
                                         >
                                           <ChevronDown className="w-3.5 h-3.5" />
                                         </button>
@@ -5275,8 +5275,8 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                                     <input
                                       type="text"
-                                      value={tanda.blockName || `Bloque ${tIdx + 1}`}
-                                      onChange={(e) => handleUpdateTandaField(tanda.id, 'blockName', e.target.value)}
+                                      value={bloque.blockName || `Bloque ${tIdx + 1}`}
+                                      onChange={(e) => handleUpdateBloqueField(bloque.id, 'blockName', e.target.value)}
                                       className="px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-black text-gray-900 focus:border-indigo-600 outline-hidden w-28"
                                       placeholder="Nombre Bloque"
                                     />
@@ -5284,32 +5284,32 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                     {selectedCallForDetail?.isMultiDay && (
                                       <div className="flex items-center gap-1">
                                         <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border shrink-0 ${
-                                          (Number(tanda.day) === 2)
+                                          (Number(bloque.day) === 2)
                                             ? 'bg-red-50 text-[#BE1622] border-red-200'
                                             : 'bg-blue-50 text-[#2D2E83] border-blue-200'
                                         }`}>
-                                          Día {Number(tanda.day) === 2 ? 2 : 1}
+                                          Día {Number(bloque.day) === 2 ? 2 : 1}
                                         </span>
                                         <button
                                           type="button"
                                           onClick={() => {
-                                            const nextDay = Number(tanda.day) === 2 ? 1 : 2;
-                                            handleUpdateTandaField(tanda.id, 'day', nextDay);
+                                            const nextDay = Number(bloque.day) === 2 ? 1 : 2;
+                                            handleUpdateBloqueField(bloque.id, 'day', nextDay);
                                           }}
                                           className="px-1.5 py-0.5 text-[9px] font-bold text-gray-500 hover:text-indigo-700 bg-gray-100 hover:bg-indigo-50 border border-gray-200 rounded transition-colors cursor-pointer"
-                                          title="Alternar día asignado a esta tanda"
+                                          title="Alternar día asignado a este bloque"
                                         >
-                                          ⇄ Día {Number(tanda.day) === 2 ? 1 : 2}
+                                          ⇄ Día {Number(bloque.day) === 2 ? 1 : 2}
                                         </button>
                                       </div>
                                     )}
 
-                                    {/* Etiquetas de Kyu / Grado presentes en esta tanda */}
+                                    {/* Etiquetas de Kyu / Grado presentes en este bloque */}
                                     {(() => {
-                                      const tandaStudents = (tanda.studentIds || [])
+                                      const bloqueStudents = (bloque.studentIds || [])
                                         .map(stId => callReadyStudents.find(s => (s._id || s.id) === stId) || dojoAllStudents.find(s => (s._id || s.id) === stId))
                                         .filter(Boolean);
-                                      const uniqueRanks = Array.from(new Set(tandaStudents.map(s => s.currentRank || 'Sin Grado')));
+                                      const uniqueRanks = Array.from(new Set(bloqueStudents.map(s => s.currentRank || 'Sin Grado')));
                                       if (uniqueRanks.length === 0) return null;
                                       return (
                                         <div className="flex items-center gap-1 flex-wrap">
@@ -5319,7 +5319,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                               <span
                                                 key={rank}
                                                 className={`px-2 py-0.5 rounded-lg text-[10px] font-black border flex items-center gap-1 shadow-2xs shrink-0 ${b.bg}`}
-                                                title={`Atletas en esta tanda: ${rank}`}
+                                                title={`Atletas en este bloque: ${rank}`}
                                               >
                                                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${b.dot}`} />
                                                 <span>{b.label}</span>
@@ -5336,26 +5336,26 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                       <div className="flex items-center bg-white border border-gray-300 rounded-lg overflow-hidden shadow-2xs">
                                         <input
                                           type="text"
-                                          value={tanda.startTime || '09:00 AM'}
-                                          onChange={(e) => handleUpdateTandaTime(tanda.id, 'startTime', e.target.value)}
+                                          value={bloque.startTime || '09:00 AM'}
+                                          onChange={(e) => handleUpdateBloqueTime(bloque.id, 'startTime', e.target.value)}
                                           placeholder="09:00 AM"
                                           className="w-18 px-1.5 py-1 text-xs font-mono font-bold text-gray-800 text-center outline-hidden focus:bg-indigo-50/30"
-                                          title="Hora de Inicio (sincroniza fin de tanda anterior)"
+                                          title="Hora de Inicio (sincroniza fin de bloque anterior)"
                                         />
                                         <div className="flex flex-col border-l border-gray-200 bg-gray-50/90">
                                           <button
                                             type="button"
-                                            onClick={() => handleStepTandaTime(tanda.id, 'startTime', +15)}
+                                            onClick={() => handleStepBloqueTime(bloque.id, 'startTime', +15)}
                                             className="px-1 py-0.5 hover:bg-indigo-100 text-gray-500 hover:text-indigo-700 transition-colors cursor-pointer border-b border-gray-200"
-                                            title="+15 min (sincroniza tanda anterior)"
+                                            title="+15 min (sincroniza bloque anterior)"
                                           >
                                             <ChevronUp className="w-3 h-3" />
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => handleStepTandaTime(tanda.id, 'startTime', -15)}
+                                            onClick={() => handleStepBloqueTime(bloque.id, 'startTime', -15)}
                                             className="px-1 py-0.5 hover:bg-indigo-100 text-gray-500 hover:text-indigo-700 transition-colors cursor-pointer"
-                                            title="-15 min (sincroniza tanda anterior)"
+                                            title="-15 min (sincroniza bloque anterior)"
                                           >
                                             <ChevronDown className="w-3 h-3" />
                                           </button>
@@ -5368,38 +5368,38 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                       <div className="flex items-center bg-white border border-gray-300 rounded-lg overflow-hidden shadow-2xs">
                                         <input
                                           type="text"
-                                          value={tanda.endTime || '10:00 AM'}
-                                          onChange={(e) => handleUpdateTandaTime(tanda.id, 'endTime', e.target.value)}
+                                          value={bloque.endTime || '10:00 AM'}
+                                          onChange={(e) => handleUpdateBloqueTime(bloque.id, 'endTime', e.target.value)}
                                           placeholder="10:00 AM"
                                           className="w-18 px-1.5 py-1 text-xs font-mono font-bold text-gray-800 text-center outline-hidden focus:bg-indigo-50/30"
-                                          title="Hora de Fin (sincroniza inicio de tanda siguiente)"
+                                          title="Hora de Fin (sincroniza inicio de bloque siguiente)"
                                         />
                                         <div className="flex flex-col border-l border-gray-200 bg-gray-50/90">
                                           <button
                                             type="button"
-                                            onClick={() => handleStepTandaTime(tanda.id, 'endTime', +15)}
+                                            onClick={() => handleStepBloqueTime(bloque.id, 'endTime', +15)}
                                             className="px-1 py-0.5 hover:bg-indigo-100 text-gray-500 hover:text-indigo-700 transition-colors cursor-pointer border-b border-gray-200"
-                                            title="+15 min (sincroniza tanda siguiente)"
+                                            title="+15 min (sincroniza bloque siguiente)"
                                           >
                                             <ChevronUp className="w-3 h-3" />
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => handleStepTandaTime(tanda.id, 'endTime', -15)}
+                                            onClick={() => handleStepBloqueTime(bloque.id, 'endTime', -15)}
                                             className="px-1 py-0.5 hover:bg-indigo-100 text-gray-500 hover:text-indigo-700 transition-colors cursor-pointer"
-                                            title="-15 min (sincroniza tanda siguiente)"
+                                            title="-15 min (sincroniza bloque siguiente)"
                                           >
                                             <ChevronDown className="w-3 h-3" />
                                           </button>
                                         </div>
                                       </div>
 
-                                      {/* Duración de la tanda */}
+                                      {/* Duración de el bloque */}
                                       <span 
                                         className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200/60 hidden xl:inline-block"
-                                        title="Duración total de esta tanda"
+                                        title="Duración total de este bloque"
                                       >
-                                        {getTandaDurationStr(tanda.startTime, tanda.endTime)}
+                                        {getBloqueDurationStr(bloque.startTime, bloque.endTime)}
                                       </span>
                                     </div>
                                   </div>
@@ -5413,34 +5413,34 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                         ? 'bg-blue-100 text-blue-800 border-blue-300'
                                         : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                     }`}>
-                                      {assignedCount} / {detailMaxPerTanda} Karatecas {isFull && !isOver ? '✓' : ''}
+                                      {assignedCount} / {detailMaxPerBloque} Karatecas {isFull && !isOver ? '✓' : ''}
                                     </span>
 
                                     <button
                                       type="button"
-                                      onClick={() => handleRemoveTanda(tanda.id)}
+                                      onClick={() => handleRemoveBloque(bloque.id)}
                                       className="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                                      title="Eliminar esta tanda"
+                                      title="Eliminar este bloque"
                                     >
                                       <Trash2 className="w-4 h-4" />
                                     </button>
                                   </div>
                                 </div>
 
-                                {/* Lista de Examinandos asignados a esta tanda */}
+                                {/* Lista de Examinandos asignados a este bloque */}
                                 {assignedCount === 0 ? (
                                   <div className={`py-4 px-3 text-center text-xs rounded-xl border border-dashed transition-all ${
-                                    dragOverTargetId === tanda.id
+                                    dragOverTargetId === bloque.id
                                       ? 'border-indigo-400 bg-white text-indigo-700 font-bold'
                                       : 'border-gray-200 text-gray-400 font-medium'
                                   }`}>
-                                    {dragOverTargetId === tanda.id
+                                    {dragOverTargetId === bloque.id
                                       ? '⬇️ ¡Suelta aquí al karateca!'
-                                      : 'Esta tanda no tiene examinandos aún. Arrastra un karateca aquí para asignarlo.'}
+                                      : 'este bloque no tiene examinandos aún. Arrastra un karateca aquí para asignarlo.'}
                                   </div>
                                 ) : (
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    {(tanda.studentIds || []).map((stId, sIdx) => {
+                                    {(bloque.studentIds || []).map((stId, sIdx) => {
                                       const studentObj = callReadyStudents.find(s => (s._id || s.id) === stId) || dojoAllStudents.find(s => (s._id || s.id) === stId);
                                       const isBeingDragged = draggedStudentData?.studentId === stId;
                                       const isDropTargetHover = dragOverStudentId === stId && draggedStudentData?.studentId !== stId;
@@ -5454,11 +5454,11 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                         <div
                                           key={stId}
                                           draggable={true}
-                                          onDragStart={(e) => handleStudentDragStart(e, stId, tanda.id)}
+                                          onDragStart={(e) => handleStudentDragStart(e, stId, bloque.id)}
                                           onDragEnd={handleStudentDragEnd}
                                           onDragOver={(e) => handleStudentDragOver(e, stId)}
                                           onDragLeave={(e) => handleStudentDragLeave(e, stId)}
-                                          onDrop={(e) => handleDropOnStudent(e, stId, tanda.id)}
+                                          onDrop={(e) => handleDropOnStudent(e, stId, bloque.id)}
                                           className={`relative group p-2 rounded-xl bg-white border flex items-center justify-between gap-2 shadow-2xs transition-all cursor-grab active:cursor-grabbing select-none overflow-hidden ${
                                             isBeingDragged
                                               ? 'opacity-40 border-dashed border-indigo-400 scale-95'
@@ -5467,8 +5467,8 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                               : 'border-gray-200/80 hover:border-indigo-300 hover:shadow-xs'
                                           }`}
                                           title={
-                                            draggedStudentData?.sourceTandaId === tanda.id
-                                              ? 'Suelta encima para intercambiar orden en esta tanda'
+                                            draggedStudentData?.sourceBloqueId === bloque.id
+                                              ? 'Suelta encima para intercambiar orden en este bloque'
                                               : 'Arrastra para mover o suelta encima de otro para intercambiar'
                                           }
                                         >
@@ -5477,7 +5477,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                             <div className="absolute inset-0 bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-xl flex items-center justify-center gap-1.5 text-xs font-black z-20 shadow-sm pointer-events-none px-2 text-center animate-in fade-in duration-150">
                                               <ArrowRightLeft className="w-3.5 h-3.5 text-amber-100 shrink-0" />
                                               <span className="truncate">
-                                                {draggedStudentData?.sourceTandaId === tanda.id
+                                                {draggedStudentData?.sourceBloqueId === bloque.id
                                                   ? `Reordenar con #${sIdx + 1}`
                                                   : 'Intercambiar karatecas'}
                                               </span>
@@ -5564,12 +5564,12 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                           </div>
 
                                           <div className="flex items-center gap-1 shrink-0">
-                                            {/* Quitar de esta tanda (pasa a Sin Asignar) */}
+                                            {/* Quitar de este bloque (pasa a Sin Asignar) */}
                                             <button
                                               type="button"
-                                              onClick={() => handleRemoveStudentFromTanda(tanda.id, stId)}
+                                              onClick={() => handleRemoveStudentFromBloque(bloque.id, stId)}
                                               className="p-1 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-md transition-colors cursor-pointer"
-                                              title="Quitar de esta tanda (pasa a Sin Asignar)"
+                                              title="Quitar de este bloque (pasa a Sin Asignar)"
                                             >
                                               <X className="w-3.5 h-3.5" />
                                             </button>
@@ -5598,22 +5598,22 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   </div>
                                 )}
 
-                                {/* Asignar estudiante a la tanda */}
+                                {/* Asignar estudiante a el bloque */}
                                 {!isFull ? (
                                   <div className="pt-1">
                                     <select
                                       value=""
                                       onChange={(e) => {
                                         if (e.target.value) {
-                                          handleAddStudentToTanda(tanda.id, e.target.value);
+                                          handleAddStudentToBloque(bloque.id, e.target.value);
                                         }
                                       }}
                                       className="w-full px-3 py-1.5 bg-white border border-dashed border-gray-300 rounded-xl text-xs font-bold text-indigo-700 hover:border-indigo-400 focus:border-indigo-600 outline-hidden cursor-pointer"
                                     >
-                                      <option value="">+ Asignar Karateca a este Bloque ({Math.max(0, detailMaxPerTanda - assignedCount)} cupos disponibles)...</option>
-                                      {availableForThisTanda.map((st) => {
-                                        const isAssignedOther = callTandas.some(
-                                          t => t.id !== tanda.id && (t.studentIds || []).includes(st._id || st.id)
+                                      <option value="">+ Asignar Karateca a este Bloque ({Math.max(0, detailMaxPerBloque - assignedCount)} cupos disponibles)...</option>
+                                      {availableForThisBloque.map((st) => {
+                                        const isAssignedOther = callBloques.some(
+                                          t => t.id !== bloque.id && (t.studentIds || []).includes(st._id || st.id)
                                         );
                                         return (
                                           <option key={st._id || st.id} value={st._id || st.id}>
@@ -5625,21 +5625,21 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   </div>
                                 ) : (
                                   <div className="text-center py-1 text-[11px] font-bold text-blue-700 bg-blue-50/70 border border-blue-200/60 rounded-xl">
-                                    ✓ Bloque completo con {detailMaxPerTanda} karatecas
+                                    ✓ Bloque completo con {detailMaxPerBloque} karatecas
                                   </div>
                                 )}
                               </div>
 
                               {/* Controlador de Relevo entre bloques consecutivos */}
-                              {tIdx < visibleTandas.length - 1 && (
+                              {tIdx < visibleBloques.length - 1 && (
                                 <div className="flex items-center justify-center -my-1 py-1 relative z-10">
                                   <div className="bg-white border border-indigo-200/90 rounded-full px-3 py-1 shadow-2xs flex items-center gap-2 text-[11px] font-mono text-gray-700">
                                     <span className="text-[10px] uppercase font-bold text-gray-400">Pase Bloque {tIdx + 1} ➔ {tIdx + 2}:</span>
-                                    <span className="font-black text-indigo-700">{tanda.endTime}</span>
+                                    <span className="font-black text-indigo-700">{bloque.endTime}</span>
                                     <div className="flex items-center gap-0.5 border-l border-gray-200 pl-1.5">
                                       <button
                                         type="button"
-                                        onClick={() => handleStepTandaTime(tanda.id, 'endTime', +15)}
+                                        onClick={() => handleStepBloqueTime(bloque.id, 'endTime', +15)}
                                         className="p-1 hover:bg-indigo-50 text-gray-500 hover:text-indigo-700 rounded-md cursor-pointer transition-colors"
                                         title="Avanzar relevo +15 min (sincroniza fin e inicio)"
                                       >
@@ -5647,7 +5647,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => handleStepTandaTime(tanda.id, 'endTime', -15)}
+                                        onClick={() => handleStepBloqueTime(bloque.id, 'endTime', -15)}
                                         className="p-1 hover:bg-indigo-50 text-gray-500 hover:text-indigo-700 rounded-md cursor-pointer transition-colors"
                                         title="Retroceder relevo -15 min (sincroniza fin e inicio)"
                                       >
@@ -5665,20 +5665,20 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                   })()}
 
                     {/* Barra inferior informativa */}
-                    {callTandas.length > 0 && (
+                    {callBloques.length > 0 && (
                       <div className="pt-3 mt-4 border-t border-gray-100 flex items-center justify-between gap-3">
                         <span className="text-xs text-gray-500 font-bold">
                           {selectedCallForDetail?.isMultiDay
-                            ? `Tandas Día ${Number(activeCallDayFilter) === 2 ? 2 : 1}: `
-                            : 'Total tandas configuradas: '}
+                            ? `Bloques Día ${Number(activeCallDayFilter) === 2 ? 2 : 1}: `
+                            : 'Total bloques configuradas: '}
                           <strong className="text-gray-900">
                             {selectedCallForDetail?.isMultiDay
-                              ? callTandas.filter(t => (Number(t.day) === 2 ? 2 : 1) === (Number(activeCallDayFilter) === 2 ? 2 : 1)).length
-                              : callTandas.length}
+                              ? callBloques.filter(t => (Number(t.day) === 2 ? 2 : 1) === (Number(activeCallDayFilter) === 2 ? 2 : 1)).length
+                              : callBloques.length}
                           </strong>
                           {selectedCallForDetail?.isMultiDay && (
                             <span className="text-gray-400 font-normal ml-1">
-                              ({callTandas.length} en total de ambos días)
+                              ({callBloques.length} en total de ambos días)
                             </span>
                           )}
                         </span>
@@ -5698,7 +5698,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
               <TechnicalExamEvaluatorCore
                 call={{
                   ...selectedCallForDetail,
-                  schedules: callTandas.length > 0 ? callTandas : selectedCallForDetail?.schedules
+                  schedules: callBloques.length > 0 ? callBloques : selectedCallForDetail?.schedules
                 }}
                 evaluator={adminEvaluator}
                 students={callEvaluationStudents}
@@ -5718,7 +5718,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
               <TribunalProgressMonitor
                 call={{
                   ...selectedCallForDetail,
-                  schedules: callTandas.length > 0 ? callTandas : selectedCallForDetail?.schedules
+                  schedules: callBloques.length > 0 ? callBloques : selectedCallForDetail?.schedules
                 }}
                 students={callEvaluationStudents}
                 gradeConfig={gradeConfig}
@@ -5861,7 +5861,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                 <th className="py-3.5 px-4 font-bold">Dojo Sede</th>
                                 <th className="py-3.5 px-4 font-bold">Tribunal Evaluador</th>
                                 <th className="py-3.5 px-4 font-bold text-center">Estado</th>
-                                <th className="py-3.5 px-4 font-bold text-center">Padrón / Tandas</th>
+                                <th className="py-3.5 px-4 font-bold text-center">Padrón / Bloques</th>
                                 <th className="py-3.5 px-5 font-bold text-right">Acciones</th>
                               </tr>
                             </thead>
@@ -5936,7 +5936,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                     <th className="py-3 px-4 font-bold">Dojo Sede</th>
                                     <th className="py-3 px-4 font-bold">Tribunal Evaluador</th>
                                     <th className="py-3 px-4 font-bold text-center">Estado</th>
-                                    <th className="py-3 px-4 font-bold text-center">Padrón / Tandas</th>
+                                    <th className="py-3 px-4 font-bold text-center">Padrón / Bloques</th>
                                     <th className="py-3 px-5 font-bold text-right">Acciones</th>
                                   </tr>
                                 </thead>
@@ -6729,7 +6729,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
               })}
               </div>
 
-              {/* Controles Compactos a la derecha: Temario y Tanda (si aplican) */}
+              {/* Controles Compactos a la derecha: Temario y Bloque (si aplican) */}
               <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
                 {syllabi.length > 1 && (
                   <div className="flex items-center gap-1.5 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-200 shadow-2xs">
@@ -6750,7 +6750,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                 {totalTatamiBatches > 1 && (
                   <div className="flex items-center gap-1.5 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-200 shadow-2xs">
-                    <span className="text-[11px] font-bold text-gray-500 uppercase">Tanda:</span>
+                    <span className="text-[11px] font-bold text-gray-500 uppercase">Bloque:</span>
                     <select
                       value={tatamiBatchIndex}
                       onChange={(e) => setTatamiBatchIndex(parseInt(e.target.value, 10))}
@@ -6758,7 +6758,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                     >
                       {Array.from({ length: totalTatamiBatches }).map((_, idx) => (
                         <option key={idx} value={idx}>
-                          Tanda {idx + 1} ({idx * 6 + 1}-{Math.min((idx + 1) * 6, candidateStudents.length)})
+                          Bloque {idx + 1} ({idx * 6 + 1}-{Math.min((idx + 1) * 6, candidateStudents.length)})
                         </option>
                       ))}
                     </select>
@@ -8744,8 +8744,8 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         min={1}
                         max={30}
                         required
-                        value={newCallForm.maxPerTanda ?? 6}
-                        onChange={(e) => setNewCallForm(prev => ({ ...prev, maxPerTanda: parseInt(e.target.value, 10) || '' }))}
+                        value={newCallForm.maxPerBloque ?? 6}
+                        onChange={(e) => setNewCallForm(prev => ({ ...prev, maxPerBloque: parseInt(e.target.value, 10) || '' }))}
                         placeholder="6"
                         className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-indigo-700 focus:bg-white focus:border-[#2D2E83] outline-hidden"
                       />

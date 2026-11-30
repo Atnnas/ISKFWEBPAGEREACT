@@ -1,10 +1,10 @@
 /**
- * Genera y descarga el Cronograma Oficial de Tandas y Estudiantes de Examen en formato PDF.
- * Incluye membrete oficial ISKF Costa Rica, datos del dojo, hora de inicio y fin, y estudiantes por tanda.
+ * Genera y descarga el Cronograma Oficial de bloques y Estudiantes de Examen en formato PDF.
+ * Incluye membrete oficial ISKF Costa Rica, datos del dojo, hora de inicio y fin, y estudiantes por bloque.
  */
 import { formatDateTimeDDMMAAAA, formatDateDDMMAAAA } from '../utils/dateFormatter.js';
 
-export async function generateTandasSchedulePDF({ call, tandas = [], students = [], dayFilter = null }) {
+export async function generateBloquesSchedulePDF({ call, bloques = [], students = [], dayFilter = null }) {
   const { default: jsPDF } = await import('jspdf');
   const { default: autoTable } = await import('jspdf-autotable');
 
@@ -30,7 +30,7 @@ export async function generateTandasSchedulePDF({ call, tandas = [], students = 
   });
 
   // Cálculo de totales
-  const allAssignedIds = tandas.flatMap(t => (t.studentIds || []).map(String));
+  const allAssignedIds = bloques.flatMap(t => (t.studentIds || []).map(String));
   const uniqueStudentIds = [...new Set(allAssignedIds)];
   const totalStudents = uniqueStudentIds.length;
 
@@ -58,8 +58,8 @@ export async function generateTandasSchedulePDF({ call, tandas = [], students = 
   doc.setFontSize(7.5);
   doc.setTextColor(...lightGray);
   const headerSubtitle = isDaySpecific
-    ? `COMISIÓN TÉCNICA NACIONAL • CRONOGRAMA DE TANDAS Y HORARIOS — ${dayLabel}`
-    : 'COMISIÓN TÉCNICA NACIONAL • CRONOGRAMA DE TANDAS Y HORARIOS';
+    ? `COMISIÓN TÉCNICA NACIONAL • CRONOGRAMA DE BLOQUES Y HORARIOS — ${dayLabel}`
+    : 'COMISIÓN TÉCNICA NACIONAL • CRONOGRAMA DE BLOQUES Y HORARIOS';
   doc.text(headerSubtitle, 14, currentY + 8.5);
 
   doc.setFontSize(7.5);
@@ -133,34 +133,34 @@ export async function generateTandasSchedulePDF({ call, tandas = [], students = 
 
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...primaryBlue);
-  doc.text('Tandas / Total:', rightColX, currentY + 17.5);
+  doc.text('Bloques / Total:', rightColX, currentY + 17.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...darkGray);
-  doc.text(`${tandas.length} tandas • ${totalStudents} estudiantes${isDaySpecific ? ` (${dayLabel})` : ''}`, rightColX + 26, currentY + 17.5);
+  doc.text(`${bloques.length} bloques • ${totalStudents} estudiantes${isDaySpecific ? ` (${dayLabel})` : ''}`, rightColX + 26, currentY + 17.5);
 
   currentY += 27;
 
-  // 4. Tablas de Tandas de Examen
-  tandas.forEach((tanda, tIdx) => {
-    // Si queda poco espacio para la siguiente tanda, crear nueva página
+  // 4. Tablas de bloques de Examen
+  bloques.forEach((bloque, tIdx) => {
+    // Si queda poco espacio para la siguiente bloque, crear nueva página
     if (currentY > pageHeight - 45) {
       doc.addPage();
       currentY = 20;
     }
 
-    const tandaName = tanda.blockName || `Tanda ${tIdx + 1}`;
-    const startTime = tanda.startTime || 'Por definir';
-    const endTime = tanda.endTime || 'Por definir';
-    const dayLabel = call.isMultiDay ? `Día ${Number(tanda.day) === 2 ? 2 : 1} • ` : '';
-    const studentList = (tanda.studentIds || []).map(id => studentsMap[String(id)]).filter(Boolean);
+    const bloqueName = bloque.blockName || `Bloque ${tIdx + 1}`;
+    const startTime = bloque.startTime || 'Por definir';
+    const endTime = bloque.endTime || 'Por definir';
+    const dayLabel = call.isMultiDay ? `Día ${Number(bloque.day) === 2 ? 2 : 1} • ` : '';
+    const studentList = (bloque.studentIds || []).map(id => studentsMap[String(id)]).filter(Boolean);
 
-    // Banner de la Tanda
+    // Banner de el bloque
     doc.setFillColor(30, 41, 59); // slate-800
     doc.roundedRect(14, currentY, pageWidth - 28, 7, 1.5, 1.5, 'F');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(255, 255, 255);
-    doc.text(`🥋 ${tandaName.toUpperCase()}`, 18, currentY + 4.8);
+    doc.text(`🥋 ${bloqueName.toUpperCase()}`, 18, currentY + 4.8);
 
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(245, 158, 11); // amber
@@ -172,7 +172,7 @@ export async function generateTandasSchedulePDF({ call, tandas = [], students = 
 
     currentY += 8;
 
-    // Filas de la Tanda: #, Estudiante, Grado Actual, Aspira a, Horario Tanda
+    // Filas de el bloque: #, Estudiante, Grado Actual, Aspira a, Horario Bloque
     const tableBody = studentList.map((st, idx) => {
       const sId = String(st._id || st.id);
       const studentAspirant = (call.aspirants || []).find(a => String(a.studentId) === sId);
@@ -194,8 +194,8 @@ export async function generateTandasSchedulePDF({ call, tandas = [], students = 
     autoTable(doc, {
       startY: currentY,
       margin: { left: 14, right: 14 },
-      head: [['#', 'Estudiante', 'Grado Actual', 'Aspira a', 'Horario de Tanda']],
-      body: tableBody.length > 0 ? tableBody : [['-', 'No hay estudiantes asignados a esta tanda', '-', '-', '-']],
+      head: [['#', 'Estudiante', 'Grado Actual', 'Aspira a', 'Horario de Bloque']],
+      body: tableBody.length > 0 ? tableBody : [['-', 'No hay estudiantes asignados a este bloque', '-', '-', '-']],
       theme: 'grid',
       headStyles: {
         fillColor: primaryBlue,
@@ -240,7 +240,7 @@ export async function generateTandasSchedulePDF({ call, tandas = [], students = 
   }
 
   // Descargar archivo PDF
-  const cleanTitle = (call.title || 'Cronograma_Tandas').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const cleanTitle = (call.title || 'Cronograma_Bloques').replace(/[^a-zA-Z0-9_-]+/g, '_');
   const daySuffix = isDaySpecific ? `_Dia_${dayFilter}` : (call.isMultiDay ? '_Completo' : '');
   doc.save(`${cleanTitle}${daySuffix}_ISKF_Horario.pdf`);
 }

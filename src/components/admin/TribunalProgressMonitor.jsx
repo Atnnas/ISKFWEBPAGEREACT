@@ -1858,7 +1858,7 @@ export default function TribunalProgressMonitor({
   const gradeConfig = propGradeConfig || progressData?.gradeConfig || null;
   const [copiedToken, setCopiedToken] = useState(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
-  const [selectedTandaIndex, setSelectedTandaIndex] = useState('all');
+  const [selectedBloqueIndex, setSelectedBloqueIndex] = useState('all');
   const [expandedStudentId, setExpandedStudentId] = useState(null);
   const [downloadingStudentId, setDownloadingStudentId] = useState(null);
 
@@ -2234,12 +2234,12 @@ export default function TribunalProgressMonitor({
     };
   }, [evaluatorsProgress]);
 
-  // Tandas filtradas según la selección del usuario
+  // Bloques filtradas según la selección del usuario
   const displayedSchedules = useMemo(() => {
-    if (selectedTandaIndex === 'all') return schedules;
-    const idx = Number(selectedTandaIndex);
+    if (selectedBloqueIndex === 'all') return schedules;
+    const idx = Number(selectedBloqueIndex);
     return schedules[idx] ? [schedules[idx]] : schedules;
-  }, [schedules, selectedTandaIndex]);
+  }, [schedules, selectedBloqueIndex]);
 
   return (
     <div className="space-y-5">
@@ -2365,10 +2365,10 @@ export default function TribunalProgressMonitor({
 
               const syllabusSummary = progressData?.syllabusSummary || { kihonCount: 6, kataCount: 1, kumiteCount: 1, totalTechniques: 8 };
 
-              // Calcular exactamente en qué tanda va el Sensei y el estado de cada tanda con porcentaje y fases reales
-              const tandasProgress = schedules.map((sch, sIdx) => {
+              // Calcular exactamente en qué bloque va el Sensei y el estado de cada bloque con porcentaje y fases reales
+              const bloquesProgress = schedules.map((sch, sIdx) => {
                 const sIds = sch.studentIds || [];
-                const totalInTanda = sIds.length;
+                const totalInBloque = sIds.length;
                 const metrics = sIds.map(sId => getEvalPhaseMetrics(item.evaluationsByStudent[sId], syllabusSummary));
 
                 const startedCount = metrics.filter(m => m.hasStarted).length;
@@ -2383,28 +2383,28 @@ export default function TribunalProgressMonitor({
                 const kumiteStartedCount = metrics.filter(m => m.kumiteStarted).length;
                 const kumiteDoneCount = metrics.filter(m => m.kumiteDone).length;
 
-                const isPending = totalInTanda === 0 || startedCount === 0;
-                const isComplete = totalInTanda > 0 && fullyDoneCount >= totalInTanda;
-                const isInProgress = totalInTanda > 0 && !isPending && !isComplete;
+                const isPending = totalInBloque === 0 || startedCount === 0;
+                const isComplete = totalInBloque > 0 && fullyDoneCount >= totalInBloque;
+                const isInProgress = totalInBloque > 0 && !isPending && !isComplete;
 
                 // Estado objetivo e independiente de cada fase (sin adivinar estados de fases futuras)
                 const phaseStatus = {
-                  kihon: (kihonDoneCount >= totalInTanda && totalInTanda > 0) ? 'done' : (kihonStartedCount > 0 ? 'active' : 'pending'),
-                  kata: (kataDoneCount >= totalInTanda && totalInTanda > 0) ? 'done' : (kataStartedCount > 0 ? 'active' : 'pending'),
-                  kumite: (kumiteDoneCount >= totalInTanda && totalInTanda > 0) ? 'done' : (kumiteStartedCount > 0 ? 'active' : 'pending')
+                  kihon: (kihonDoneCount >= totalInBloque && totalInBloque > 0) ? 'done' : (kihonStartedCount > 0 ? 'active' : 'pending'),
+                  kata: (kataDoneCount >= totalInBloque && totalInBloque > 0) ? 'done' : (kataStartedCount > 0 ? 'active' : 'pending'),
+                  kumite: (kumiteDoneCount >= totalInBloque && totalInBloque > 0) ? 'done' : (kumiteStartedCount > 0 ? 'active' : 'pending')
                 };
 
-                // Porcentaje exacto basado en técnicas evaluadas vs total esperado en la tanda
-                const expectedTotalTechsInTanda = totalInTanda * (syllabusSummary.totalTechniques || 8);
-                const actualEvaluatedTechsInTanda = metrics.reduce((acc, m) => acc + (m.actualEvaluatedCount || 0), 0);
+                // Porcentaje exacto basado en técnicas evaluadas vs total esperado en el bloque
+                const expectedTotalTechsInBloque = totalInBloque * (syllabusSummary.totalTechniques || 8);
+                const actualEvaluatedTechsInBloque = metrics.reduce((acc, m) => acc + (m.actualEvaluatedCount || 0), 0);
 
-                let tandaPercent = 0;
+                let bloquePercent = 0;
                 if (isComplete) {
-                  tandaPercent = 100;
-                } else if (expectedTotalTechsInTanda > 0 && actualEvaluatedTechsInTanda > 0) {
-                  tandaPercent = Math.min(99, Math.max(5, Math.round((actualEvaluatedTechsInTanda / expectedTotalTechsInTanda) * 100)));
+                  bloquePercent = 100;
+                } else if (expectedTotalTechsInBloque > 0 && actualEvaluatedTechsInBloque > 0) {
+                  bloquePercent = Math.min(99, Math.max(5, Math.round((actualEvaluatedTechsInBloque / expectedTotalTechsInBloque) * 100)));
                 } else if (isInProgress) {
-                  tandaPercent = 10;
+                  bloquePercent = 10;
                 }
 
                 // Resumen transparente de las fases que realmente se han calificado
@@ -2421,13 +2421,13 @@ export default function TribunalProgressMonitor({
                 const phaseSummaryText = phaseParts.length > 0 ? phaseParts.join(' • ') : 'Por iniciar';
 
                 return {
-                  tandaIndex: sIdx + 1,
+                  bloqueIndex: sIdx + 1,
                   blockName: sch.blockName || `Bloque ${sIdx + 1}`,
                   startTime: sch.startTime,
                   endTime: sch.endTime,
-                  evaluatedInTanda: startedCount,
-                  totalInTanda,
-                  tandaPercent,
+                  evaluatedInBloque: startedCount,
+                  totalInBloque,
+                  bloquePercent,
                   isComplete,
                   isInProgress,
                   isPending,
@@ -2436,43 +2436,43 @@ export default function TribunalProgressMonitor({
                 };
               });
 
-              const completedTandas = tandasProgress.filter(t => t.isComplete);
-              const inProgressTanda = tandasProgress.find(t => t.isInProgress);
-              const nextPendingTanda = tandasProgress.find(t => t.isPending && t.totalInTanda > 0);
+              const completedBloques = bloquesProgress.filter(t => t.isComplete);
+              const inProgressBloque = bloquesProgress.find(t => t.isInProgress);
+              const nextPendingBloque = bloquesProgress.find(t => t.isPending && t.totalInBloque > 0);
 
-              let activeTandaBadge = null;
+              let activeBloqueBadge = null;
               if (schedules.length === 0) {
-                activeTandaBadge = {
+                activeBloqueBadge = {
                   label: 'Sin Bloques',
                   status: 'Configuración pendiente',
                   badgeBg: 'bg-gray-100 text-gray-600 border border-gray-200'
                 };
-              } else if (completedTandas.length === schedules.length && schedules.length > 0) {
-                activeTandaBadge = {
+              } else if (completedBloques.length === schedules.length && schedules.length > 0) {
+                activeBloqueBadge = {
                   label: '✓ Concluyó Todos los Bloques',
-                  status: `${completedTandas.length} de ${schedules.length} bloques evaluados`,
+                  status: `${completedBloques.length} de ${schedules.length} bloques evaluados`,
                   badgeBg: 'bg-emerald-50 text-emerald-800 border border-emerald-300 font-black'
                 };
-              } else if (inProgressTanda) {
-                activeTandaBadge = {
-                  label: `Evaluando: ${inProgressTanda.blockName} (${inProgressTanda.phaseSummaryText})`,
-                  status: `${inProgressTanda.evaluatedInTanda} de ${inProgressTanda.totalInTanda} karatecas (${inProgressTanda.tandaPercent}% de bloque)`,
+              } else if (inProgressBloque) {
+                activeBloqueBadge = {
+                  label: `Evaluando: ${inProgressBloque.blockName} (${inProgressBloque.phaseSummaryText})`,
+                  status: `${inProgressBloque.evaluatedInBloque} de ${inProgressBloque.totalInBloque} karatecas (${inProgressBloque.bloquePercent}% de bloque)`,
                   badgeBg: 'bg-amber-100 text-amber-950 border border-amber-400 font-black ring-2 ring-amber-400/50'
                 };
-              } else if (completedTandas.length > 0 && nextPendingTanda) {
-                activeTandaBadge = {
-                  label: `Siguiente: ${nextPendingTanda.blockName}`,
-                  status: `Bloques previos listos (${completedTandas.length}/${schedules.length})`,
+              } else if (completedBloques.length > 0 && nextPendingBloque) {
+                activeBloqueBadge = {
+                  label: `Siguiente: ${nextPendingBloque.blockName}`,
+                  status: `Bloques previos listos (${completedBloques.length}/${schedules.length})`,
                   badgeBg: 'bg-blue-50 text-blue-800 border border-blue-300 font-black'
                 };
-              } else if (nextPendingTanda) {
-                activeTandaBadge = {
-                  label: `Por Iniciar: ${nextPendingTanda.blockName}`,
-                  status: `${nextPendingTanda.totalInTanda} karatecas asignados`,
+              } else if (nextPendingBloque) {
+                activeBloqueBadge = {
+                  label: `Por Iniciar: ${nextPendingBloque.blockName}`,
+                  status: `${nextPendingBloque.totalInBloque} karatecas asignados`,
                   badgeBg: 'bg-slate-100 text-slate-800 border border-slate-300 font-bold'
                 };
               } else {
-                activeTandaBadge = {
+                activeBloqueBadge = {
                   label: 'Bloques Vacíos',
                   status: 'Sin karatecas asignados',
                   badgeBg: 'bg-gray-100 text-gray-600 border border-gray-200'
@@ -2506,17 +2506,17 @@ export default function TribunalProgressMonitor({
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                         isComplete
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : inProgressTanda
+                          : inProgressBloque
                           ? 'bg-amber-50 text-amber-800 border border-amber-300 animate-pulse'
                           : 'bg-gray-100 text-gray-500'
                       }`}>
-                        {isComplete ? '✓ Completado' : inProgressTanda ? 'En Tatami' : 'En Espera'}
+                        {isComplete ? '✓ Completado' : inProgressBloque ? 'En Tatami' : 'En Espera'}
                       </span>
                     </div>
 
                     {/* EN QUÉ BLOQUE VA EL SENSEI (DESTACADO PRINCIPAL) */}
                     <div className={`p-3 rounded-xl border flex flex-col gap-1 transition-all ${
-                      inProgressTanda 
+                      inProgressBloque 
                         ? 'bg-amber-50/90 border-amber-300 shadow-2xs' 
                         : isComplete 
                         ? 'bg-emerald-50/90 border-emerald-300' 
@@ -2527,7 +2527,7 @@ export default function TribunalProgressMonitor({
                           <Layers className="w-3.5 h-3.5 text-indigo-600" />
                           Ubicación en Tatami
                         </span>
-                        {inProgressTanda && (
+                        {inProgressBloque && (
                           <span className="inline-flex items-center gap-1 text-amber-800 font-mono text-[9px] bg-amber-200/70 px-1.5 py-0.2 rounded-full font-bold">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-ping" />
                             En Curso
@@ -2535,10 +2535,10 @@ export default function TribunalProgressMonitor({
                         )}
                       </div>
                       <div className="text-xs sm:text-sm font-black text-gray-900">
-                        {activeTandaBadge.label}
+                        {activeBloqueBadge.label}
                       </div>
                       <div className="text-[11px] text-gray-600 font-medium">
-                        {activeTandaBadge.status}
+                        {activeBloqueBadge.status}
                       </div>
                     </div>
 
@@ -2566,13 +2566,13 @@ export default function TribunalProgressMonitor({
                         <div className="flex items-center justify-between text-[10px] font-bold text-gray-500 uppercase tracking-wider">
                           <span>Recorrido de Bloques</span>
                           <span className="font-mono text-indigo-700 font-black">
-                            {completedTandas.length} / {schedules.length} listos
+                            {completedBloques.length} / {schedules.length} listos
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          {tandasProgress.map((tp) => (
+                          {bloquesProgress.map((tp) => (
                             <div
-                              key={tp.tandaIndex}
+                              key={tp.bloqueIndex}
                               className={`relative overflow-hidden p-2 rounded-xl border text-xs flex flex-col justify-between transition-all ${
                                 tp.isComplete
                                   ? 'border-emerald-300 shadow-2xs'
@@ -2590,7 +2590,7 @@ export default function TribunalProgressMonitor({
                                     ? 'bg-gradient-to-r from-amber-200/90 via-amber-100/80 to-amber-200/60'
                                     : 'bg-transparent'
                                 }`}
-                                style={{ width: `${tp.tandaPercent}%` }}
+                                style={{ width: `${tp.bloquePercent}%` }}
                               />
 
                               {/* Contenido en capa superior legible */}
@@ -2609,7 +2609,7 @@ export default function TribunalProgressMonitor({
                                   ) : tp.isInProgress ? (
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded font-mono font-black text-[9px] bg-amber-500 text-slate-950 shadow-xs shrink-0">
                                       <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-ping" />
-                                      {tp.tandaPercent}%
+                                      {tp.bloquePercent}%
                                     </span>
                                   ) : (
                                     <span className="px-1.5 py-0.2 rounded font-mono font-medium text-[9px] bg-gray-200 text-gray-500 shrink-0">
@@ -2624,13 +2624,13 @@ export default function TribunalProgressMonitor({
                                     className={`h-full transition-all duration-500 ${
                                       tp.isComplete ? 'bg-emerald-500' : tp.isInProgress ? 'bg-amber-600' : 'bg-transparent'
                                     }`}
-                                    style={{ width: `${tp.tandaPercent}%` }}
+                                    style={{ width: `${tp.bloquePercent}%` }}
                                   />
                                 </div>
 
                                 {/* Contador de karatecas del bloque */}
                                 <div className="flex items-center justify-between text-[9px] font-mono text-gray-600">
-                                  <span>{tp.evaluatedInTanda} de {tp.totalInTanda} kar.</span>
+                                  <span>{tp.evaluatedInBloque} de {tp.totalInBloque} kar.</span>
                                   <span className="font-semibold text-gray-500">
                                     {tp.isComplete ? 'Completo' : tp.isInProgress ? 'En Tatami' : 'En Espera'}
                                   </span>
@@ -2735,7 +2735,7 @@ export default function TribunalProgressMonitor({
           </div>
 
           {/* ========================================================================= */}
-          {/* 3. TANDA POR TANDA DE KARATECAS: EVALUACIÓN DE LOS DEMÁS SENSEIS */}
+          {/* 3. BLOQUE por bloque DE KARATECAS: EVALUACIÓN DE LOS DEMÁS SENSEIS */}
           {/* ========================================================================= */}
           <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
@@ -2756,9 +2756,9 @@ export default function TribunalProgressMonitor({
                 <div className="flex items-center gap-1 overflow-x-auto pb-2 custom-scrollbar">
                   <button
                     type="button"
-                    onClick={() => setSelectedTandaIndex('all')}
+                    onClick={() => setSelectedBloqueIndex('all')}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      selectedTandaIndex === 'all'
+                      selectedBloqueIndex === 'all'
                         ? 'bg-[#2D2E83] text-white shadow-2xs'
                         : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     }`}
@@ -2769,9 +2769,9 @@ export default function TribunalProgressMonitor({
                     <button
                       key={sch.id || sIdx}
                       type="button"
-                      onClick={() => setSelectedTandaIndex(sIdx)}
+                      onClick={() => setSelectedBloqueIndex(sIdx)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                        selectedTandaIndex === sIdx
+                        selectedBloqueIndex === sIdx
                           ? 'bg-[#2D2E83] text-white shadow-2xs'
                           : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                       }`}
@@ -2789,9 +2789,9 @@ export default function TribunalProgressMonitor({
               </div>
             ) : (
               <div className="space-y-4">
-                {displayedSchedules.map((tanda, tIdx) => {
-                  const studentIds = tanda.studentIds || [];
-                  const tandaStudentsList = studentIds
+                {displayedSchedules.map((bloque, tIdx) => {
+                  const studentIds = bloque.studentIds || [];
+                  const bloqueStudentsList = studentIds
                     .map(id => {
                       const sId = String(id);
                       const fromProps = (students || []).find(s => String(s._id || s.id) === sId);
@@ -2822,7 +2822,7 @@ export default function TribunalProgressMonitor({
                     .filter(Boolean);
 
                   return (
-                    <div key={tanda.id || tIdx} className="border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
+                    <div key={bloque.id || tIdx} className="border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
                       {/* Cabecera del Bloque */}
                       <div className="bg-gray-50 px-4 py-3 flex items-center justify-between border-b border-gray-200 flex-wrap gap-2">
                         <div className="flex items-center gap-2">
@@ -2830,14 +2830,14 @@ export default function TribunalProgressMonitor({
                             #{tIdx + 1}
                           </span>
                           <span className="text-xs sm:text-sm font-black text-gray-900">
-                            {tanda.blockName || `Bloque ${tIdx + 1}`}
+                            {bloque.blockName || `Bloque ${tIdx + 1}`}
                           </span>
                           <span className="text-[11px] text-gray-500 font-mono">
-                            ({tanda.startTime || '09:00 AM'} - {tanda.endTime || '10:00 AM'})
+                            ({bloque.startTime || '09:00 AM'} - {bloque.endTime || '10:00 AM'})
                           </span>
                         </div>
                         <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
-                          {tandaStudentsList.length} karatecas en tatami
+                          {bloqueStudentsList.length} karatecas en tatami
                         </span>
                       </div>
 
@@ -2862,14 +2862,14 @@ export default function TribunalProgressMonitor({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-100 bg-white">
-                            {tandaStudentsList.length === 0 ? (
+                            {bloqueStudentsList.length === 0 ? (
                               <tr>
                                 <td colSpan={evaluatorsProgress.length + 3} className="py-6 text-center text-xs text-gray-400 font-medium">
                                   No hay karatecas matriculados en este bloque todavía.
                                 </td>
                               </tr>
                             ) : (
-                              tandaStudentsList.map((st, sIdx) => {
+                              bloqueStudentsList.map((st, sIdx) => {
                                 const sId = String(st._id || st.id);
                                 const isExpanded = expandedStudentId === sId;
                                 const cons = progressData?.consolidationsByStudent?.[sId] || null;

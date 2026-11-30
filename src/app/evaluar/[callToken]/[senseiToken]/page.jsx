@@ -88,7 +88,7 @@ export default async function EvaluatorTatamiPage({ params }) {
     );
   }
 
-  // Si la convocatoria aún no ha sido desbloqueada en Tandas por el Sensei Administrador
+  // Si la convocatoria aún no ha sido desbloqueada en bloques por el Sensei Administrador
   const isCallUnlocked = Boolean(result.call.isUnlocked || result.call.status === 'en_tatami');
   if (!isCallUnlocked) {
     return (
@@ -102,10 +102,10 @@ export default async function EvaluatorTatamiPage({ params }) {
               Mesa de Examen en Preparación
             </span>
             <h1 className="text-xl font-black text-white">
-              Tandas en Configuración
+              Bloques en Configuración
             </h1>
             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-              El Sensei Administrador está organizando las tandas y horarios en el tatami. Esta pantalla se activará automáticamente tan pronto se desbloquee el examen.
+              El Sensei Administrador está organizando las bloques y horarios en el tatami. Esta pantalla se activará automáticamente tan pronto se desbloquee el examen.
             </p>
           </div>
           <div className="pt-2 flex items-center justify-center gap-3">

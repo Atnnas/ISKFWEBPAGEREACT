@@ -15,9 +15,9 @@ import {
 } from 'lucide-react';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getBeltBadge } from '../../lib/utils/evaluatorHelpers';
-import { generateTandasSchedulePDF } from '../../lib/pdf/tandasSchedulePdfGenerator';
-import { downloadTandasScheduleXLS } from '../../lib/excel/tandasScheduleExcelGenerator';
-import { getTandasLiveUpdateByToken } from '../../lib/actions/technicalExams';
+import { generateBloquesSchedulePDF } from '../../lib/pdf/bloquesSchedulePdfGenerator';
+import { downloadBloquesScheduleXLS } from '../../lib/excel/bloquesScheduleExcelGenerator';
+import { getBloquesLiveUpdateByToken } from '../../lib/actions/technicalExams';
 
 export default function PublicTandasLiveView({
   initialCall,
@@ -49,13 +49,13 @@ export default function PublicTandasLiveView({
 
     let isMounted = true;
 
-    const syncLiveTandas = async () => {
+    const syncLiveBloques = async () => {
       // Si la pestaña está oculta, evitar consumo de recursos
       if (typeof document !== 'undefined' && document.hidden) return;
 
       try {
         setIsLiveSyncing(true);
-        const res = await getTandasLiveUpdateByToken(call.accessToken, lastUpdatedAt);
+        const res = await getBloquesLiveUpdateByToken(call.accessToken, lastUpdatedAt);
         if (!isMounted) return;
 
         if (res?.success) {
@@ -70,7 +70,7 @@ export default function PublicTandasLiveView({
           }
         }
       } catch (err) {
-        console.debug('Error en sincronización en vivo de tandas:', err);
+        console.debug('Error en sincronización en vivo de bloques:', err);
       } finally {
         if (isMounted) {
           setIsLiveSyncing(false);
@@ -78,7 +78,7 @@ export default function PublicTandasLiveView({
       }
     };
 
-    const intervalId = setInterval(syncLiveTandas, 4500);
+    const intervalId = setInterval(syncLiveBloques, 4500);
     return () => {
       isMounted = false;
       clearInterval(intervalId);
@@ -135,19 +135,19 @@ export default function PublicTandasLiveView({
     return map;
   }, [students]);
 
-  // Tandas y sus karatecas
-  const tandas = useMemo(() => call?.schedules || [], [call?.schedules]);
+  // Bloques y sus karatecas
+  const bloques = useMemo(() => call?.schedules || [], [call?.schedules]);
 
-  // Filtrado de tandas por día
-  const filteredTandas = useMemo(() => {
-    if (!call?.isMultiDay || dayFilter === 'all') return tandas;
-    return tandas.filter(t => (Number(t.day) === 2 ? 2 : 1) === Number(dayFilter));
-  }, [tandas, call?.isMultiDay, dayFilter]);
+  // Filtrado de bloques por día
+  const filteredBloques = useMemo(() => {
+    if (!call?.isMultiDay || dayFilter === 'all') return bloques;
+    return bloques.filter(t => (Number(t.day) === 2 ? 2 : 1) === Number(dayFilter));
+  }, [bloques, call?.isMultiDay, dayFilter]);
 
   // Karatecas asignados únicos
   const allAssignedStudentIds = useMemo(() => {
-    return [...new Set(tandas.flatMap(t => (t.studentIds || []).map(String)))];
-  }, [tandas]);
+    return [...new Set(bloques.flatMap(t => (t.studentIds || []).map(String)))];
+  }, [bloques]);
 
   const totalAssignedStudents = allAssignedStudentIds.length;
 
@@ -155,9 +155,9 @@ export default function PublicTandasLiveView({
   const handleExportPDF = async () => {
     setIsExportingPDF(true);
     try {
-      await generateTandasSchedulePDF({
+      await generateBloquesSchedulePDF({
         call,
-        tandas: filteredTandas,
+        bloques: filteredBloques,
         students,
         dayFilter
       });
@@ -173,9 +173,9 @@ export default function PublicTandasLiveView({
   const handleExportXLS = () => {
     setIsExportingXLS(true);
     try {
-      downloadTandasScheduleXLS({
+      downloadBloquesScheduleXLS({
         call,
-        tandas: filteredTandas,
+        bloques: filteredBloques,
         students,
         dayFilter
       });
@@ -205,7 +205,7 @@ export default function PublicTandasLiveView({
                 ISKF Costa Rica • Cronograma
               </span>
               <h1 className="text-sm sm:text-base font-black text-white truncate leading-tight">
-                Horario de Tandas y Estudiantes
+                Horario de bloques y Estudiantes
               </h1>
             </div>
           </div>
@@ -253,7 +253,7 @@ export default function PublicTandasLiveView({
               onClick={handleExportPDF}
               disabled={isExportingPDF}
               className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
-              title="Descargar lista de tandas y estudiantes en formato PDF"
+              title="Descargar lista de bloques y estudiantes en formato PDF"
             >
               <FileText className="w-3.5 h-3.5 text-white" />
               <span className="hidden sm:inline">{isExportingPDF ? 'Generando...' : 'Descargar PDF'}</span>
@@ -265,7 +265,7 @@ export default function PublicTandasLiveView({
               onClick={handleExportXLS}
               disabled={isExportingXLS}
               className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
-              title="Descargar lista de tandas y estudiantes en formato Excel (.xls)"
+              title="Descargar lista de bloques y estudiantes en formato Excel (.xls)"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-white" />
               <span className="hidden sm:inline">{isExportingXLS ? 'Exportando...' : 'Descargar Excel'}</span>
@@ -319,8 +319,8 @@ export default function PublicTandasLiveView({
             {/* Resumen numérico rápido */}
             <div className="flex items-center gap-2 sm:gap-3 flex-wrap lg:justify-end">
               <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 text-center min-w-[110px] shadow-sm">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block font-mono">Total Tandas</span>
-                <span className="text-xl sm:text-2xl font-black text-amber-400 font-mono">{tandas.length}</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block font-mono">Total Bloques</span>
+                <span className="text-xl sm:text-2xl font-black text-amber-400 font-mono">{bloques.length}</span>
               </div>
               <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 text-center min-w-[120px] shadow-sm">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block font-mono">Total Estudiantes</span>
@@ -349,7 +349,7 @@ export default function PublicTandasLiveView({
                 <span className={`text-[11px] sm:text-xs px-2.5 py-0.5 rounded-full font-mono font-bold ${
                   Number(dayFilter) === 1 ? 'bg-white/25 text-white' : 'bg-slate-800 text-slate-400'
                 }`}>
-                  {tandas.filter(t => (Number(t.day) === 2 ? 2 : 1) === 1).length} tandas
+                  {bloques.filter(t => (Number(t.day) === 2 ? 2 : 1) === 1).length} bloques
                 </span>
               </button>
 
@@ -367,7 +367,7 @@ export default function PublicTandasLiveView({
                 <span className={`text-[11px] sm:text-xs px-2.5 py-0.5 rounded-full font-mono font-bold ${
                   Number(dayFilter) === 2 ? 'bg-white/25 text-white' : 'bg-slate-800 text-slate-400'
                 }`}>
-                  {tandas.filter(t => (Number(t.day) === 2 ? 2 : 1) === 2).length} tandas
+                  {bloques.filter(t => (Number(t.day) === 2 ? 2 : 1) === 2).length} bloques
                 </span>
               </button>
 
@@ -386,7 +386,7 @@ export default function PublicTandasLiveView({
           ) : (
             <div className="flex items-center gap-2 text-xs font-bold text-slate-400">
               <Clock className="w-4 h-4 text-amber-400" />
-              <span>Cronograma Oficial de Estudiantes por Tanda</span>
+              <span>Cronograma Oficial de Estudiantes por bloque</span>
             </div>
           )}
 
@@ -412,23 +412,23 @@ export default function PublicTandasLiveView({
           </div>
         </div>
 
-        {/* 4. LISTA DE TANDAS CON HORA INICIO, HORA FINAL Y ESTUDIANTES */}
-        {filteredTandas.length === 0 ? (
+        {/* 4. LISTA DE BLOQUES CON HORA INICIO, HORA FINAL Y ESTUDIANTES */}
+        {filteredBloques.length === 0 ? (
           <div className="bg-slate-950 border border-slate-800 rounded-3xl p-12 text-center text-slate-400 space-y-3">
             <Clock4 className="w-12 h-12 mx-auto text-amber-400/60" />
-            <h4 className="text-base font-bold text-white">No hay tandas configuradas</h4>
+            <h4 className="text-base font-bold text-white">No hay bloques configuradas</h4>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Aún no se han configurado tandas horarias para este examen.
+              Aún no se han configurado bloques horarios para este examen.
             </p>
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredTandas.map((tanda, tIdx) => {
-              const tandaName = tanda.blockName || `Tanda ${tIdx + 1}`;
-              const dayNum = Number(tanda.day) === 2 ? 2 : 1;
-              const studentList = (tanda.studentIds || []).map(id => studentsMap[String(id)]).filter(Boolean);
+            {filteredBloques.map((bloque, tIdx) => {
+              const bloqueName = bloque.blockName || `Bloque ${tIdx + 1}`;
+              const dayNum = Number(bloque.day) === 2 ? 2 : 1;
+              const studentList = (bloque.studentIds || []).map(id => studentsMap[String(id)]).filter(Boolean);
 
-              // Filtro de búsqueda dentro de la tanda
+              // Filtro de búsqueda dentro de el bloque
               const matchedStudents = studentList.filter(st => {
                 if (!searchQuery.trim()) return true;
                 const q = searchQuery.toLowerCase();
@@ -444,10 +444,10 @@ export default function PublicTandasLiveView({
 
               return (
                 <div
-                  key={tanda.id || tIdx}
+                  key={bloque.id || tIdx}
                   className="bg-slate-950 border border-slate-800 rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl transition-all"
                 >
-                  {/* Encabezado de la Tanda: Nombre, Día, Hora Inicio y Hora Final (Fuentes Grandes) */}
+                  {/* Encabezado de el bloque: Nombre, Día, Hora Inicio y Hora Final (Fuentes Grandes) */}
                   <div className="bg-slate-900/90 border-b border-slate-800/80 p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
                     <div className="flex items-center gap-3.5">
                       <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-amber-400 text-slate-950 font-black flex items-center justify-center text-base sm:text-xl shadow-md font-mono shrink-0">
@@ -455,7 +455,7 @@ export default function PublicTandasLiveView({
                       </span>
                       <div>
                         <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-                          <h4 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight">{tandaName}</h4>
+                          <h4 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight">{bloqueName}</h4>
                           {call?.isMultiDay && (
                             <span className={`px-2.5 py-1 rounded-lg text-xs font-black uppercase font-mono border ${
                               dayNum === 2 ? 'bg-red-500/20 text-rose-300 border-rose-500/40' : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
@@ -475,18 +475,18 @@ export default function PublicTandasLiveView({
                       <div className="flex items-center gap-2.5 px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl bg-slate-800/90 border border-slate-700 text-xs sm:text-sm font-mono font-bold shadow-inner">
                         <Clock className="w-4 h-4 text-amber-400 shrink-0" />
                         <span className="text-slate-400">Hora Inicio:</span>
-                        <span className="text-white font-black text-sm sm:text-base">{tanda.startTime || 'Por definir'}</span>
+                        <span className="text-white font-black text-sm sm:text-base">{bloque.startTime || 'Por definir'}</span>
                         <span className="text-slate-500 mx-1">•</span>
                         <span className="text-slate-400">Hora Final:</span>
-                        <span className="text-amber-300 font-black text-sm sm:text-base">{tanda.endTime || 'Por definir'}</span>
+                        <span className="text-amber-300 font-black text-sm sm:text-base">{bloque.endTime || 'Por definir'}</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Tabla de Estudiantes de la Tanda (Fuentes Grandes y Legibles) */}
+                  {/* Tabla de Estudiantes de el bloque (Fuentes Grandes y Legibles) */}
                   {studentList.length === 0 ? (
                     <div className="p-8 text-center text-sm sm:text-base text-slate-400 font-medium italic">
-                      No hay estudiantes asignados a esta tanda.
+                      No hay estudiantes asignados a este bloque.
                     </div>
                   ) : (
                     <div className="overflow-x-auto custom-scrollbar">
@@ -565,7 +565,7 @@ export default function PublicTandasLiveView({
             ISKF Costa Rica • International Shotokan Karate Federation
           </p>
           <p>
-            Los horarios asignados a cada tanda corresponden a la hora estimada de inicio y finalización en el tatami.
+            Los horarios asignados a cada bloque corresponden a la hora estimada de inicio y finalización en el tatami.
           </p>
         </div>
       </div>

@@ -47,7 +47,7 @@ import {
   formatDateDDMMAAAA,
   toIsoDate,
   getBeltBadge,
-  getTandasRosterSignature,
+  getBloquesRosterSignature,
   parseAspectPoint,
   KIHON_CANON_ORDER,
   KATA_CANON_ORDER,
@@ -109,13 +109,13 @@ export default function TechnicalExamEvaluatorCore({
   const localStorageKey = `iskf_eval_${safeKeyId}_${safeKeyEmail}`;
   const localEvaluationsKey = `iskf_eval_grades_${safeKeyId}_${safeKeyEmail}`;
 
-  // Tandas y estudiantes con sincronización en tiempo real desde el servidor
+  // Bloques y estudiantes con sincronización en tiempo real desde el servidor
   const [liveSchedules, setLiveSchedules] = useState(() => Array.isArray(call?.schedules) ? call.schedules : []);
   const [liveStudents, setLiveStudents] = useState(() => Array.isArray(students) ? [...students].sort(compareStudentsForExam) : []);
   const [isSyncingRoster, setIsSyncingRoster] = useState(false);
   const [rosterAlert, setRosterAlert] = useState(null);
   const [isCallClosed, setIsCallClosed] = useState(() => call?.status === 'cerrado');
-  const prevSignatureRef = useRef(getTandasRosterSignature(call?.schedules || []));
+  const prevSignatureRef = useRef(getBloquesRosterSignature(call?.schedules || []));
   const starClickTrackerRef = useRef({});
 
   // Sincronizar estudiantes en vivo si la prop se actualiza desde el exterior
@@ -125,15 +125,15 @@ export default function TechnicalExamEvaluatorCore({
     }
   }, [students]);
 
-  // Sincronizar tandas y orden en vivo si la prop call.schedules se actualiza desde el exterior (ej: reacomodo en panel)
+  // Sincronizar bloques y orden en vivo si la prop call.schedules se actualiza desde el exterior (ej: reacomodo en panel)
   useEffect(() => {
     if (Array.isArray(call?.schedules)) {
       setLiveSchedules(call.schedules);
-      prevSignatureRef.current = getTandasRosterSignature(call.schedules);
+      prevSignatureRef.current = getBloquesRosterSignature(call.schedules);
     }
   }, [call?.schedules]);
 
-  // Auto-ocultar alerta de actualización de tandas
+  // Auto-ocultar alerta de actualización de bloques
   useEffect(() => {
     if (rosterAlert) {
       const timer = setTimeout(() => setRosterAlert(null), 5000);
@@ -153,7 +153,7 @@ export default function TechnicalExamEvaluatorCore({
     return () => clearInterval(interval);
   }, []);
 
-  // Sondeo en tiempo real de tandas y karatecas
+  // Sondeo en tiempo real de bloques y karatecas
   const pollCallRoster = useCallback(async (isManual = false) => {
     if (!call?.accessToken && !callId) return;
     if (isManual) setIsSyncingRoster(true);
@@ -164,10 +164,10 @@ export default function TechnicalExamEvaluatorCore({
         setIsCallClosed(true);
       }
       if (res.success && Array.isArray(res.schedules)) {
-        const newSig = getTandasRosterSignature(res.schedules);
+        const newSig = getBloquesRosterSignature(res.schedules);
         const oldSig = prevSignatureRef.current;
 
-        // Detectar si hubo un cambio real en las tandas o en la distribución de karatecas
+        // Detectar si hubo un cambio real en los bloques o en la distribución de karatecas
         if (newSig !== oldSig) {
           prevSignatureRef.current = newSig;
           setLiveSchedules(res.schedules);
@@ -208,7 +208,7 @@ export default function TechnicalExamEvaluatorCore({
         }
       }
     } catch (err) {
-      console.debug('Error al sincronizar tandas en vivo:', err);
+      console.debug('Error al sincronizar bloques en vivo:', err);
     } finally {
       if (isManual) {
         setTimeout(() => setIsSyncingRoster(false), 350);
@@ -248,7 +248,7 @@ export default function TechnicalExamEvaluatorCore({
     };
   }, [callId, call?.accessToken, pollCallRoster]);
 
-  const tandas = liveSchedules;
+  const bloques = liveSchedules;
 
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -411,7 +411,7 @@ export default function TechnicalExamEvaluatorCore({
       const parsed = JSON.parse(raw);
       if (typeof parsed !== 'object' || parsed === null) return null;
       return {
-        selectedTandaIndex: typeof parsed.selectedTandaIndex === 'number' && Number.isInteger(parsed.selectedTandaIndex) ? parsed.selectedTandaIndex : 0,
+        selectedBloqueIndex: typeof parsed.selectedBloqueIndex === 'number' && Number.isInteger(parsed.selectedBloqueIndex) ? parsed.selectedBloqueIndex : 0,
         selectedPhase: ['kihon', 'kumite', 'kata'].includes(parsed.selectedPhase) ? parsed.selectedPhase : 'kihon',
         selectedTechniqueIndex: typeof parsed.selectedTechniqueIndex === 'number' && Number.isInteger(parsed.selectedTechniqueIndex) ? parsed.selectedTechniqueIndex : 0,
         lastUpdated: typeof parsed.lastUpdated === 'number' ? parsed.lastUpdated : null
@@ -426,42 +426,42 @@ export default function TechnicalExamEvaluatorCore({
     return initialDay === 2 ? 2 : 'all';
   });
 
-  // Tanda, fase y técnica activas inicializadas desde caché o día objetivo
-  const [selectedTandaIndex, setSelectedTandaIndex] = useState(() => {
+  // Bloque, fase y técnica activas inicializadas desde caché o día objetivo
+  const [selectedBloqueIndex, setSelectedBloqueIndex] = useState(() => {
     const cached = getCachedState();
-    if (initialDay === 2 && Array.isArray(tandas) && tandas.length > 0) {
-      const firstD2 = tandas.findIndex(t => Number(t.day) === 2);
+    if (initialDay === 2 && Array.isArray(bloques) && bloques.length > 0) {
+      const firstD2 = bloques.findIndex(t => Number(t.day) === 2);
       if (firstD2 >= 0) return firstD2;
     }
-    if (typeof cached?.selectedTandaIndex === 'number' && tandas[cached.selectedTandaIndex]) {
-      return cached.selectedTandaIndex;
+    if (typeof cached?.selectedBloqueIndex === 'number' && bloques[cached.selectedBloqueIndex]) {
+      return cached.selectedBloqueIndex;
     }
     return 0;
   });
 
-  // Si cambia el día externamente, ajustar el filtro y la primera tanda del día
+  // Si cambia el día externamente, ajustar el filtro y la primer bloque del día
   useEffect(() => {
-    if (initialDay === 2 && Array.isArray(tandas) && tandas.length > 0) {
+    if (initialDay === 2 && Array.isArray(bloques) && bloques.length > 0) {
       setDayFilter(2);
-      const firstD2 = tandas.findIndex(t => Number(t.day) === 2);
+      const firstD2 = bloques.findIndex(t => Number(t.day) === 2);
       if (firstD2 >= 0) {
-        setSelectedTandaIndex(firstD2);
+        setSelectedBloqueIndex(firstD2);
       }
     }
-  }, [initialDay, tandas]);
+  }, [initialDay, bloques]);
 
-  // Tandas filtradas según selección de día
-  const visibleTandas = useMemo(() => {
-    if (dayFilter === 'all' || !call?.isMultiDay) return tandas;
-    return tandas.filter(t => (Number(t.day) === 2 ? 2 : 1) === Number(dayFilter));
-  }, [tandas, dayFilter, call?.isMultiDay]);
+  // Bloques filtradas según selección de día
+  const visibleBloques = useMemo(() => {
+    if (dayFilter === 'all' || !call?.isMultiDay) return bloques;
+    return bloques.filter(t => (Number(t.day) === 2 ? 2 : 1) === Number(dayFilter));
+  }, [bloques, dayFilter, call?.isMultiDay]);
 
-  // Ajuste automático de índice de tanda si el admin eliminó o reorganizó tandas
+  // Ajuste automático de índice de bloque si el admin eliminó o reorganizó bloques
   useEffect(() => {
-    if (liveSchedules.length > 0 && selectedTandaIndex >= liveSchedules.length) {
-      setSelectedTandaIndex(Math.max(0, liveSchedules.length - 1));
+    if (liveSchedules.length > 0 && selectedBloqueIndex >= liveSchedules.length) {
+      setSelectedBloqueIndex(Math.max(0, liveSchedules.length - 1));
     }
-  }, [liveSchedules, selectedTandaIndex]);
+  }, [liveSchedules, selectedBloqueIndex]);
 
   const [selectedPhase, setSelectedPhase] = useState(() => {
     const cached = getCachedState();
@@ -489,7 +489,7 @@ export default function TechnicalExamEvaluatorCore({
   // Modal para ver el monitor del tribunal (supervisar a los demás senseis)
   const [showTribunalMonitorModal, setShowTribunalMonitorModal] = useState(false);
 
-  // Modal intersticial de verificación y ajuste de fin de tanda por fase (Kihon, Kata, Kumite)
+  // Modal intersticial de verificación y ajuste de fin de bloque por fase (Kihon, Kata, Kumite)
   const [showPhaseReviewModal, setShowPhaseReviewModal] = useState(false);
   const [phaseToReview, setPhaseToReview] = useState('kihon');
   const [tribunalProgress, setTribunalProgress] = useState(null);
@@ -519,8 +519,8 @@ export default function TechnicalExamEvaluatorCore({
   // Modo Auditor Admin: SIEMPRE inicializar en false (inactivo) para que la validación de estrellas esté activa por defecto para todos
   const [adminAuditMode, setAdminAuditMode] = useState(false);
 
-  // Helper para normalizar el nombre del bloque evitando términos legados como "Tanda"
-  const formatBlockTitle = (name, fallback) => (name ? String(name).replace(/\btandas?\b/gi, 'Bloque') : fallback);
+  // Helper para normalizar el nombre del bloque evitando términos legados como "Bloque"
+  const formatBlockTitle = (name, fallback) => (name ? String(name).replace(/\bbloques?\b/gi, 'Bloque') : fallback);
 
   // Función para refrescar el progreso del tribunal (manual y automático en segundo plano)
   const fetchTribunalProgress = useCallback(async (isSilent = false) => {
@@ -681,7 +681,7 @@ export default function TechnicalExamEvaluatorCore({
     const cached = getCachedState();
     return Boolean(cached && cached.lastUpdated);
   });
-  const [tandaToast, setTandaToast] = useState(null);
+  const [bloqueToast, setBloqueToast] = useState(null);
   const [isOnline, setIsOnline] = useState(() => (typeof window !== 'undefined' ? navigator.onLine : true));
   const [lastConfirmedSyncTime, setLastConfirmedSyncTime] = useState(null);
   const [phaseSyncError, setPhaseSyncError] = useState(null);
@@ -695,13 +695,13 @@ export default function TechnicalExamEvaluatorCore({
     }
   }, [restoredToast]);
 
-  // Auto-ocultar notificación de cambio de tanda
+  // Auto-ocultar notificación de cambio de bloque
   useEffect(() => {
-    if (tandaToast) {
-      const t = setTimeout(() => setTandaToast(null), 3800);
+    if (bloqueToast) {
+      const t = setTimeout(() => setBloqueToast(null), 3800);
       return () => clearTimeout(t);
     }
-  }, [tandaToast]);
+  }, [bloqueToast]);
 
   // Detector de conectividad y sincronización automática al recuperar red
   useEffect(() => {
@@ -765,15 +765,15 @@ export default function TechnicalExamEvaluatorCore({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [saveStatus]);
 
-  // Estudiantes de la tanda activa respetando fielmente el orden específico fijado por el admin
-  const activeTanda = tandas[selectedTandaIndex] || tandas[0] || null;
-  const tandaStudents = useMemo(() => {
-    // Si no se han definido tandas (examen sin bloques), se muestran todos los alumnos convocados
-    if (!tandas || tandas.length === 0) {
+  // Estudiantes de el bloque activa respetando fielmente el orden específico fijado por el admin
+  const activeBloque = bloques[selectedBloqueIndex] || bloques[0] || null;
+  const bloqueStudents = useMemo(() => {
+    // Si no se han definido bloques (examen sin bloques), se muestran todos los alumnos convocados
+    if (!bloques || bloques.length === 0) {
       return [...liveStudents].sort(compareStudentsForExam);
     }
-    if (!activeTanda) return [];
-    if (!Array.isArray(activeTanda.studentIds) || activeTanda.studentIds.length === 0) {
+    if (!activeBloque) return [];
+    if (!Array.isArray(activeBloque.studentIds) || activeBloque.studentIds.length === 0) {
       return [];
     }
 
@@ -782,13 +782,13 @@ export default function TechnicalExamEvaluatorCore({
       studentMap.set(String(s._id || s.id), s);
     });
 
-    // Mapear respetando estrictamente el orden configurado por el admin en la tanda
-    const orderedList = activeTanda.studentIds
+    // Mapear respetando estrictamente el orden configurado por el admin en el bloque
+    const orderedList = activeBloque.studentIds
       .map(id => studentMap.get(String(id)))
       .filter(Boolean);
 
     return orderedList;
-  }, [activeTanda, liveStudents, tandas]);
+  }, [activeBloque, liveStudents, bloques]);
 
   // Fase oficial de evaluación ISKF (estrictamente Kihon, Kumite y Kata)
   const effectivePhase = ['kihon', 'kumite', 'kata'].includes(selectedPhase) ? selectedPhase : 'kihon';
@@ -850,22 +850,22 @@ export default function TechnicalExamEvaluatorCore({
 
   // Máximo número de pasos/técnicas en la fase actual entre todos los karatecas en tatami
   const maxTechniquesInPhase = useMemo(() => {
-    if (!tandaStudents || tandaStudents.length === 0) return 1;
-    return Math.max(...tandaStudents.map(st => getStudentTechniques(st, effectivePhase).length), 1);
-  }, [tandaStudents, getStudentTechniques, effectivePhase]);
+    if (!bloqueStudents || bloqueStudents.length === 0) return 1;
+    return Math.max(...bloqueStudents.map(st => getStudentTechniques(st, effectivePhase).length), 1);
+  }, [bloqueStudents, getStudentTechniques, effectivePhase]);
 
   // Técnicas consolidadas de referencia
-  const tandaTechniques = useMemo(() => {
-    if (tandaStudents.length > 0) {
-      return getStudentTechniques(tandaStudents[0], effectivePhase);
+  const bloqueTechniques = useMemo(() => {
+    if (bloqueStudents.length > 0) {
+      return getStudentTechniques(bloqueStudents[0], effectivePhase);
     }
     return DEFAULT_TECHNIQUES[effectivePhase] || DEFAULT_TECHNIQUES.kihon;
-  }, [tandaStudents, getStudentTechniques, effectivePhase]);
+  }, [bloqueStudents, getStudentTechniques, effectivePhase]);
 
   // Técnica activa de referencia
   const activeTechnique = useMemo(() => {
-    return tandaTechniques[selectedTechniqueIndex] || tandaTechniques[0] || { id: 't1', name: 'Técnica de Evaluación' };
-  }, [tandaTechniques, selectedTechniqueIndex]);
+    return bloqueTechniques[selectedTechniqueIndex] || bloqueTechniques[0] || { id: 't1', name: 'Técnica de Evaluación' };
+  }, [bloqueTechniques, selectedTechniqueIndex]);
   const activeTechKey = activeTechnique.id || activeTechnique.name || `tech_${selectedTechniqueIndex}`;
 
   // Helper para resolver los criterios o aspectos técnicos configurados en el temario según cinturón
@@ -1031,12 +1031,12 @@ export default function TechnicalExamEvaluatorCore({
     return [];
   }, [getStudentSyllabus]);
 
-  // Agrupar los estudiantes de la tanda activa por su respectivo cinturón / temario oficial
+  // Agrupar los estudiantes de el bloque activa por su respectivo cinturón / temario oficial
   const beltGroups = useMemo(() => {
-    if (!tandaStudents || tandaStudents.length === 0) return [];
+    if (!bloqueStudents || bloqueStudents.length === 0) return [];
     const groupsMap = new Map();
 
-    tandaStudents.forEach(student => {
+    bloqueStudents.forEach(student => {
       const syl = getStudentSyllabus(student);
       const key = String(syl?._id || syl?.id || student.currentRank || 'general');
       if (!groupsMap.has(key)) {
@@ -1061,9 +1061,9 @@ export default function TechnicalExamEvaluatorCore({
       return orderA - orderB;
     });
 
-    // Los estudiantes dentro de cada grupo conservan el orden exacto de la tanda
+    // Los estudiantes dentro de cada grupo conservan el orden exacto de el bloque
     return groups;
-  }, [tandaStudents, getStudentSyllabus, getStudentTechniques, effectivePhase]);
+  }, [bloqueStudents, getStudentSyllabus, getStudentTechniques, effectivePhase]);
 
   // Número máximo de pasos entre todos los grupos de cinturones en tatami
   const totalPhaseSteps = useMemo(() => {
@@ -1082,7 +1082,7 @@ export default function TechnicalExamEvaluatorCore({
   useEffect(() => {
     try {
       localStorage.setItem(localStorageKey, JSON.stringify({
-        selectedTandaIndex,
+        selectedBloqueIndex,
         selectedPhase,
         selectedTechniqueIndex,
         lastUpdated: Date.now()
@@ -1090,7 +1090,7 @@ export default function TechnicalExamEvaluatorCore({
     } catch (err) {
       console.debug('Error en localStorage:', err);
     }
-  }, [localStorageKey, selectedTandaIndex, selectedPhase, selectedTechniqueIndex]);
+  }, [localStorageKey, selectedBloqueIndex, selectedPhase, selectedTechniqueIndex]);
 
   // Debounce refs y caché acumulada por estudiante para autoguardado atómico con reintento automático
   const saveTimeoutRefs = useRef({});
@@ -1526,11 +1526,11 @@ export default function TechnicalExamEvaluatorCore({
     }
 
     const missing = new Set();
-    if (!tandaStudents || tandaStudents.length === 0) {
+    if (!bloqueStudents || bloqueStudents.length === 0) {
       return { isValid: true, missing };
     }
 
-    tandaStudents.forEach(student => {
+    bloqueStudents.forEach(student => {
       const sId = String(student._id || student.id);
       const studentTechs = getStudentTechniques(student, effectivePhase);
       const activeIdx = studentTechOverrides[sId] !== undefined ? studentTechOverrides[sId] : selectedTechniqueIndex;
@@ -1562,25 +1562,25 @@ export default function TechnicalExamEvaluatorCore({
       isValid: missing.size === 0,
       missing
     };
-  }, [adminAuditMode, tandaStudents, evaluationsByStudent, effectivePhase, selectedTechniqueIndex, studentTechOverrides, getStudentTechniques, getStudentCriteriaForPhase]);
+  }, [adminAuditMode, bloqueStudents, evaluationsByStudent, effectivePhase, selectedTechniqueIndex, studentTechOverrides, getStudentTechniques, getStudentCriteriaForPhase]);
 
-  // Flags para control de avance entre técnicas, fases y tandas
+  // Flags para control de avance entre técnicas, fases y bloques
   const currentPhaseIndex = availablePhaseKeys.indexOf(effectivePhase);
-  const isFirstPhaseInTanda = currentPhaseIndex <= 0;
-  const isLastPhaseInTanda = currentPhaseIndex >= availablePhaseKeys.length - 1;
+  const isFirstPhaseInBloque = currentPhaseIndex <= 0;
+  const isLastPhaseInBloque = currentPhaseIndex >= availablePhaseKeys.length - 1;
   const isFirstTechniqueInPhase = selectedTechniqueIndex === 0;
   const isLastTechniqueInPhase = selectedTechniqueIndex >= totalPhaseSteps - 1;
 
-  // ¿Está en el primer paso absoluto de esta tanda?
-  const isFirstStepInTanda = isFirstPhaseInTanda && isFirstTechniqueInPhase;
-  // ¿Está en el último paso absoluto de esta tanda?
-  const isLastStepInTanda = isLastPhaseInTanda && isLastTechniqueInPhase;
+  // ¿Está en el primer paso absoluto de este bloque?
+  const isFirstStepInBloque = isFirstPhaseInBloque && isFirstTechniqueInPhase;
+  // ¿Está en el último paso absoluto de este bloque?
+  const isLastStepInBloque = isLastPhaseInBloque && isLastTechniqueInPhase;
 
-  // ¿Existe tanda siguiente o anterior?
-  const hasNextTanda = selectedTandaIndex < tandas.length - 1;
-  const hasPrevTanda = selectedTandaIndex > 0;
+  // ¿Existe bloque siguiente o anterior?
+  const hasNextBloque = selectedBloqueIndex < bloques.length - 1;
+  const hasPrevBloque = selectedBloqueIndex > 0;
 
-  // Navegar a técnica anterior / fase anterior / tanda anterior
+  // Navegar a técnica anterior / fase anterior / bloque anterior
   const handlePrevTechnique = () => {
     setValidationWarning(null);
     setUnratedStarKeys(new Set());
@@ -1600,15 +1600,15 @@ export default function TechnicalExamEvaluatorCore({
       return;
     }
 
-    // 3. Si está en el primer paso de la tanda y existe tanda anterior (Tanda 2 o superior), retroceder de tanda!
-    if (hasPrevTanda) {
-      const prevTIdx = selectedTandaIndex - 1;
-      setSelectedTandaIndex(prevTIdx);
+    // 3. Si está en el primer paso de el bloque y existe bloque anterior (Bloque 2 o superior), retroceder de bloque!
+    if (hasPrevBloque) {
+      const prevTIdx = selectedBloqueIndex - 1;
+      setSelectedBloqueIndex(prevTIdx);
       setSelectedPhase(availablePhaseKeys[0] || 'kihon');
       setSelectedTechniqueIndex(0);
       setStudentTechOverrides({});
-      setTandaToast({
-        title: `Bloque Anterior: ${formatBlockTitle(tandas[prevTIdx]?.blockName, `Bloque ${prevTIdx + 1}`)}`,
+      setBloqueToast({
+        title: `Bloque Anterior: ${formatBlockTitle(bloques[prevTIdx]?.blockName, `Bloque ${prevTIdx + 1}`)}`,
         desc: `Regresando a los karatecas del bloque ${prevTIdx + 1}`
       });
       if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1725,19 +1725,19 @@ export default function TechnicalExamEvaluatorCore({
 
   // Comparativa colegiada para alertas de discrepancia en fin de fase (Sensei Roy / Tribunal)
   const collegiatePhaseComparison = useMemo(() => {
-    if (!tribunalProgress?.progressByEvaluator || !tandaStudents.length) return null;
+    if (!tribunalProgress?.progressByEvaluator || !bloqueStudents.length) return null;
 
     const progressByEv = tribunalProgress.progressByEvaluator || [];
     const currentEvEmail = (evaluatorEmail || '').trim().toLowerCase();
 
-    // Recopilar evaluadores con notas en esta tanda
+    // Recopilar evaluadores con notas en este bloque
     const evaluatorsData = progressByEv.map(evItem => {
       const isCurrent = (evItem.evaluator?.email || '').trim().toLowerCase() === currentEvEmail;
       const evName = (isCurrent ? (evaluator?.name || evItem.evaluator?.name) : evItem.evaluator?.name) || 'Sensei Evaluador';
 
-      // Calificaciones por estudiante en esta tanda EXCLUSIVAMENTE para phaseToReview (NUNCA promedio final)
+      // Calificaciones por estudiante en este bloque EXCLUSIVAMENTE para phaseToReview (NUNCA promedio final)
       const scoresByStudent = {};
-      tandaStudents.forEach(st => {
+      bloqueStudents.forEach(st => {
         const sId = String(st._id || st.id);
         if (isCurrent) {
           const currentSummary = getStudentPhaseSummary(st, phaseToReview);
@@ -1767,7 +1767,7 @@ export default function TechnicalExamEvaluatorCore({
       };
     });
 
-    // Solo considerar evaluadores que tengan al menos una nota válida en la tanda para esta fase
+    // Solo considerar evaluadores que tengan al menos una nota válida en el bloque para esta fase
     const activeEvaluators = evaluatorsData.filter(ev =>
       Object.values(ev.scoresByStudent).some(s => typeof s === 'number' && s > 0)
     );
@@ -1779,7 +1779,7 @@ export default function TechnicalExamEvaluatorCore({
 
     // 1. Alerta por estudiante: ¿Diferencia >= 5% en la nota final de la fase entre evaluadores?
     const studentAlerts = {};
-    tandaStudents.forEach(st => {
+    bloqueStudents.forEach(st => {
       const sId = String(st._id || st.id);
       const studentScores = activeEvaluators
         .map(ev => ({ name: ev.name, score: ev.scoresByStudent[sId] }))
@@ -1801,7 +1801,7 @@ export default function TechnicalExamEvaluatorCore({
       }
     });
 
-    // 2. Alerta de Divergencia en Mejor Atleta de la Tanda (Top Performer de ESTA FASE)
+    // 2. Alerta de Divergencia en Mejor Atleta de el bloque (Top Performer de ESTA FASE)
     const topPerformerByEvaluator = [];
     const topPerformerStudents = new Set();
     const studentTopFor = {};
@@ -1810,7 +1810,7 @@ export default function TechnicalExamEvaluatorCore({
       let maxScore = -1;
       let topStudents = [];
 
-      tandaStudents.forEach(st => {
+      bloqueStudents.forEach(st => {
         const sId = String(st._id || st.id);
         const sc = ev.scoresByStudent[sId];
         if (typeof sc === 'number' && sc > 0) {
@@ -1841,8 +1841,8 @@ export default function TechnicalExamEvaluatorCore({
       }
     });
 
-    // Hay división en el mejor de la tanda si hay más de 1 atleta distinto catalogado como el mejor en ESTA FASE
-    const hasSplitTop = tandaStudents.length > 1 && topPerformerStudents.size > 1;
+    // Hay división en el mejor de el bloque si hay más de 1 atleta distinto catalogado como el mejor en ESTA FASE
+    const hasSplitTop = bloqueStudents.length > 1 && topPerformerStudents.size > 1;
 
     return {
       activeEvaluatorsCount: activeEvaluators.length,
@@ -1852,7 +1852,7 @@ export default function TechnicalExamEvaluatorCore({
       topPerformerByEvaluator,
       studentTopFor
     };
-  }, [tribunalProgress, tandaStudents, phaseToReview, evaluatorEmail, evaluator, getStudentPhaseSummary]);
+  }, [tribunalProgress, bloqueStudents, phaseToReview, evaluatorEmail, evaluator, getStudentPhaseSummary]);
 
   const handleNextTechnique = () => {
     // Validar técnica actual antes de avanzar (si no está activo el modo auditor admin)
@@ -1885,7 +1885,7 @@ export default function TechnicalExamEvaluatorCore({
 
     // Sincronizar de inmediato en MongoDB para todos los karatecas en tatami
     setSaveStatus('saving');
-    Promise.all(tandaStudents.map(student => {
+    Promise.all(bloqueStudents.map(student => {
       const sId = String(student._id || student.id);
       const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId];
       if (!evalData) return Promise.resolve();
@@ -1934,9 +1934,9 @@ export default function TechnicalExamEvaluatorCore({
   const handleConfirmPhaseReview = async () => {
     if (isConfirmingPhase) return;
 
-    // 1. Validar estrictamente que TODOS los karatecas llamados a la tanda tengan nota en la fase
+    // 1. Validar estrictamente que TODOS los karatecas llamados a el bloque tengan nota en la fase
     if (!adminAuditMode) {
-      const unrated = tandaStudents.filter(student => {
+      const unrated = bloqueStudents.filter(student => {
         const sum = getStudentPhaseSummary(student, phaseToReview);
         return !sum || typeof sum.finalScore !== 'number' || sum.finalScore <= 0;
       });
@@ -1975,7 +1975,7 @@ export default function TechnicalExamEvaluatorCore({
 
     try {
       // 2. Guardado atómico OBLIGATORIO en MongoDB con confirmación por alumno
-      const saveResults = await Promise.all(tandaStudents.map(async (student) => {
+      const saveResults = await Promise.all(bloqueStudents.map(async (student) => {
         const sId = String(student._id || student.id);
         const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
         const stSyllabus = getStudentSyllabus(student);
@@ -2021,7 +2021,7 @@ export default function TechnicalExamEvaluatorCore({
       const failed = saveResults.filter(r => !r || !r.success);
       if (failed.length > 0) {
         console.error('Fallo de guardado en el servidor:', failed);
-        setPhaseSyncError(`⚠️ ERROR EN EL SERVIDOR: ${failed.length} de ${tandaStudents.length} notas no pudieron confirmarse en la Base de Datos. Sus notas siguen protegidas en esta tablet. Por favor verifique la conexión y presione "Reintentar Guardado en Servidor".`);
+        setPhaseSyncError(`⚠️ ERROR EN EL SERVIDOR: ${failed.length} de ${bloqueStudents.length} notas no pudieron confirmarse en la Base de Datos. Sus notas siguen protegidas en esta tablet. Por favor verifique la conexión y presione "Reintentar Guardado en Servidor".`);
         setSaveStatus('error');
         setIsConfirmingPhase(false);
         return; // BLOQUEO SEVERO: NO AVANZAR
@@ -2041,8 +2041,8 @@ export default function TechnicalExamEvaluatorCore({
       setIsConfirmingPhase(false);
       setShowPhaseReviewModal(false);
 
-      // 1. Si faltan fases en esta tanda (Kihon -> Kumite -> Kata...)
-      if (!isLastPhaseInTanda) {
+      // 1. Si faltan fases en este bloque (Kihon -> Kumite -> Kata...)
+      if (!isLastPhaseInBloque) {
         setSelectedPhase(availablePhaseKeys[currentPhaseIndex + 1]);
         setSelectedTechniqueIndex(0);
         setStudentTechOverrides({});
@@ -2050,25 +2050,25 @@ export default function TechnicalExamEvaluatorCore({
         return;
       }
 
-      // 2. Concluyó la última fase de esta tanda, ¿hay siguiente tanda?
-      if (hasNextTanda) {
-        const nextTIdx = selectedTandaIndex + 1;
-        setSelectedTandaIndex(nextTIdx);
+      // 2. Concluyó la última fase de este bloque, ¿hay siguiente bloque?
+      if (hasNextBloque) {
+        const nextTIdx = selectedBloqueIndex + 1;
+        setSelectedBloqueIndex(nextTIdx);
         setSelectedPhase(availablePhaseKeys[0] || 'kihon');
         setSelectedTechniqueIndex(0);
         setStudentTechOverrides({});
-        setTandaToast({
-          title: `¡Avanzando a ${formatBlockTitle(tandas[nextTIdx]?.blockName, `Bloque ${nextTIdx + 1}`)}!`,
+        setBloqueToast({
+          title: `¡Avanzando a ${formatBlockTitle(bloques[nextTIdx]?.blockName, `Bloque ${nextTIdx + 1}`)}!`,
           desc: `Cargando el siguiente grupo de karatecas en el tatami.`
         });
         if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
-      // 3. Último paso de la última tanda del examen completo: abrir el monitor del tribunal
+      // 3. Último paso de la última bloque del examen completo: abrir el monitor del tribunal
       setShowTribunalMonitorModal(true);
     } catch (err) {
-      console.error('Error al forzar guardado de tanda:', err);
+      console.error('Error al forzar guardado de bloque:', err);
       const isOff = typeof window !== 'undefined' && !navigator.onLine;
       setSaveStatus(isOff ? 'offline' : 'error');
       if (isOff) setIsOnline(false);
@@ -2116,21 +2116,21 @@ export default function TechnicalExamEvaluatorCore({
         </div>
       )}
 
-      {/* NOTIFICACIÓN VISUAL DE CAMBIO DE TANDA */}
-      {tandaToast && (
+      {/* NOTIFICACIÓN VISUAL DE CAMBIO DE BLOQUE */}
+      {bloqueToast && (
         <div className="bg-linear-to-r from-indigo-950 via-slate-900 to-indigo-950 border-2 border-amber-400 text-white px-4 py-2.5 rounded-2xl flex items-center justify-between text-xs font-black shadow-xl animate-in fade-in slide-in-from-top-2 duration-200">
           <div className="flex items-center gap-2.5">
             <span className="p-1.5 rounded-xl bg-amber-400/20 text-amber-300 text-sm">
               🥋
             </span>
             <div>
-              <div className="text-amber-300 font-black">{tandaToast.title}</div>
-              <div className="text-[10px] text-slate-300 font-normal">{tandaToast.desc}</div>
+              <div className="text-amber-300 font-black">{bloqueToast.title}</div>
+              <div className="text-[10px] text-slate-300 font-normal">{bloqueToast.desc}</div>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => setTandaToast(null)}
+            onClick={() => setBloqueToast(null)}
             className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 cursor-pointer transition-colors shrink-0 ml-2"
           >
             <X className="w-4 h-4" />
@@ -2140,7 +2140,7 @@ export default function TechnicalExamEvaluatorCore({
 
 
 
-      {/* ALERTA DE TANDAS Y KARATECAS ACTUALIZADAS EN TIEMPO REAL */}
+      {/* ALERTA DE BLOQUES Y KARATECAS ACTUALIZADAS EN TIEMPO REAL */}
       {rosterAlert && (
         <div className="bg-linear-to-r from-cyan-950 via-slate-900 to-cyan-950 border-2 border-cyan-400 text-cyan-100 px-4 py-2.5 rounded-2xl flex items-center justify-between text-xs font-black shadow-xl animate-in fade-in slide-in-from-top-2 duration-200">
           <div className="flex items-center gap-2.5">
@@ -2196,7 +2196,7 @@ export default function TechnicalExamEvaluatorCore({
       )}
 
       {/* 5. VISTA DE EVALUACIÓN: CARRILES HORIZONTALES APILADOS POR CINTURÓN (OPCIÓN 1) */}
-      {tandaStudents.length === 0 ? (
+      {bloqueStudents.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-400 font-bold shadow-xl">
           <div className="max-w-md mx-auto space-y-2">
             <div className="text-3xl">🥋</div>
@@ -2703,11 +2703,11 @@ export default function TechnicalExamEvaluatorCore({
 
       {/* 6. BARRA FIJA INFERIOR PARA AVANCE RÁPIDO CON CONTROLES OPERATIVOS INTEGRADOS */}
       {/* ========================================================================= */}
-      {/* BARRA INFERIOR: SENSEI (IZQ), TANDA, FASES ISKF (CENTRO) Y NAVEGACIÓN (DER) */}
+      {/* BARRA INFERIOR: SENSEI (IZQ), BLOQUE, FASES ISKF (CENTRO) Y NAVEGACIÓN (DER) */}
       {/* ========================================================================= */}
       <div className="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 p-2 sm:p-2.5 shadow-2xl">
         <div className="w-full px-2 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 flex-wrap">
-          {/* LADO IZQUIERDO: SENSEI QUE ESTÁ EVALUANDO + SELECTOR DE TANDA A SU LADO DERECHO */}
+          {/* LADO IZQUIERDO: SENSEI QUE ESTÁ EVALUANDO + SELECTOR DE BLOQUE A SU LADO DERECHO */}
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             {/* NOMBRE DEL SENSEI EVALUADOR */}
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-400/40 text-xs shadow-xs">
@@ -2735,7 +2735,7 @@ export default function TechnicalExamEvaluatorCore({
               )}
             </div>
 
-            {/* SELECTOR DE TANDAS (INMEDIATAMENTE AL LADO DERECHO DEL SENSEI) */}
+            {/* SELECTOR DE BLOQUES (INMEDIATAMENTE AL LADO DERECHO DEL SENSEI) */}
             <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 shrink-0">
               {call?.isMultiDay && (
                 <div className="flex items-center gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 shrink-0 mr-1">
@@ -2754,9 +2754,9 @@ export default function TechnicalExamEvaluatorCore({
                     type="button"
                     onClick={() => {
                       setDayFilter(1);
-                      const firstD1 = tandas.findIndex(t => Number(t.day) !== 2);
+                      const firstD1 = bloques.findIndex(t => Number(t.day) !== 2);
                       if (firstD1 >= 0) {
-                        setSelectedTandaIndex(firstD1);
+                        setSelectedBloqueIndex(firstD1);
                         setSelectedTechniqueIndex(0);
                       }
                     }}
@@ -2772,9 +2772,9 @@ export default function TechnicalExamEvaluatorCore({
                     type="button"
                     onClick={() => {
                       setDayFilter(2);
-                      const firstD2 = tandas.findIndex(t => Number(t.day) === 2);
+                      const firstD2 = bloques.findIndex(t => Number(t.day) === 2);
                       if (firstD2 >= 0) {
-                        setSelectedTandaIndex(firstD2);
+                        setSelectedBloqueIndex(firstD2);
                         setSelectedTechniqueIndex(0);
                       }
                     }}
@@ -2790,16 +2790,16 @@ export default function TechnicalExamEvaluatorCore({
               )}
 
               <span className="text-[11px] font-bold text-slate-400 px-1 hidden md:inline">Bloque:</span>
-              {visibleTandas.map((tanda) => {
-                const tIdx = tandas.findIndex(t => (t.id || t) === (tanda.id || tanda));
-                const isSelected = selectedTandaIndex === tIdx;
-                const studentCount = (tanda.studentIds || []).length;
+              {visibleBloques.map((bloque) => {
+                const tIdx = bloques.findIndex(t => (t.id || t) === (bloque.id || bloque));
+                const isSelected = selectedBloqueIndex === tIdx;
+                const studentCount = (bloque.studentIds || []).length;
                 return (
                   <button
-                    key={tanda.id || tIdx}
+                    key={bloque.id || tIdx}
                     type="button"
                     onClick={() => {
-                      setSelectedTandaIndex(tIdx);
+                      setSelectedBloqueIndex(tIdx);
                       setSelectedTechniqueIndex(0);
                     }}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${isSelected
@@ -2807,11 +2807,11 @@ export default function TechnicalExamEvaluatorCore({
                       : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                       }`}
                   >
-                    <span>{formatBlockTitle(tanda.blockName, `Bloque ${tIdx + 1}`)}</span>
+                    <span>{formatBlockTitle(bloque.blockName, `Bloque ${tIdx + 1}`)}</span>
                     {call?.isMultiDay && (
-                      <span className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${Number(tanda.day) === 2 ? 'bg-red-500/20 text-rose-300' : 'bg-blue-500/20 text-blue-300'
+                      <span className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${Number(bloque.day) === 2 ? 'bg-red-500/20 text-rose-300' : 'bg-blue-500/20 text-blue-300'
                         }`}>
-                        D{Number(tanda.day) === 2 ? 2 : 1}
+                        D{Number(bloque.day) === 2 ? 2 : 1}
                       </span>
                     )}
                     <span className={`text-[10px] px-1 py-0.2 rounded-full font-mono ${isSelected ? 'bg-slate-950/20 text-slate-950 font-black' : 'bg-slate-700 text-slate-300'
@@ -2865,12 +2865,12 @@ export default function TechnicalExamEvaluatorCore({
           {/* LADO DERECHO: HERRAMIENTAS Y NAVEGACIÓN ANTERIOR / SIGUIENTE */}
           <div className="flex items-center gap-2 shrink-0">
             {/* BOTÓN ANTERIOR */}
-            {isFirstStepInTanda && hasPrevTanda ? (
+            {isFirstStepInBloque && hasPrevBloque ? (
               <button
                 type="button"
                 onClick={handlePrevTechnique}
                 className="h-10 px-3 bg-indigo-950 hover:bg-indigo-900 text-amber-300 border border-amber-400/40 rounded-xl text-xs font-black transition-all flex items-center gap-1 cursor-pointer shadow-md active:scale-95 shrink-0"
-                title={`Volver a ${formatBlockTitle(tandas[selectedTandaIndex - 1]?.blockName, `Bloque ${selectedTandaIndex}`)}`}
+                title={`Volver a ${formatBlockTitle(bloques[selectedBloqueIndex - 1]?.blockName, `Bloque ${selectedBloqueIndex}`)}`}
               >
                 <ChevronLeft className="w-4 h-4 text-amber-400 stroke-[3]" />
                 <span className="hidden sm:inline">Bloque Anterior</span>
@@ -2879,7 +2879,7 @@ export default function TechnicalExamEvaluatorCore({
               <button
                 type="button"
                 onClick={handlePrevTechnique}
-                disabled={isFirstStepInTanda && !hasPrevTanda}
+                disabled={isFirstStepInBloque && !hasPrevBloque}
                 className="h-10 px-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-all disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 cursor-pointer shrink-0"
                 title="Retroceder al paso anterior"
               >
@@ -2902,16 +2902,16 @@ export default function TechnicalExamEvaluatorCore({
             </button>
 
             {/* Botón Siguiente / Fin de Fase */}
-            {isLastStepInTanda && hasNextTanda ? (
+            {isLastStepInBloque && hasNextBloque ? (
               <button
                 type="button"
                 onClick={handleNextTechnique}
                 className="h-10 px-4 sm:px-5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black rounded-xl text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-300 active:scale-95 shrink-0"
-                title={`Verificar fin de fase y avanzar a ${formatBlockTitle(tandas[selectedTandaIndex + 1]?.blockName, `Bloque ${selectedTandaIndex + 2}`)}`}
+                title={`Verificar fin de fase y avanzar a ${formatBlockTitle(bloques[selectedBloqueIndex + 1]?.blockName, `Bloque ${selectedBloqueIndex + 2}`)}`}
               >
                 <span>Fin de {effectivePhase.toUpperCase()} ►</span>
               </button>
-            ) : isLastStepInTanda && !hasNextTanda ? (
+            ) : isLastStepInBloque && !hasNextBloque ? (
               <button
                 type="button"
                 onClick={handleNextTechnique}
@@ -3190,7 +3190,7 @@ export default function TechnicalExamEvaluatorCore({
       })()}
 
       {/* ========================================================================= */}
-      {/* MODAL INTERSTICIAL DE FIN DE FASE (REVISIÓN Y AJUSTE DE TANDA) */}
+      {/* MODAL INTERSTICIAL DE FIN DE FASE (REVISIÓN Y AJUSTE DE BLOQUE) */}
       {/* ========================================================================= */}
       {showPhaseReviewModal && (
         <div className="fixed inset-0 z-[1100] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
@@ -3204,7 +3204,7 @@ export default function TechnicalExamEvaluatorCore({
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-400">
-                      Revisión de Fin de Bloque • {formatBlockTitle(tandas[selectedTandaIndex]?.blockName, `Bloque ${selectedTandaIndex + 1}`)}
+                      Revisión de Fin de Bloque • {formatBlockTitle(bloques[selectedBloqueIndex]?.blockName, `Bloque ${selectedBloqueIndex + 1}`)}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                       <span className="text-xs sm:text-sm font-black text-slate-300 uppercase tracking-wider">
@@ -3266,9 +3266,9 @@ export default function TechnicalExamEvaluatorCore({
               </div>
             )}
 
-            {/* Lista de Atletas de la Tanda con fuentes ampliadas y controles táctiles para Tablet */}
+            {/* Lista de Atletas de el bloque con fuentes ampliadas y controles táctiles para Tablet */}
             <div className="p-4 sm:p-6 overflow-y-auto space-y-4 custom-scrollbar">
-              {tandaStudents.map(student => {
+              {bloqueStudents.map(student => {
                 const sId = String(student._id || student.id);
                 const summary = getStudentPhaseSummary(student, phaseToReview);
                 const beltBadge = getBeltBadge(student.currentRank);
@@ -3470,9 +3470,9 @@ export default function TechnicalExamEvaluatorCore({
                     'Verificando y Guardando en Base de Datos...'
                   ) : phaseSyncError ? (
                     '🔄 Reintentar Guardado en Servidor Ahora'
-                  ) : !isLastPhaseInTanda ? (
+                  ) : !isLastPhaseInBloque ? (
                     <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black uppercase text-sm sm:text-base ml-1 px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40">{availablePhaseKeys[currentPhaseIndex + 1]?.toUpperCase()}</span> ►</>
-                  ) : hasNextTanda ? (
+                  ) : hasNextBloque ? (
                     <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black ml-1">Siguiente Bloque</span> ►</>
                   ) : (
                     <>Concluir Examen y Ver <span className="text-amber-300 font-black ml-1">Dictamen Final</span> ►</>

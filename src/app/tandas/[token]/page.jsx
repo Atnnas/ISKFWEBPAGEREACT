@@ -14,25 +14,25 @@ export async function generateMetadata({ params, searchParams }) {
   const dayStr = resolvedSearchParams?.dia ? ` • Día ${resolvedSearchParams.dia}` : '';
 
   if (!token) {
-    return { title: 'Tandas y Horarios de Examen — ISKF Costa Rica' };
+    return { title: 'Bloques y Horarios de Examen — ISKF Costa Rica' };
   }
 
   try {
     const res = await getTechnicalExamCallByToken(token);
     if (res.success && res.call) {
       return {
-        title: `Tandas y Horarios de Examen${dayStr} — ${res.call.dojoName || 'Dojo'} — ISKF Costa Rica`,
-        description: `Horarios de atención, distribución en tandas y control de aspirantes para el examen técnico en ${res.call.dojoName}.`,
+        title: `Bloques y Horarios de Examen${dayStr} — ${res.call.dojoName || 'Dojo'} — ISKF Costa Rica`,
+        description: `Horarios de atención, distribución en bloques y control de aspirantes para el examen técnico en ${res.call.dojoName}.`,
       };
     }
   } catch {
     // fallback
   }
 
-  return { title: `Tandas y Horarios de Examen${dayStr} — ISKF Costa Rica` };
+  return { title: `Bloques y Horarios de Examen${dayStr} — ISKF Costa Rica` };
 }
 
-export default async function PublicTandasPage({ params, searchParams }) {
+export default async function PublicBloquesPage({ params, searchParams }) {
   const resolvedParams = await params;
   const resolvedSearchParams = searchParams ? await searchParams : {};
   const token = resolvedParams?.token;
@@ -62,7 +62,7 @@ export default async function PublicTandasPage({ params, searchParams }) {
           </div>
           <div>
             <h1 className="text-lg font-black text-white">
-              Cronograma de Tandas No Disponible
+              Cronograma de Bloques No Disponible
             </h1>
             <p className="text-xs text-slate-400 mt-2 leading-relaxed">
               {res.error || 'El enlace provisto es inválido o la convocatoria ha expirado. Por favor consulte con el Sensei del dojo.'}

@@ -292,7 +292,7 @@ export default function ConvocatoriaPublicPage({ params }) {
     setSchedulesList(prev => [
       ...prev,
       {
-        blockName: `Tanda ${prev.length + 1}: Kyus Iniciales`,
+        blockName: `Bloque ${prev.length + 1}: Kyus Iniciales`,
         startTime: '09:00 AM',
         targetRanks: ['10° Kyu (Cinta Blanca)', '9° Kyu (Cinta Amarilla)'],
         studentIds: []
@@ -408,10 +408,10 @@ export default function ConvocatoriaPublicPage({ params }) {
               href={`/tandas/${token}`}
               target="_blank"
               className="px-3.5 py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-xl text-xs transition-all flex items-center gap-1.5 shadow-md active:scale-95"
-              title="Abrir vista en vivo de tandas, horarios y control de pagos"
+              title="Abrir vista en vivo de bloques, horarios y control de pagos"
             >
               <Clock className="w-4 h-4 text-slate-950" />
-              <span>Ver Tandas y Horarios</span>
+              <span>Ver Bloques y Horarios</span>
             </Link>
 
             <div className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs text-right">
@@ -843,7 +843,7 @@ export default function ConvocatoriaPublicPage({ params }) {
                     Planificación de Horarios de Atención por Bloques
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Organice las horas de inicio para cada tanda o grupo de grados.
+                    Organice las horas de inicio para cada bloque o grupo de grados.
                   </p>
                 </div>
 
@@ -852,7 +852,7 @@ export default function ConvocatoriaPublicPage({ params }) {
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  Agregar Tanda Horaria
+                  Agregar Bloque Horario
                 </button>
               </div>
 
@@ -865,7 +865,7 @@ export default function ConvocatoriaPublicPage({ params }) {
                       onClick={handleAddScheduleBlock}
                       className="mt-3 text-xs font-bold text-[#2D2E83] hover:underline"
                     >
-                      + Crear primera tanda horaria
+                      + Crear primera bloque horario
                     </button>
                   </div>
                 ) : (

@@ -1,16 +1,16 @@
 /**
  * Genera y descarga el reporte en formato Excel (.xls) compatible con Microsoft Excel, Google Sheets y LibreOffice Calc.
- * Lista de estudiantes por tanda con hora de inicio, hora final y datos de aspirante.
+ * Lista de estudiantes por bloque con hora de inicio, hora final y datos de aspirante.
  */
 import { formatDateDDMMAAAA } from '../utils/dateFormatter.js';
 
-export function downloadTandasScheduleXLS({ call, tandas = [], students = [], dayFilter = null }) {
+export function downloadBloquesScheduleXLS({ call, bloques = [], students = [], dayFilter = null }) {
   const studentsMap = {};
   (students || []).forEach(st => {
     studentsMap[String(st._id || st.id)] = st;
   });
 
-  const allAssignedIds = tandas.flatMap(t => (t.studentIds || []).map(String));
+  const allAssignedIds = bloques.flatMap(t => (t.studentIds || []).map(String));
   const uniqueStudentIds = [...new Set(allAssignedIds)];
   const totalStudents = uniqueStudentIds.length;
 
@@ -37,7 +37,7 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
         <x:ExcelWorkbook>
           <x:ExcelWorksheets>
             <x:ExcelWorksheet>
-              <x:Name>Tandas ISKF ${dayLabel || 'Horario'}</x:Name>
+              <x:Name>Bloques ISKF ${dayLabel || 'Horario'}</x:Name>
               <x:WorksheetOptions>
                 <x:DisplayGridlines/>
               </x:WorksheetOptions>
@@ -53,7 +53,7 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
         .header-main { background-color: #2D2E83; color: #ffffff; font-size: 14pt; font-weight: bold; text-align: center; }
         .header-sub { background-color: #be1322; color: #ffffff; font-size: 10pt; font-weight: bold; text-align: center; }
         .title-row { background-color: #f1f5f9; font-weight: bold; }
-        .tanda-header { background-color: #1e293b; color: #ffffff; font-weight: bold; font-size: 11pt; }
+        .bloque-header { background-color: #1e293b; color: #ffffff; font-weight: bold; font-size: 11pt; }
         .th-col { background-color: #2D2E83; color: #ffffff; font-weight: bold; text-align: center; font-size: 9.5pt; }
         .center-cell { text-align: center; }
       </style>
@@ -65,7 +65,7 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
           <td colspan="7" class="header-main">ISKF COSTA RICA • FEDERACIÓN INTERNACIONAL DE SHOTOKAN KARATE</td>
         </tr>
         <tr>
-          <td colspan="7" class="header-sub">CRONOGRAMA OFICIAL DE TANDAS Y ESTUDIANTES CON HORARIOS${isDaySpecific ? ` — ${dayLabel}` : ''}</td>
+          <td colspan="7" class="header-sub">CRONOGRAMA OFICIAL DE BLOQUES Y ESTUDIANTES CON HORARIOS${isDaySpecific ? ` — ${dayLabel}` : ''}</td>
         </tr>
       </table>
 
@@ -86,18 +86,18 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
           <td colspan="2">${dateStr}</td>
         </tr>
         <tr>
-          <td colspan="2" class="title-row">Total Tandas:</td>
-          <td colspan="2">${tandas.length} tandas</td>
+          <td colspan="2" class="title-row">Total Bloques:</td>
+          <td colspan="2">${bloques.length} bloques</td>
           <td class="title-row">Total Estudiantes:</td>
           <td colspan="2">${totalStudents} estudiantes</td>
         </tr>
       </table>
 
-      <!-- Listado Detallado de Tandas -->
+      <!-- Listado Detallado de bloques -->
       <table>
         <thead>
           <tr>
-            <th class="th-col">Tanda</th>
+            <th class="th-col">Bloque</th>
             <th class="th-col">Día</th>
             <th class="th-col">Hora Inicio</th>
             <th class="th-col">Hora Final</th>
@@ -110,21 +110,21 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
         <tbody>
   `;
 
-  tandas.forEach((tanda, tIdx) => {
-    const tandaName = tanda.blockName || `Tanda ${tIdx + 1}`;
-    const startTime = tanda.startTime || 'Por definir';
-    const endTime = tanda.endTime || 'Por definir';
-    const dayLabel = `Día ${Number(tanda.day) === 2 ? 2 : 1}`;
-    const studentList = (tanda.studentIds || []).map(id => studentsMap[String(id)]).filter(Boolean);
+  bloques.forEach((bloque, tIdx) => {
+    const bloqueName = bloque.blockName || `Bloque ${tIdx + 1}`;
+    const startTime = bloque.startTime || 'Por definir';
+    const endTime = bloque.endTime || 'Por definir';
+    const dayLabel = `Día ${Number(bloque.day) === 2 ? 2 : 1}`;
+    const studentList = (bloque.studentIds || []).map(id => studentsMap[String(id)]).filter(Boolean);
 
     if (studentList.length === 0) {
       html += `
         <tr>
-          <td class="center-cell" style="font-weight: bold;">${tandaName}</td>
+          <td class="center-cell" style="font-weight: bold;">${bloqueName}</td>
           <td class="center-cell">${dayLabel}</td>
           <td class="center-cell">${startTime}</td>
           <td class="center-cell">${endTime}</td>
-          <td colspan="4" style="text-align: center; color: #64748b; font-style: italic;">Sin estudiantes asignados en esta tanda</td>
+          <td colspan="4" style="text-align: center; color: #64748b; font-style: italic;">Sin estudiantes asignados en este bloque</td>
         </tr>
       `;
     } else {
@@ -139,7 +139,7 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
 
         html += `
           <tr>
-            ${sIdx === 0 ? `<td rowspan="${studentList.length}" class="center-cell" style="font-weight: bold; background-color: #f8fafc;">${tandaName}</td>` : ''}
+            ${sIdx === 0 ? `<td rowspan="${studentList.length}" class="center-cell" style="font-weight: bold; background-color: #f8fafc;">${bloqueName}</td>` : ''}
             ${sIdx === 0 ? `<td rowspan="${studentList.length}" class="center-cell" style="background-color: #f8fafc;">${dayLabel}</td>` : ''}
             ${sIdx === 0 ? `<td rowspan="${studentList.length}" class="center-cell" style="font-weight: bold; background-color: #f8fafc;">${startTime}</td>` : ''}
             ${sIdx === 0 ? `<td rowspan="${studentList.length}" class="center-cell" style="font-weight: bold; background-color: #f8fafc; color: #b45309;">${endTime}</td>` : ''}
@@ -174,9 +174,9 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const cleanTitle = (call.title || 'Horario_Tandas').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const cleanTitle = (call.title || 'Horario_Bloques').replace(/[^a-zA-Z0-9_-]+/g, '_');
   const daySuffix = isDaySpecific ? `_Dia_${dayFilter}` : (call.isMultiDay ? '_Completo' : '');
-  a.download = `${cleanTitle}${daySuffix}_Horario_Tandas.xls`;
+  a.download = `${cleanTitle}${daySuffix}_Horario_Bloques.xls`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
