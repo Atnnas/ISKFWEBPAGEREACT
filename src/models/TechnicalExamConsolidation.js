@@ -159,6 +159,8 @@ const TechnicalExamConsolidationSchema = new mongoose.Schema({
 
 TechnicalExamConsolidationSchema.index({ dojoId: 1, studentId: 1 });
 TechnicalExamConsolidationSchema.index({ studentId: 1, syllabusId: 1 });
+TechnicalExamConsolidationSchema.index({ callId: 1, studentId: 1 });
+TechnicalExamConsolidationSchema.index({ callId: 1, updatedAt: -1 });
 
 const TechnicalExamConsolidation = mongoose.models.TechnicalExamConsolidation || mongoose.model('TechnicalExamConsolidation', TechnicalExamConsolidationSchema);
 

@@ -153,7 +153,9 @@ const TechnicalExamCallSchema = new mongoose.Schema({
 });
 
 TechnicalExamCallSchema.index({ dojoId: 1, status: 1 });
+TechnicalExamCallSchema.index({ dojoId: 1, createdAt: -1 });
 TechnicalExamCallSchema.index({ accessToken: 1 });
+TechnicalExamCallSchema.index({ status: 1, createdAt: -1 });
 
 const TechnicalExamCall = mongoose.models.TechnicalExamCall || mongoose.model('TechnicalExamCall', TechnicalExamCallSchema);
 
