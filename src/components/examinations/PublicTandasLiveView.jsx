@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getBeltBadge } from '../../lib/utils/evaluatorHelpers';
-import { downloadBloquesScheduleXLS } from '../../lib/excel/bloquesScheduleExcelGenerator';
+import { downloadBloquesScheduleXLS } from '../../lib/excel/tandasScheduleExcelGenerator';
 import { getBloquesLiveUpdateByToken } from '../../lib/actions/technicalExams';
 
 export default function PublicTandasLiveView({
@@ -154,7 +154,7 @@ export default function PublicTandasLiveView({
   const handleExportPDF = async () => {
     setIsExportingPDF(true);
     try {
-      const { generateBloquesSchedulePDF } = await import('../../lib/pdf/bloquesSchedulePdfGenerator');
+      const { generateBloquesSchedulePDF } = await import('../../lib/pdf/tandasSchedulePdfGenerator');
       await generateBloquesSchedulePDF({
         call,
         bloques: filteredBloques,
