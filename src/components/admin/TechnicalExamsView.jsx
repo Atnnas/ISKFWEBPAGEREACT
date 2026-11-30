@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { 
   ArrowLeft, 
   Users, 
@@ -90,7 +91,8 @@ import {
   toggleStudentPromotionForCall,
   updateExamCallSchedulesAndEvaluators,
   updateExamCallMaxPerBloque,
-  transferStudentExamDay
+  transferStudentExamDay,
+  getTechnicalExamCallDetails
 } from '../../lib/actions/technicalExams';
 import { getExamCostConfig } from '../../lib/actions/examCosts';
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
@@ -739,7 +741,8 @@ function StudentEvaluationBreakdown({ item, examTechniques = [], onGenerateAI, i
 // Caché en memoria para evitar consultas redundantes a MongoDB de alumnos y temarios
 const DOJO_STUDENTS_MEMORY_CACHE = new Map(); // dojoId -> { students: [], timestamp: number }
 
-export default function TechnicalExamsView({ initialDojos = [], initialSyllabi = [], currentUser = null, initialExamCosts = null, initialGradeConfig = null }) {
+export default function TechnicalExamsView({ initialDojos = [], initialSyllabi = [], currentUser = null, initialExamCosts = null, initialGradeConfig = null, initialSelectedCallId = null }) {
+  const router = useRouter();
   const isInstructor = currentUser?.role === 'editor';
   const _isAdmin = currentUser?.role === 'admin' || !currentUser;
 
@@ -1369,6 +1372,27 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       });
     return () => { isMounted = false; };
   }, []);
+
+  // Abrir automáticamente la convocatoria si se pasa initialSelectedCallId desde ruta dedicada
+  useEffect(() => {
+    if (!initialSelectedCallId) return;
+    const currentId = selectedCallForDetail?._id || selectedCallForDetail?.id;
+    if (currentId && String(currentId) === String(initialSelectedCallId)) return;
+
+    if (examCalls && examCalls.length > 0) {
+      const match = examCalls.find(c => String(c._id || c.id) === String(initialSelectedCallId));
+      if (match) {
+        handleOpenCallDetail(match);
+        return;
+      }
+    }
+
+    getTechnicalExamCallDetails(initialSelectedCallId).then(res => {
+      if (res?.success && res.call) {
+        handleOpenCallDetail(res.call);
+      }
+    }).catch(console.error);
+  }, [initialSelectedCallId, examCalls, selectedCallForDetail]);
 
   // Dropdown selector personalizado de dojos
   const [isDojoDropdownOpen, setIsDojoDropdownOpen] = useState(false);
@@ -4208,7 +4232,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   <div className="flex items-center justify-end gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenCallDetail(call)}
+                                      onClick={() => {
+                                        const cId = call._id || call.id;
+                                        if (cId) {
+                                          router.push(`/admin/examinations/technical/${cId}/bloques`);
+                                        } else {
+                                          handleOpenCallDetail(call);
+                                        }
+                                      }}
                                       className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer shrink-0"
                                       title={`Configurar bloques de ${call.maxPerBloque || 6} y examinandos`}
                                     >
@@ -4268,7 +4299,10 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
               <div className="bg-white/95 backdrop-blur-md border border-gray-200/90 rounded-2xl p-2 sm:p-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedCallForDetail(null)}
+                  onClick={() => {
+                    setSelectedCallForDetail(null);
+                    router.push('/admin/examinations/technical');
+                  }}
                   className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -4313,7 +4347,11 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                 <div className="flex items-center gap-1.5 p-1 bg-gray-100/90 rounded-xl text-xs font-bold">
                   <button
                     type="button"
-                    onClick={() => setCallDetailSubTab('bloques')}
+                    onClick={() => {
+                      setCallDetailSubTab('bloques');
+                      const cId = selectedCallForDetail?._id || selectedCallForDetail?.id;
+                      if (cId) router.push(`/admin/examinations/technical/${cId}/bloques`);
+                    }}
                     className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                       callDetailSubTab === 'bloques'
                         ? 'bg-white text-indigo-950 shadow-2xs font-black'
@@ -4329,7 +4367,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                   <button
                     type="button"
-                    onClick={() => setCallDetailSubTab('evaluation')}
+                    onClick={() => {
+                      const cId = selectedCallForDetail?._id || selectedCallForDetail?.id;
+                      if (cId) {
+                        router.push(`/admin/examinations/technical/${cId}/evaluar`);
+                      } else {
+                        setCallDetailSubTab('evaluation');
+                      }
+                    }}
                     className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                       callDetailSubTab === 'evaluation'
                         ? 'bg-white text-amber-950 shadow-2xs font-black'
@@ -4346,7 +4391,14 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
                   <button
                     type="button"
-                    onClick={() => setCallDetailSubTab('monitor')}
+                    onClick={() => {
+                      const cId = selectedCallForDetail?._id || selectedCallForDetail?.id;
+                      if (cId) {
+                        router.push(`/admin/examinations/technical/${cId}/monitor`);
+                      } else {
+                        setCallDetailSubTab('monitor');
+                      }
+                    }}
                     className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
                       callDetailSubTab === 'monitor'
                         ? 'bg-white text-blue-950 shadow-2xs font-black'

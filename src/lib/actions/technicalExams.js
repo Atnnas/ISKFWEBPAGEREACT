@@ -3601,4 +3601,80 @@ export async function updateTandaStatusByToken({ token, tandaIndex, status }) {
   }
 }
 
+/**
+ * Obtener todos los detalles de una convocatoria técnica para vistas modulares y rutas dedicadas
+ */
+export async function getTechnicalExamCallDetails(callId) {
+  try {
+    await dbConnect();
+    if (!callId || !mongoose.Types.ObjectId.isValid(callId)) {
+      return { success: false, error: 'ID de convocatoria inválido.' };
+    }
+
+    const callDoc = await TechnicalExamCall.findById(callId).lean();
+    if (!callDoc) {
+      return { success: false, error: 'Convocatoria no encontrada.' };
+    }
+
+    const call = JSON.parse(JSON.stringify(callDoc));
+
+    // Identificar aspirantes convocados y alumnos en bloques
+    const rawStudentIds = [
+      ...(call.aspirants || []).map(a => a.studentId?.toString()),
+      ...(call.schedules || []).flatMap(s => (s.studentIds || []).map(String))
+    ].filter(Boolean);
+    const uniqueStudentIds = [...new Set(rawStudentIds)].filter(id => mongoose.Types.ObjectId.isValid(id));
+
+    let students = [];
+    if (uniqueStudentIds.length > 0) {
+      const studentDocs = await Student.find({ _id: { $in: uniqueStudentIds } })
+        .select('name currentRank targetRank dojoId birthDate photoUrl identityNumber')
+        .lean();
+      students = JSON.parse(JSON.stringify(studentDocs));
+    }
+
+    const studentMap = new Map();
+    students.forEach(s => studentMap.set(String(s._id || s.id), s));
+
+    const enrichedStudents = (call.aspirants || []).map(a => {
+      const sId = String(a.studentId || a._id || a.id);
+      const base = studentMap.get(sId) || {};
+      return {
+        ...base,
+        _id: sId,
+        id: sId,
+        name: a.studentName || base.name || 'Karateca',
+        currentRank: a.currentRank || base.currentRank || '10° Kyu',
+        targetRank: a.targetRank || base.targetRank || '9° Kyu',
+        examDay: Number(a.examDay) === 2 ? 2 : 1,
+        scheduleBlock: a.scheduleBlock || ''
+      };
+    });
+
+    uniqueStudentIds.forEach(sId => {
+      if (!enrichedStudents.some(s => String(s._id || s.id) === String(sId))) {
+        const base = studentMap.get(String(sId));
+        if (base) {
+          enrichedStudents.push({
+            ...base,
+            _id: String(base._id || base.id),
+            id: String(base._id || base.id),
+            examDay: 1
+          });
+        }
+      }
+    });
+
+    return {
+      success: true,
+      call,
+      students: enrichedStudents
+    };
+  } catch (error) {
+    console.error('Error al obtener detalles de convocatoria técnica:', error);
+    return { success: false, error: error.message || 'Error al obtener la convocatoria.' };
+  }
+}
+
+
 
