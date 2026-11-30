@@ -2824,7 +2824,7 @@ export async function getTribunalProgressForCall(params) {
     const cIdStr = String(callId);
     const nowTime = Date.now();
     const cachedEntry = MEMORY_CACHE.tribunalProgress?.get(cIdStr);
-    if (cachedEntry && cachedEntry.expiresAt > nowTime) {
+    if (!params?.forceRefresh && cachedEntry && cachedEntry.expiresAt > nowTime) {
       return cachedEntry.data;
     }
 
@@ -2861,8 +2861,7 @@ export async function getTribunalProgressForCall(params) {
     // 2. Ejecutar consultas en PARALELO para velocidad instantánea del monitor (0 latencia acumulada)
     const [allCallEvals, consolidations, dbStudents, gradeConfigDoc, rawDbSyllabi] = await Promise.all([
       TechnicalExamEvaluation.find({
-        callId: callObjId,
-        studentId: { $in: studentObjIds }
+        callId: callObjId
       }).lean(),
       TechnicalExamConsolidation.find({
         callId: callObjId
@@ -2995,12 +2994,13 @@ export async function getTribunalProgressForCall(params) {
         });
 
         const savedPhaseScores = item.phaseScores || {};
+        const savedPhaseAverages = item.phaseAverages || {};
         const savedPhaseAdjustments = item.phaseAdjustments || {};
 
-        const rawKihon = phaseCounts.kihon > 0 ? Math.round(phaseSums.kihon / phaseCounts.kihon) : null;
-        const rawKata = phaseCounts.kata > 0 ? Math.round(phaseSums.kata / phaseCounts.kata) : null;
-        const rawKumite = phaseCounts.kumite > 0 ? Math.round(phaseSums.kumite / phaseCounts.kumite) : null;
-        const rawAspectos = phaseCounts.aspectos > 0 ? Math.round(phaseSums.aspectos / phaseCounts.aspectos) : null;
+        const rawKihon = phaseCounts.kihon > 0 ? Math.round(phaseSums.kihon / phaseCounts.kihon) : (savedPhaseAverages.kihon ?? null);
+        const rawKata = phaseCounts.kata > 0 ? Math.round(phaseSums.kata / phaseCounts.kata) : (savedPhaseAverages.kata ?? null);
+        const rawKumite = phaseCounts.kumite > 0 ? Math.round(phaseSums.kumite / phaseCounts.kumite) : (savedPhaseAverages.kumite ?? null);
+        const rawAspectos = phaseCounts.aspectos > 0 ? Math.round(phaseSums.aspectos / phaseCounts.aspectos) : (savedPhaseAverages.aspectos ?? null);
 
         const effectiveKihon = typeof savedPhaseScores.kihon === 'number' && savedPhaseScores.kihon > 0
           ? savedPhaseScores.kihon
@@ -3014,23 +3014,26 @@ export async function getTribunalProgressForCall(params) {
           ? savedPhaseScores.kumite
           : (rawKumite !== null ? Math.min(100, Math.max(0, rawKumite + Number(savedPhaseAdjustments.kumite || 0))) : null);
 
+        const fallbackKihon = (effectiveKihon === null && effectiveKata === null && effectiveKumite === null && typeof item.percentage === 'number' && item.percentage > 0)
+          ? item.percentage
+          : effectiveKihon;
+
         const effectivePhaseScores = {
-          kihon: effectiveKihon !== null ? Math.min(100, Math.max(0, effectiveKihon)) : null,
+          kihon: fallbackKihon !== null ? Math.min(100, Math.max(0, fallbackKihon)) : null,
           kata: effectiveKata !== null ? Math.min(100, Math.max(0, effectiveKata)) : null,
           kumite: effectiveKumite !== null ? Math.min(100, Math.max(0, effectiveKumite)) : null
         };
 
         const phaseAverages = {
-          kihon: rawKihon,
-          kata: rawKata,
-          kumite: rawKumite,
+          kihon: rawKihon ?? effectiveKihon,
+          kata: rawKata ?? effectiveKata,
+          kumite: rawKumite ?? effectiveKumite,
           aspectos: rawAspectos,
           total: item.percentage || 0
         };
 
-        // El promedio colegiado de este evaluador se equilibra equitativamente entre las 3 fases finales (Kihon, Kata y Kumite)
-        // usando estrictamente las notas ajustadas oficiales por fase (effectivePhaseScores)
-        const evaluatedPhaseAvgs = [effectivePhaseScores.kihon, effectivePhaseScores.kata, effectivePhaseScores.kumite].filter(v => typeof v === 'number');
+        // El promedio colegiado de este evaluador se equilibra equitativamente entre las fases evaluadas
+        const evaluatedPhaseAvgs = [effectivePhaseScores.kihon, effectivePhaseScores.kata, effectivePhaseScores.kumite].filter(v => typeof v === 'number' && v > 0);
         const balancedPercentage = evaluatedPhaseAvgs.length > 0
           ? Math.round(evaluatedPhaseAvgs.reduce((a, b) => a + b, 0) / evaluatedPhaseAvgs.length)
           : (item.percentage || 0);
