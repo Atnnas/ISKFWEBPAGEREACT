@@ -123,6 +123,15 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
   const [detectedBrowser, setDetectedBrowser] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
 
+  const isRestoredRef = useRef(false);
+  const studentInfoRef = useRef({ studentName: '', studentDojo: '', targetRank: '', questionsCount: 0 });
+  studentInfoRef.current = {
+    studentName,
+    studentDojo,
+    targetRank,
+    questionsCount: (exam?.questions || []).length
+  };
+
   const handleCopyExamLink = async () => {
     try {
       if (typeof window !== 'undefined' && navigator.clipboard) {
@@ -343,7 +352,7 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
 
   // Restaurar respuestas y datos del estudiante si hubo desconexión o recarga accidental
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isRestoredRef.current) return;
     const sessId = session?.id || session?._id;
     if (!sessId) return;
 
@@ -371,13 +380,14 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
       const savedStudent = localStorage.getItem(`iskf_exam_student_${sessId}`);
       if (savedStudent) {
         const parsedStudent = JSON.parse(savedStudent);
-        if (parsedStudent.studentName && !studentName) {
-          setStudentName(parsedStudent.studentName);
+        if (parsedStudent.studentName) {
+          setStudentName(prev => prev || parsedStudent.studentName);
         }
-        if (parsedStudent.studentDojo && !studentDojo) {
-          setStudentDojo(parsedStudent.studentDojo);
+        if (parsedStudent.studentDojo) {
+          setStudentDojo(prev => prev || parsedStudent.studentDojo);
         }
       }
+      isRestoredRef.current = true;
     } catch (err) {
       console.warn("Error restaurando borrador de examen desde localStorage:", err);
     }
@@ -654,14 +664,15 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
           localStorage.setItem('iskf_device_fp', fp);
         }
 
+        const info = studentInfoRef.current;
         const res = await registerExamDeviceSession({
           sessionId: sessId,
           deviceToken: token,
           fingerprint: fp || fingerprintRef.current,
-          studentName,
-          studentDojo,
-          studentRank: targetRank,
-          totalQuestionsCount: (exam?.questions || []).length
+          studentName: info.studentName,
+          studentDojo: info.studentDojo,
+          studentRank: info.targetRank,
+          totalQuestionsCount: info.questionsCount
         });
 
         if (res && res.success && isMounted) {
@@ -798,7 +809,7 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
 
     const interval = setInterval(sendHeartbeat, 15000);
     return () => clearInterval(interval);
-  }, [studentName, studentDojo, answers, isSubmitted, isAlreadySubmitted, isSecurityLocked, isIncognitoDetected, targetRank, exam?.questions, session]);
+  }, [studentName, studentDojo, answers, isSubmitted, isAlreadySubmitted, isSecurityLocked, isIncognitoDetected, isCheckingIncognito, targetRank, exam?.questions, session]);
 
   // Sincronización e Inmunidad Anti-Fraude: verificación en tiempo real del aspirante en MongoDB al escribir Nombre y Dojo
   useEffect(() => {

@@ -107,8 +107,9 @@ const EventsRoadmap = ({ events = [] }) => {
         };
 
         // Iniciar intentos de scroll poco después de renderizar
-        setTimeout(tryScroll, 500);
-    }, [windowWidth]);
+        const timeoutId = setTimeout(tryScroll, 500);
+        return () => clearTimeout(timeoutId);
+    }, [windowWidth, sortedEvents, xPos]);
 
     // Calculate drag constraints (Desktop) - Dynamic & Robust
     useEffect(() => {
@@ -183,7 +184,7 @@ const EventsRoadmap = ({ events = [] }) => {
         };
         checkCollision();
         return () => cancelAnimationFrame(animationFrameId);
-    }, [windowWidth]);
+    }, [windowWidth, sortedEvents]);
 
     // Handle Wheel Zoom (Desktop)
     const handleWheel = (e) => {

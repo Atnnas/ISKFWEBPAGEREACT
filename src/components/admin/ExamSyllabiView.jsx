@@ -2,29 +2,29 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { 
+import {
   ArrowLeft,
-  BookOpen, 
-  Plus, 
-  Trash2, 
-  Edit3, 
-  Copy, 
-  ArrowUp, 
-  ArrowDown, 
-  RotateCcw, 
-  Check, 
-  Repeat, 
-  Compass, 
-  Save, 
-  X, 
-  CheckCircle2, 
-  ShieldAlert, 
-  Search, 
-  Filter, 
-  Shield, 
-  Zap, 
-  Award, 
-  ChevronDown, 
+  BookOpen,
+  Plus,
+  Trash2,
+  Edit3,
+  Copy,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
+  Check,
+  Repeat,
+  Compass,
+  Save,
+  X,
+  CheckCircle2,
+  ShieldAlert,
+  Search,
+  Filter,
+  Shield,
+  Zap,
+  Award,
+  ChevronDown,
   ChevronUp,
   GripVertical,
   Layers,
@@ -34,9 +34,9 @@ import {
   Sparkles,
   Loader2
 } from 'lucide-react';
-import { 
-  createExamSyllabus, 
-  updateExamSyllabus, 
+import {
+  createExamSyllabus,
+  updateExamSyllabus,
   deleteExamSyllabus,
   updateSyllabusTechnicalAspects
 } from '../../lib/actions/syllabi';
@@ -124,11 +124,10 @@ function KyuCombobox({ selectedRank, onSelectRank, syllabi }) {
               onSelectRank('all');
               setIsOpen(false);
             }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              selectedRank === 'all'
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${selectedRank === 'all'
                 ? 'bg-slate-900 text-white font-bold'
                 : 'text-slate-700 hover:bg-slate-100'
-            }`}
+              }`}
           >
             <div className="flex items-center gap-2.5">
               <span className={`w-3.5 h-3.5 rounded-xs ${selectedRank === 'all' ? 'bg-white' : 'bg-slate-800'}`} />
@@ -143,8 +142,8 @@ function KyuCombobox({ selectedRank, onSelectRank, syllabi }) {
 
           {/* Opciones por Kyu */}
           {KYU_DEFINITIONS.map(kyu => {
-            const count = syllabi.filter(s => 
-              isSameRank(s.currentRank, kyu.full) || 
+            const count = syllabi.filter(s =>
+              isSameRank(s.currentRank, kyu.full) ||
               (!s.currentRank && isSameRank(s.targetRank, kyu.full))
             ).length;
             const isSelected = selectedRank === kyu.full;
@@ -157,11 +156,10 @@ function KyuCombobox({ selectedRank, onSelectRank, syllabi }) {
                   onSelectRank(kyu.full);
                   setIsOpen(false);
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
-                  isSelected
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${isSelected
                     ? 'bg-slate-900 text-white font-bold'
                     : 'text-slate-800 hover:bg-slate-100'
-                }`}
+                  }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className={`w-3.5 h-3.5 rounded-xs shrink-0 shadow-2xs ${kyu.solidClass} ${kyu.hasStripe ? 'ring-1 ring-white ring-inset' : ''}`} />
@@ -305,7 +303,7 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     message: '',
     confirmText: 'Sí, Eliminar',
     cancelText: 'No, Cancelar',
-    onConfirm: () => {}
+    onConfirm: () => { }
   });
 
   const showAlert = (message, title = 'Atención', isError = false) => {
@@ -701,8 +699,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
   const [editingPoint, setEditingPoint] = useState(null); // { aspectId, pointIndex, text, appliesTo }
 
   const handleStartEditPoint = (aspectId, pointIndex, currentPointData) => {
-    const data = typeof currentPointData === 'object' && currentPointData !== null 
-      ? currentPointData 
+    const data = typeof currentPointData === 'object' && currentPointData !== null
+      ? currentPointData
       : { text: String(currentPointData || ''), appliesTo: [] };
     setEditingPoint({
       aspectId,
@@ -914,17 +912,17 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     await updateExamSyllabus(syllabusId, payload);
   };
 
-// Modales declarados al inicio del componente
+  // Modales declarados al inicio del componente
 
   // Filtrado de temarios
   const filteredSyllabi = useMemo(() => {
     return syllabi.filter(item => {
-      const matchesRank = selectedRankFilter === 'all' || 
-        isSameRank(item.currentRank, selectedRankFilter) || 
+      const matchesRank = selectedRankFilter === 'all' ||
+        isSameRank(item.currentRank, selectedRankFilter) ||
         (!item.currentRank && isSameRank(item.targetRank, selectedRankFilter));
       const term = searchTerm.toLowerCase().trim();
-      const matchesSearch = !term || 
-        item.name.toLowerCase().includes(term) || 
+      const matchesSearch = !term ||
+        item.name.toLowerCase().includes(term) ||
         item.targetRank.toLowerCase().includes(term) ||
         item.currentRank.toLowerCase().includes(term) ||
         item.techniques?.some(t => t.name.toLowerCase().includes(term));
@@ -1217,11 +1215,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
         <button
           type="button"
           onClick={() => setActiveMainTab('temario')}
-          className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeMainTab === 'temario'
+          className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${activeMainTab === 'temario'
               ? 'bg-[#2D2E83] text-white shadow-xs'
               : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-          }`}
+            }`}
         >
           <BookOpen className="w-4 h-4" />
           <span>Temario de Técnicas (Kihon • Kumite • Kata)</span>
@@ -1230,11 +1227,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
         <button
           type="button"
           onClick={() => setActiveMainTab('aspectos')}
-          className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeMainTab === 'aspectos'
+          className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${activeMainTab === 'aspectos'
               ? 'bg-[#2D2E83] text-white shadow-xs'
               : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-          }`}
+            }`}
         >
           <Shield className="w-4 h-4" />
           <span>Aspectos Técnicos y Rúbrica Oficial (Parámetros)</span>
@@ -1321,7 +1317,7 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                 const kataList = (syllabus.techniques || []).filter(t => t.group === 'kata');
 
                 return (
-                  <div 
+                  <div
                     key={syllabus.id || syllabus._id}
                     className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-2xs space-y-5 hover:border-[#2D2E83]/40 transition-all"
                   >
@@ -1798,11 +1794,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                         key={pill.key}
                         type="button"
                         onClick={() => setAspectsPhaseFilter(pill.key)}
-                        className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all border cursor-pointer flex items-center gap-1.5 ${
-                          aspectsPhaseFilter === pill.key
+                        className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all border cursor-pointer flex items-center gap-1.5 ${aspectsPhaseFilter === pill.key
                             ? 'bg-[#2D2E83] text-white border-[#2D2E83] shadow-xs'
                             : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
-                        }`}
+                          }`}
                       >
                         <span>{pill.icon}</span>
                         <span>{pill.label}</span>
@@ -1818,13 +1813,12 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                       const availableTechs = getTechniquesForAspectCategory(aspect.category, selectedAspectSyllabus?.techniques || []);
 
                       return (
-                        <div 
-                          key={aspect.id} 
-                          className={`rounded-xl border transition-all ${
-                            isOpen 
-                              ? 'bg-slate-50/80 border-[#2D2E83]/40 shadow-xs space-y-3 p-4' 
+                        <div
+                          key={aspect.id}
+                          className={`rounded-xl border transition-all ${isOpen
+                              ? 'bg-slate-50/80 border-[#2D2E83]/40 shadow-xs space-y-3 p-4'
                               : 'bg-white hover:bg-slate-50/80 border-slate-200 shadow-2xs p-3.5'
-                          }`}
+                            }`}
                         >
                           {/* Cabecera Clickeable para Abrir / Cerrar */}
                           <button
@@ -1851,11 +1845,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border transition-colors ${
-                                isOpen 
-                                  ? 'bg-[#2D2E83] text-white border-[#2D2E83]' 
+                              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border transition-colors ${isOpen
+                                  ? 'bg-[#2D2E83] text-white border-[#2D2E83]'
                                   : 'bg-slate-100 text-slate-700 border-slate-200 group-hover:bg-slate-200'
-                              }`}>
+                                }`}>
                                 {pointsCount} {pointsCount === 1 ? 'Parámetro' : 'Parámetros'}
                               </span>
                               <div className={`p-1 rounded-lg text-slate-400 group-hover:text-slate-700 transition-transform duration-200 ${isOpen ? 'rotate-180 text-[#2D2E83]' : ''}`}>
@@ -1869,8 +1862,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                             <div className="flex items-center gap-1.5 flex-wrap px-2 py-1.5 bg-indigo-50/60 rounded-lg border border-indigo-100 text-xs">
                               <span className="font-bold text-[#2D2E83] flex items-center gap-1">
                                 {aspect.category === 'kata' ? '📜 Katas evaluados en este grado:' :
-                                 aspect.category === 'kumite' ? '⚔️ Modalidades de Kumite de este grado:' :
-                                 '🥋 Kihones asociados de este grado:'}
+                                  aspect.category === 'kumite' ? '⚔️ Modalidades de Kumite de este grado:' :
+                                    '🥋 Kihones asociados de este grado:'}
                               </span>
                               {availableTechs.map(t => (
                                 <span key={t.id || t.name} className="px-2 py-0.5 rounded-md font-bold text-[11px] bg-white text-[#2D2E83] border border-indigo-200 shadow-2xs">
@@ -1903,15 +1896,14 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                     const pointData = getPointData(point);
 
                                     return (
-                                      <li 
-                                        key={pIdx} 
+                                      <li
+                                        key={pIdx}
                                         onDragOver={(e) => handlePointDragOver(e, aspect.id, pIdx)}
                                         onDrop={(e) => handlePointDrop(e, aspect.id, pIdx)}
-                                        className={`p-2.5 rounded-xl border text-xs md:text-sm font-normal leading-relaxed flex items-start justify-between gap-2 shadow-2xs group/point transition-all ${
-                                          isDraggingThis ? 'opacity-40 border-dashed border-[#2D2E83] bg-indigo-50/50' :
-                                          isDragOverThis ? 'border-2 border-[#2D2E83] bg-indigo-50' :
-                                          'bg-white border-slate-200 hover:border-slate-300'
-                                        }`}
+                                        className={`p-2.5 rounded-xl border text-xs md:text-sm font-normal leading-relaxed flex items-start justify-between gap-2 shadow-2xs group/point transition-all ${isDraggingThis ? 'opacity-40 border-dashed border-[#2D2E83] bg-indigo-50/50' :
+                                            isDragOverThis ? 'border-2 border-[#2D2E83] bg-indigo-50' :
+                                              'bg-white border-slate-200 hover:border-slate-300'
+                                          }`}
                                       >
                                         {/* Drag handle, botones subir/bajar y badge de número */}
                                         <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
@@ -2005,11 +1997,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                                   <button
                                                     type="button"
                                                     onClick={() => setEditingPoint(prev => ({ ...prev, appliesTo: [] }))}
-                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${
-                                                      !editingPoint.appliesTo || editingPoint.appliesTo.length === 0
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${!editingPoint.appliesTo || editingPoint.appliesTo.length === 0
                                                         ? 'bg-[#2D2E83] text-white border-[#2D2E83]'
                                                         : 'bg-white text-slate-600 border-slate-300'
-                                                    }`}
+                                                      }`}
                                                   >
                                                     ✓ Todas las de este aspecto
                                                   </button>
@@ -2030,11 +2021,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                                             return { ...prev, appliesTo: next };
                                                           });
                                                         }}
-                                                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all flex items-center gap-1 border ${
-                                                          isChecked
+                                                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all flex items-center gap-1 border ${isChecked
                                                             ? 'bg-amber-400 text-slate-950 border-amber-500 shadow-2xs'
                                                             : 'bg-white text-slate-700 hover:bg-slate-200 border-slate-300'
-                                                        }`}
+                                                          }`}
                                                       >
                                                         <span>{isChecked ? '✓' : '+'}</span>
                                                         <span>{t.name}</span>
@@ -2107,72 +2097,70 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                               {/* Input para agregar un nuevo parámetro a este aspecto */}
                               {canEdit && (
                                 <div className="pt-2 border-t border-slate-100 space-y-2">
-                                {['piernas', 'tronco', 'brazos', 'estado_fisico_mental'].includes(aspect.category) ? (
-                                  <div className="flex items-center gap-1.5 text-xs text-indigo-900 bg-indigo-50/80 px-2.5 py-1 rounded-lg border border-indigo-200/80">
-                                    <span className="text-[10px] font-bold">🥋 Este criterio aplicará automáticamente a todas las técnicas de Kihon</span>
-                                  </div>
-                                ) : availableTechs.length > 0 && (
-                                  <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Asignar nuevo criterio a:</span>
+                                  {['piernas', 'tronco', 'brazos', 'estado_fisico_mental'].includes(aspect.category) ? (
+                                    <div className="flex items-center gap-1.5 text-xs text-indigo-900 bg-indigo-50/80 px-2.5 py-1 rounded-lg border border-indigo-200/80">
+                                      <span className="text-[10px] font-bold">🥋 Este criterio aplicará automáticamente a todas las técnicas de Kihon</span>
+                                    </div>
+                                  ) : availableTechs.length > 0 && (
+                                    <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Asignar nuevo criterio a:</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setNewPointAppliesTo(prev => ({ ...prev, [aspect.id]: [] }))}
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${!newPointAppliesTo[aspect.id] || newPointAppliesTo[aspect.id].length === 0
+                                            ? 'bg-[#2D2E83] text-white border-[#2D2E83]'
+                                            : 'bg-white text-slate-600 border-slate-300'
+                                          }`}
+                                      >
+                                        ✓ Todas
+                                      </button>
+                                      {availableTechs.map(t => {
+                                        const isSel = (newPointAppliesTo[aspect.id] || []).includes(t.name);
+                                        return (
+                                          <button
+                                            key={t.id || t.name}
+                                            type="button"
+                                            onClick={() => {
+                                              setNewPointAppliesTo(prev => {
+                                                const cur = prev[aspect.id] || [];
+                                                const next = isSel ? cur.filter(x => x !== t.name) : [...cur, t.name];
+                                                return { ...prev, [aspect.id]: next };
+                                              });
+                                            }}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${isSel
+                                                ? 'bg-amber-400 text-slate-950 border-amber-500 font-black'
+                                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                              }`}
+                                          >
+                                            {isSel ? '✓ ' : '+ '}{t.name}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="text"
+                                      value={newPointInput[aspect.id] || ''}
+                                      onChange={(e) => setNewPointInput({ ...newPointInput, [aspect.id]: e.target.value })}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleAddPointToAspect(aspect.id, true);
+                                        }
+                                      }}
+                                      placeholder="+ Escribir nuevo parámetro técnico..."
+                                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs md:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2D2E83]/20 bg-white placeholder-slate-400"
+                                    />
                                     <button
                                       type="button"
-                                      onClick={() => setNewPointAppliesTo(prev => ({ ...prev, [aspect.id]: [] }))}
-                                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${
-                                        !newPointAppliesTo[aspect.id] || newPointAppliesTo[aspect.id].length === 0
-                                          ? 'bg-[#2D2E83] text-white border-[#2D2E83]'
-                                          : 'bg-white text-slate-600 border-slate-300'
-                                      }`}
+                                      onClick={() => handleAddPointToAspect(aspect.id, true)}
+                                      className="px-3.5 py-2 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 cursor-pointer shadow-2xs"
                                     >
-                                      ✓ Todas
+                                      Agregar
                                     </button>
-                                    {availableTechs.map(t => {
-                                      const isSel = (newPointAppliesTo[aspect.id] || []).includes(t.name);
-                                      return (
-                                        <button
-                                          key={t.id || t.name}
-                                          type="button"
-                                          onClick={() => {
-                                            setNewPointAppliesTo(prev => {
-                                              const cur = prev[aspect.id] || [];
-                                              const next = isSel ? cur.filter(x => x !== t.name) : [...cur, t.name];
-                                              return { ...prev, [aspect.id]: next };
-                                            });
-                                          }}
-                                          className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${
-                                            isSel
-                                              ? 'bg-amber-400 text-slate-950 border-amber-500 font-black'
-                                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                                          }`}
-                                        >
-                                          {isSel ? '✓ ' : '+ '}{t.name}
-                                        </button>
-                                      );
-                                    })}
                                   </div>
-                                )}
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="text"
-                                    value={newPointInput[aspect.id] || ''}
-                                    onChange={(e) => setNewPointInput({ ...newPointInput, [aspect.id]: e.target.value })}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        handleAddPointToAspect(aspect.id, true);
-                                      }
-                                    }}
-                                    placeholder="+ Escribir nuevo parámetro técnico..."
-                                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs md:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2D2E83]/20 bg-white placeholder-slate-400"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAddPointToAspect(aspect.id, true)}
-                                    className="px-3.5 py-2 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 cursor-pointer shadow-2xs"
-                                  >
-                                    Agregar
-                                  </button>
                                 </div>
-                              </div>
                               )}
                             </div>
                           )}
@@ -2211,13 +2199,12 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                       const evaluableCount = (aspect.points || []).filter(p => getPointData(p, true).isEvaluable).length;
 
                       return (
-                        <div 
-                          key={aspect.id} 
-                          className={`rounded-xl border transition-all ${
-                            isOpen 
-                              ? 'bg-slate-50/80 border-[#2D2E83]/40 shadow-xs space-y-3 p-4' 
+                        <div
+                          key={aspect.id}
+                          className={`rounded-xl border transition-all ${isOpen
+                              ? 'bg-slate-50/80 border-[#2D2E83]/40 shadow-xs space-y-3 p-4'
                               : 'bg-white hover:bg-slate-50/80 border-slate-200 shadow-2xs p-3.5'
-                          }`}
+                            }`}
                         >
                           {/* Cabecera Clickeable para Abrir / Cerrar */}
                           <button
@@ -2249,11 +2236,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                   {evaluableCount} en examen
                                 </span>
                               )}
-                              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border transition-colors ${
-                                isOpen 
-                                  ? 'bg-[#2D2E83] text-white border-[#2D2E83]' 
+                              <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border transition-colors ${isOpen
+                                  ? 'bg-[#2D2E83] text-white border-[#2D2E83]'
                                   : 'bg-slate-100 text-slate-700 border-slate-200 group-hover:bg-slate-200'
-                              }`}>
+                                }`}>
                                 {pointsCount} {pointsCount === 1 ? 'Parámetro' : 'Parámetros'}
                               </span>
                               <div className={`p-1 rounded-lg text-slate-400 group-hover:text-slate-700 transition-transform duration-200 ${isOpen ? 'rotate-180 text-[#2D2E83]' : ''}`}>
@@ -2285,17 +2271,16 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                     const pointData = getPointData(point, true);
 
                                     return (
-                                      <li 
-                                        key={pIdx} 
+                                      <li
+                                        key={pIdx}
                                         onDragOver={(e) => handlePointDragOver(e, aspect.id, pIdx)}
                                         onDrop={(e) => handlePointDrop(e, aspect.id, pIdx)}
-                                        className={`p-2.5 rounded-xl border text-xs md:text-sm font-normal leading-relaxed flex items-start justify-between gap-2 shadow-2xs group/point transition-all ${
-                                          isDraggingThis ? 'opacity-40 border-dashed border-[#2D2E83] bg-indigo-50/50' :
-                                          isDragOverThis ? 'border-2 border-[#2D2E83] bg-indigo-50' :
-                                          pointData.isEvaluable 
-                                            ? 'bg-emerald-50/50 border-emerald-200/80' 
-                                            : 'bg-white border-slate-200 hover:border-slate-300'
-                                        }`}
+                                        className={`p-2.5 rounded-xl border text-xs md:text-sm font-normal leading-relaxed flex items-start justify-between gap-2 shadow-2xs group/point transition-all ${isDraggingThis ? 'opacity-40 border-dashed border-[#2D2E83] bg-indigo-50/50' :
+                                            isDragOverThis ? 'border-2 border-[#2D2E83] bg-indigo-50' :
+                                              pointData.isEvaluable
+                                                ? 'bg-emerald-50/50 border-emerald-200/80'
+                                                : 'bg-white border-slate-200 hover:border-slate-300'
+                                          }`}
                                       >
                                         {/* Drag handle, botones subir/bajar y badge de número */}
                                         <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
@@ -2391,11 +2376,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                                   <button
                                                     type="button"
                                                     onClick={() => handleTogglePointEvaluable(aspect.id, pIdx)}
-                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${
-                                                      pointData.isEvaluable
+                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${pointData.isEvaluable
                                                         ? 'bg-emerald-100/80 text-emerald-800 border-emerald-300 hover:bg-emerald-200/80 shadow-2xs'
                                                         : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70 hover:text-slate-800'
-                                                    }`}
+                                                      }`}
                                                     title={pointData.isEvaluable ? 'Aparecerá en la evaluación del tatami para calificar con estrellas' : 'Criterio sólo formativo para el sensei que instruye (no aparece en examen)'}
                                                   >
                                                     <input
@@ -2424,11 +2408,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                                                   </button>
                                                 </>
                                               ) : (
-                                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                                                  pointData.isEvaluable
+                                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${pointData.isEvaluable
                                                     ? 'bg-emerald-100/80 text-emerald-800 border-emerald-300'
                                                     : 'bg-slate-100 text-slate-600 border-slate-200'
-                                                }`}>
+                                                  }`}>
                                                   <span>{pointData.isEvaluable ? '✓ Evaluable en examen' : 'Sólo preparatorio'}</span>
                                                 </span>
                                               )}
@@ -2444,50 +2427,49 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                               {/* Input y Checkbox para agregar un nuevo aspecto/criterio */}
                               {canEdit && (
                                 <div className="space-y-2 pt-1 bg-white p-2.5 rounded-xl border border-slate-200">
-                                <div className="flex items-center gap-2">
-                                  <input
-                                    type="text"
-                                    value={newPointInput[aspect.id] || ''}
-                                    onChange={(e) => setNewPointInput({ ...newPointInput, [aspect.id]: e.target.value })}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        handleAddPointToAspect(aspect.id, newPointEvaluable[aspect.id] || false);
-                                      }
-                                    }}
-                                    placeholder="+ Escribir nuevo aspecto o criterio..."
-                                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs md:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#BE1622]/20 bg-slate-50/50 placeholder-slate-400"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAddPointToAspect(aspect.id, newPointEvaluable[aspect.id] || false)}
-                                    className="px-3.5 py-2 bg-[#BE1622] hover:bg-[#9E121B] text-white rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 cursor-pointer shadow-2xs"
-                                  >
-                                    Agregar
-                                  </button>
-                                </div>
-                                <div className="flex items-center justify-between px-1">
-                                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none hover:text-slate-900">
+                                  <div className="flex items-center gap-2">
                                     <input
-                                      type="checkbox"
-                                      checked={Boolean(newPointEvaluable[aspect.id])}
-                                      onChange={(e) => setNewPointEvaluable({ ...newPointEvaluable, [aspect.id]: e.target.checked })}
-                                      className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer accent-emerald-600"
+                                      type="text"
+                                      value={newPointInput[aspect.id] || ''}
+                                      onChange={(e) => setNewPointInput({ ...newPointInput, [aspect.id]: e.target.value })}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleAddPointToAspect(aspect.id, newPointEvaluable[aspect.id] || false);
+                                        }
+                                      }}
+                                      placeholder="+ Escribir nuevo aspecto o criterio..."
+                                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs md:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#BE1622]/20 bg-slate-50/50 placeholder-slate-400"
                                     />
-                                    <span className="font-semibold text-slate-800">
-                                      Evaluar en examen
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddPointToAspect(aspect.id, newPointEvaluable[aspect.id] || false)}
+                                      className="px-3.5 py-2 bg-[#BE1622] hover:bg-[#9E121B] text-white rounded-lg text-xs md:text-sm font-semibold transition-all shrink-0 cursor-pointer shadow-2xs"
+                                    >
+                                      Agregar
+                                    </button>
+                                  </div>
+                                  <div className="flex items-center justify-between px-1">
+                                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none hover:text-slate-900">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(newPointEvaluable[aspect.id])}
+                                        onChange={(e) => setNewPointEvaluable({ ...newPointEvaluable, [aspect.id]: e.target.checked })}
+                                        className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300 cursor-pointer accent-emerald-600"
+                                      />
+                                      <span className="font-semibold text-slate-800">
+                                        Evaluar en examen
+                                      </span>
+                                      <span className="text-[11px] text-slate-500 font-normal">
+                                        (Marcar si los sinodales deben calificarlo en el tatami)
+                                      </span>
+                                    </label>
+                                    <span className={`text-[11px] font-medium px-2 py-0.5 rounded ${newPointEvaluable[aspect.id] ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
+                                      }`}>
+                                      {newPointEvaluable[aspect.id] ? 'Aparecerá en examen' : 'Sólo preparatorio de sensei'}
                                     </span>
-                                    <span className="text-[11px] text-slate-500 font-normal">
-                                      (Marcar si los sinodales deben calificarlo en el tatami)
-                                    </span>
-                                  </label>
-                                  <span className={`text-[11px] font-medium px-2 py-0.5 rounded ${
-                                    newPointEvaluable[aspect.id] ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
-                                  }`}>
-                                    {newPointEvaluable[aspect.id] ? 'Aparecerá en examen' : 'Sólo preparatorio de sensei'}
-                                  </span>
+                                  </div>
                                 </div>
-                              </div>
                               )}
                             </div>
                           )}
@@ -2626,11 +2608,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                           key={tab.key}
                           type="button"
                           onClick={() => setActiveBuilderGroup(tab.key)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                            isActive
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${isActive
                               ? 'bg-[#2D2E83] text-white shadow-2xs'
                               : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
                           <span>{tab.label}</span>
                           <span className={`px-1.5 py-0.2 rounded-full text-xs font-semibold ${isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
@@ -2647,8 +2628,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
                         {activeBuilderGroup === 'kihon' ? 'Nombre de la Técnica (Kihon) *' :
-                         activeBuilderGroup === 'kumite' ? 'Nombre del Ejercicio (Kumite) *' :
-                         'Nombre del Kata *'}
+                          activeBuilderGroup === 'kumite' ? 'Nombre del Ejercicio (Kumite) *' :
+                            'Nombre del Kata *'}
                       </label>
                       <input
                         type="text"
@@ -2656,8 +2637,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                         onChange={(e) => setTechName(e.target.value)}
                         placeholder={
                           activeBuilderGroup === 'kihon' ? 'Ej: Oi Zuki Chudan, Mae Geri...' :
-                          activeBuilderGroup === 'kumite' ? 'Ej: Gohon Kumite Jodan...' :
-                          'Ej: Heian Shodan, Heian Nidan...'
+                            activeBuilderGroup === 'kumite' ? 'Ej: Gohon Kumite Jodan...' :
+                              'Ej: Heian Shodan, Heian Nidan...'
                         }
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs md:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2D2E83]/20 text-slate-900"
                       />
@@ -2736,11 +2717,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                               <RotateCcw className="w-3.5 h-3.5 text-slate-600" />
                               <span className="text-xs">{techTripType === 'ida_y_vuelta' ? 'Ida y Vuelta' : 'Solo Ida'}</span>
                             </div>
-                            <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${
-                              techTripType === 'ida_y_vuelta'
+                            <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${techTripType === 'ida_y_vuelta'
                                 ? 'bg-slate-900 border-slate-900 text-white'
                                 : 'border-slate-300 bg-white'
-                            }`}>
+                              }`}>
                               {techTripType === 'ida_y_vuelta' && <Check className="w-3 h-3 stroke-3" />}
                             </div>
                           </button>
@@ -2784,7 +2764,7 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                         <Edit3 className="w-3.5 h-3.5 text-slate-600" />
                         Editando técnica seleccionada
                       </span>
-                    ) : <span /> }
+                    ) : <span />}
                     <div className="flex items-center gap-2">
                       {editingTechInModalId && (
                         <button
@@ -2939,13 +2919,12 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                 <div>
                   <h4 className="text-base font-bold text-slate-900 tracking-tight">
                     {editingTechModal.isNew
-                      ? `Agregar ${
-                          editingTechModal.tech?.group === 'kata'
-                            ? 'Kata'
-                            : editingTechModal.tech?.group === 'kumite'
-                            ? 'Ejercicio de Kumite'
-                            : 'Técnica de Kihon'
-                        }`
+                      ? `Agregar ${editingTechModal.tech?.group === 'kata'
+                        ? 'Kata'
+                        : editingTechModal.tech?.group === 'kumite'
+                          ? 'Ejercicio de Kumite'
+                          : 'Técnica de Kihon'
+                      }`
                       : 'Modificar Técnica Individual'}
                   </h4>
                   <p className="text-xs text-slate-500 font-medium">
@@ -2968,8 +2947,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                   {editingTechModal.tech?.group === 'kata'
                     ? 'Nombre del Kata *'
                     : editingTechModal.tech?.group === 'kumite'
-                    ? 'Nombre del Ejercicio de Kumite *'
-                    : 'Nombre de la Técnica de Kihon *'}
+                      ? 'Nombre del Ejercicio de Kumite *'
+                      : 'Nombre de la Técnica de Kihon *'}
                 </label>
                 <input
                   type="text"
@@ -2979,8 +2958,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                     editingTechModal.tech?.group === 'kata'
                       ? 'Ej: Heian Nidan'
                       : editingTechModal.tech?.group === 'kumite'
-                      ? 'Ej: Gohon Kumite Jodan'
-                      : 'Ej: Oi Zuki Chudan'
+                        ? 'Ej: Gohon Kumite Jodan'
+                        : 'Ej: Oi Zuki Chudan'
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2D2E83]/20"
                 />
@@ -3048,11 +3027,10 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
                         <RotateCcw className="w-4 h-4 text-slate-600" />
                         <span className="text-xs">{editingTechModal.tripType === 'ida_y_vuelta' ? 'Ida y Vuelta' : 'Solo Ida'}</span>
                       </div>
-                      <div className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all ${
-                        editingTechModal.tripType === 'ida_y_vuelta'
+                      <div className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all ${editingTechModal.tripType === 'ida_y_vuelta'
                           ? 'bg-slate-900 border-slate-900 text-white'
                           : 'border-slate-300 bg-white'
-                      }`}>
+                        }`}>
                         {editingTechModal.tripType === 'ida_y_vuelta' && <Check className="w-3.5 h-3.5 stroke-3" />}
                       </div>
                     </button>
@@ -3129,9 +3107,8 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
       {alertModal.isOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl border border-slate-100">
-            <div className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${
-              alertModal.isError ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'
-            }`}>
+            <div className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${alertModal.isError ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'
+              }`}>
               {alertModal.isError ? <ShieldAlert className="w-6 h-6" /> : <CheckCircle2 className="w-6 h-6" />}
             </div>
             <div className="space-y-1">

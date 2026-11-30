@@ -44,7 +44,7 @@ function getPhaseImprovementBullets(phase, notesList, techniqueScores = [], phas
 }
 
 // Helper robusto para extraer la nota de una técnica desde techniqueAverages
-export function getTechScoreFromEvalRecord(evalRecord, techId) {
+function getTechScoreFromEvalRecord(evalRecord, techId) {
   if (!evalRecord?.techniqueAverages || !techId) return null;
   const avgs = evalRecord.techniqueAverages;
   if (typeof avgs[techId] === 'number') {
@@ -65,7 +65,7 @@ export function getTechScoreFromEvalRecord(evalRecord, techId) {
 }
 
 // Helper robusto para extraer la nota de una fase
-export function getPhaseAvgFromEvalRecord(evalRecord, phaseKey) {
+function getPhaseAvgFromEvalRecord(evalRecord, phaseKey) {
   if (!evalRecord) return null;
   const pKey = (phaseKey || '').toLowerCase();
 

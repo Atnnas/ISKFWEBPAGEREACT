@@ -208,7 +208,7 @@ function pointToRubric(pointStr, idx, category, defaultIcon = '🎯') {
   return { id, label, desc, icon, rawText: text };
 }
 
-export function generateExamTechniques(syllabus) {
+function generateExamTechniques(syllabus) {
   if (!syllabus) return [];
 
   const aspects = Array.isArray(syllabus.technicalAspects) ? syllabus.technicalAspects : [];
@@ -883,10 +883,12 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     }
   }, [initialDojos, currentUser, isInstructor, selectedDojoId]);
 
+  const handleOpenConsolidationRef = useRef(null);
+
   // Cargar automáticamente consolidaciones del tribunal al entrar a la pestaña de Cierre Oficial
   useEffect(() => {
     if (activeTab === 'closure' && selectedDojoId) {
-      handleOpenConsolidation(false);
+      handleOpenConsolidationRef.current?.(false);
     }
   }, [activeTab, selectedDojoId]);
 
@@ -2022,6 +2024,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       setIsLoadingConsolidation(false);
     }
   };
+  handleOpenConsolidationRef.current = handleOpenConsolidation;
 
   // Generar con IA el dictamen unificado para un aspirante
   const handleGenerateStudentAISynthesis = async (studentId) => {
