@@ -33,7 +33,7 @@ import {
   Zap,
   Filter
 } from 'lucide-react';
-import { saveEvaluatorAtomicGrade, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
+import { saveEvaluatorAtomicGrade, saveEvaluatorBlockBatchGrades, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
 import { getMinPassingScore } from '../../lib/utils/gradeConfigHelper';
 import { updateStudent } from '../../lib/actions/students';
@@ -527,7 +527,9 @@ export default function TechnicalExamEvaluatorCore({
     if (!callId) return;
     if (!isSilent) setIsLoadingTribunal(true);
     try {
-      const res = await getTribunalProgressForCall({ callId });
+      const fetchPromise = getTribunalProgressForCall({ callId });
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ success: false, timeout: true }), 7000));
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
       if (res?.success) {
         setTribunalProgress(res);
       }
@@ -1934,7 +1936,7 @@ export default function TechnicalExamEvaluatorCore({
   const handleConfirmPhaseReview = async () => {
     if (isConfirmingPhase) return;
 
-    // 1. Validar estrictamente que TODOS los karatecas llamados a el bloque tengan nota en la fase
+    // 1. Validar estrictamente que TODOS los karatecas llamados al bloque tengan nota en la fase
     if (!adminAuditMode) {
       const unrated = bloqueStudents.filter(student => {
         const sum = getStudentPhaseSummary(student, phaseToReview);
@@ -1974,8 +1976,8 @@ export default function TechnicalExamEvaluatorCore({
     setSaveStatus('saving');
 
     try {
-      // 2. Guardado atómico OBLIGATORIO en MongoDB con confirmación por alumno
-      const saveResults = await Promise.all(bloqueStudents.map(async (student) => {
+      // 2. Preparar el payload del lote completo del bloque para guardado atómico en una sola llamada HTTP
+      const batchGrades = bloqueStudents.map((student) => {
         const sId = String(student._id || student.id);
         const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
         const stSyllabus = getStudentSyllabus(student);
@@ -1994,11 +1996,8 @@ export default function TechnicalExamEvaluatorCore({
           [phaseToReview]: phaseSum.adjustment
         };
 
-        return saveEvaluatorAtomicGrade({
-          callId: String(callId || call?._id || call?.id || '').trim() || null,
+        return {
           studentId: sId,
-          evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
-          evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
           syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
           syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
           scores: evalData.scores || {},
@@ -2014,17 +2013,28 @@ export default function TechnicalExamEvaluatorCore({
           phaseScores: mergedPhaseScores,
           finalComments: evalData.finalComments || '',
           notes: evalData.notes || ''
-        });
-      }));
+        };
+      });
 
-      // Validar si algún alumno no devolvió confirmación exitosa
-      const failed = saveResults.filter(r => !r || !r.success);
-      if (failed.length > 0) {
-        console.error('Fallo de guardado en el servidor:', failed);
-        setPhaseSyncError(`⚠️ ERROR EN EL SERVIDOR: ${failed.length} de ${bloqueStudents.length} notas no pudieron confirmarse en la Base de Datos. Sus notas siguen protegidas en esta tablet. Por favor verifique la conexión y presione "Reintentar Guardado en Servidor".`);
+      // Timeout defensivo de 8 segundos para evitar que la interfaz se congele si la red falla
+      const batchPromise = saveEvaluatorBlockBatchGrades({
+        callId: String(callId || call?._id || call?.id || '').trim() || null,
+        evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
+        evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
+        grades: batchGrades
+      });
+
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('TIMEOUT: El servidor tardó más de 8s en responder.')), 8000)
+      );
+
+      const res = await Promise.race([batchPromise, timeoutPromise]);
+
+      if (!res?.success) {
+        console.error('Fallo de guardado en el servidor:', res?.error);
+        setPhaseSyncError(res?.error || '⚠️ ERROR EN EL SERVIDOR: No pudieron confirmarse las notas en la Base de Datos. Sus notas siguen protegidas en esta tablet. Verifique la conexión y reintente.');
         setSaveStatus('error');
-        setIsConfirmingPhase(false);
-        return; // BLOQUEO SEVERO: NO AVANZAR
+        return;
       }
 
       // Confirmación exitosa en servidor
@@ -2034,16 +2044,16 @@ export default function TechnicalExamEvaluatorCore({
       setPhaseSyncError(null);
       setPhaseSyncSuccess(true);
 
-      // Esperar 800ms para que el Sensei vea el mensaje verde de éxito
-      await new Promise(resolve => setTimeout(resolve, 800));
-
-      setPhaseSyncSuccess(false);
-      setIsConfirmingPhase(false);
+      // Cerrar modal de revisión de fase
       setShowPhaseReviewModal(false);
 
+      // Calcular la fase actual y la siguiente dentro de las fases oficiales ISKF
+      const currentPhaseIdx = availablePhaseKeys.indexOf(phaseToReview || effectivePhase);
+      const isLastPhase = currentPhaseIdx >= availablePhaseKeys.length - 1;
+
       // 1. Si faltan fases en este bloque (Kihon -> Kumite -> Kata...)
-      if (!isLastPhaseInBloque) {
-        setSelectedPhase(availablePhaseKeys[currentPhaseIndex + 1]);
+      if (!isLastPhase && currentPhaseIdx >= 0) {
+        setSelectedPhase(availablePhaseKeys[currentPhaseIdx + 1]);
         setSelectedTechniqueIndex(0);
         setStudentTechOverrides({});
         if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2065,18 +2075,17 @@ export default function TechnicalExamEvaluatorCore({
         return;
       }
 
-      // 3. Último paso de la última bloque del examen completo: abrir el monitor del tribunal
+      // 3. Último paso de la última fase del último bloque del examen: abrir el monitor del tribunal
       setShowTribunalMonitorModal(true);
     } catch (err) {
       console.error('Error al forzar guardado de bloque:', err);
       const isOff = typeof window !== 'undefined' && !navigator.onLine;
       setSaveStatus(isOff ? 'offline' : 'error');
       if (isOff) setIsOnline(false);
-      setPhaseSyncError('⚠️ SIN CONEXIÓN AL SERVIDOR: Falló la comunicación con la Base de Datos. Sus notas están respaldadas localmente pero NO han subido a la nube. Conéctese a internet y reintente.');
+      setPhaseSyncError('⚠️ SIN CONEXIÓN O TIMEOUT: Falló la comunicación con el servidor. Sus notas están respaldadas localmente en este dispositivo. Verifique la red y reintente.');
+    } finally {
       setIsConfirmingPhase(false);
-      return; // BLOQUEO SEVERO: NO AVANZAR
     }
-    setShowTribunalMonitorModal(true);
   };
 
   return (

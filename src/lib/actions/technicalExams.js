@@ -2767,6 +2767,57 @@ export async function saveEvaluatorAtomicGrade({
 }
 
 /**
+ * Guardar en lote (batch) todas las calificaciones de un bloque en un solo request HTTP atómico
+ */
+export async function saveEvaluatorBlockBatchGrades({
+  callId,
+  evaluatorEmail,
+  evaluatorName,
+  grades = []
+}) {
+  try {
+    await dbConnect();
+    if (!Array.isArray(grades) || grades.length === 0) {
+      return { success: true, count: 0 };
+    }
+
+    const safeCallId = (callId && mongoose.Types.ObjectId.isValid(callId)) ? String(callId).trim() : null;
+    const safeEmail = String(evaluatorEmail || '').trim().toLowerCase();
+    const safeName = String(evaluatorName || 'Sensei Sinodal').trim();
+
+    const results = await Promise.all(grades.map(async (gradeItem) => {
+      return saveEvaluatorAtomicGrade({
+        ...gradeItem,
+        callId: safeCallId,
+        evaluatorEmail: safeEmail,
+        evaluatorName: safeName
+      });
+    }));
+
+    const failed = results.filter(r => !r || !r.success);
+    if (failed.length > 0) {
+      return {
+        success: false,
+        error: `${failed.length} de ${grades.length} calificaciones tuvieron error al guardarse en el servidor.`,
+        failedCount: failed.length
+      };
+    }
+
+    if (safeCallId) {
+      MEMORY_CACHE.tribunalProgress.delete(String(safeCallId));
+    }
+
+    return {
+      success: true,
+      count: results.length
+    };
+  } catch (error) {
+    console.error('Error al guardar bloque de calificaciones en lote:', error);
+    return { success: false, error: error.message || 'Error al procesar el guardado por lote del bloque.' };
+  }
+}
+
+/**
  * Obtener todas las calificaciones emitidas por un evaluador específico en una convocatoria
  */
 export async function getEvaluatorGradesForCall({ callId, evaluatorEmail }) {
