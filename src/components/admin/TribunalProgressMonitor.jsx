@@ -31,7 +31,7 @@ import {
 import { getTribunalProgressForCall, saveConsolidatedVerdict } from '../../lib/actions/technicalExams';
 import { generateTechnicalExamCertificatePDF } from '../../lib/pdf/technicalExamCertificateGenerator';
 import { synthesizePhaseBulletsWithAI, extractAspectScoresFromEvaluations } from '../../lib/utils/martialAiSynthesizer';
-import { getNextRank, isKyuExemptFromWrittenExam, isSameRank, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
+import { isKyuExemptFromWrittenExam, isSameRank, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConfigHelper';
 
@@ -339,10 +339,10 @@ function StudentMonitorDrawer({
     ? Math.round(evaluatedBases.reduce((a, b) => a + b, 0) / evaluatedBases.length)
     : (typeof consolidation?.technicalPercentage === 'number' && consolidation.technicalPercentage > 0 ? consolidation.technicalPercentage : null);
 
-  // Grado objetivo del alumno y nota mínima oficial configurada
+  // Grado objetivo del alumno y nota mínima oficial configurada (respetando fielmente el grado explícito del aspirante)
   const targetRankStr = consolidation?.promotedRank
-    || (student?.targetRank && !isSameRank(student?.targetRank, student?.currentRank) ? student?.targetRank : null)
-    || getNextRank(student?.currentRank)
+    || student?.targetRank
+    || student?.currentRank
     || '8° Kyu (Cinta Naranja)';
   const minPassingGrade = getMinPassingScore(targetRankStr, gradeConfig);
 
@@ -1873,10 +1873,9 @@ export default function TribunalProgressMonitor({
       const currentRank = st.currentRank || aspirantInfo?.currentRank || '9° Kyu (Cinta Amarilla)';
 
       const targetRank = cons?.promotedRank
-        || (st.targetRank && !isSameRank(st.targetRank, currentRank) ? st.targetRank : null)
-        || (aspirantInfo?.targetRank && !isSameRank(aspirantInfo.targetRank, currentRank) ? aspirantInfo.targetRank : null)
-        || getNextRank(currentRank)
-        || call?.syllabusSnapshots?.[0]?.targetRank
+        || st.targetRank
+        || aspirantInfo?.targetRank
+        || currentRank
         || '8° Kyu (Cinta Naranja)';
 
       const isDay2 = (Number(aspirantInfo?.examDay) === 2);
@@ -2800,8 +2799,7 @@ export default function TribunalProgressMonitor({
                       const targetRank = fromCons?.promotedRank
                         || fromAspirants?.targetRank
                         || fromProps?.targetRank
-                        || getNextRank(currentRank)
-                        || call?.syllabusSnapshots?.[0]?.targetRank
+                        || currentRank
                         || '8° Kyu (Cinta Naranja)';
                       const positiveAspects = (fromProps?.positiveAspects || fromAspirants?.positiveAspects || '').trim();
 
@@ -3002,11 +3000,11 @@ export default function TribunalProgressMonitor({
 
                                     {isExpanded && (() => {
                                       const studentTargetRank = progressData?.consolidationsByStudent?.[sId]?.promotedRank
-                                        || (st.targetRank && !isSameRank(st.targetRank, st.currentRank) ? st.targetRank : null)
-                                        || getNextRank(st.currentRank)
-                                        || '5° Kyu (Cinta Morada)';
+                                        || st.targetRank
+                                        || st.currentRank
+                                        || '8° Kyu (Cinta Naranja)';
                                       const allAvailableSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
-                                      const matchingStudentSnap = allAvailableSyllabi.find(s => isSameRank(s.targetRank, studentTargetRank));
+                                      const matchingStudentSnap = allAvailableSyllabi.find(s => isSameRank(s.targetRank, studentTargetRank) || isSameRank(s.currentRank, studentTargetRank));
                                       const studentSpecificTechs = matchingStudentSnap?.techniques || progressData?.syllabusTechniques || [];
 
                                       return (

@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getBeltBadge } from '../../lib/utils/evaluatorHelpers';
-import { getNextRank } from '../../lib/constants/kyuRanks';
 import { generateTandasSchedulePDF } from '../../lib/pdf/tandasSchedulePdfGenerator';
 import { downloadTandasScheduleXLS } from '../../lib/excel/tandasScheduleExcelGenerator';
 import { getTandasLiveUpdateByToken } from '../../lib/actions/technicalExams';
@@ -506,11 +505,10 @@ export default function PublicTandasLiveView({
                             const studentAspirant = (call?.aspirants || []).find(a => String(a.studentId) === sId);
                             const currentRank = studentAspirant?.currentRank || st.currentRank || '10° Kyu (Cinta Blanca)';
                             const belt = getBeltBadge(currentRank);
-                            const targetRank = (studentAspirant?.targetRank && studentAspirant.targetRank !== currentRank)
-                              ? studentAspirant.targetRank
-                              : (st.targetRank && st.targetRank !== currentRank)
-                              ? st.targetRank
-                              : (getNextRank(currentRank) || currentRank || 'Por definir');
+                            const targetRank = studentAspirant?.targetRank
+                              || st.targetRank
+                              || currentRank
+                              || 'Por definir';
 
                             return (
                               <tr

@@ -3,7 +3,6 @@
  * Lista de estudiantes por tanda con hora de inicio, hora final y datos de aspirante.
  */
 import { formatDateDDMMAAAA } from '../utils/dateFormatter.js';
-import { getNextRank } from '../constants/kyuRanks.js';
 
 export function downloadTandasScheduleXLS({ call, tandas = [], students = [], dayFilter = null }) {
   const studentsMap = {};
@@ -133,11 +132,10 @@ export function downloadTandasScheduleXLS({ call, tandas = [], students = [], da
         const sId = String(st._id || st.id);
         const studentAspirant = (call.aspirants || []).find(a => String(a.studentId) === sId);
         const currentRank = studentAspirant?.currentRank || st.currentRank || '10° Kyu (Cinta Blanca)';
-        const targetRank = (studentAspirant?.targetRank && studentAspirant.targetRank !== currentRank)
-          ? studentAspirant.targetRank
-          : (st.targetRank && st.targetRank !== currentRank)
-          ? st.targetRank
-          : (getNextRank(currentRank) || currentRank || 'Por definir');
+        const targetRank = studentAspirant?.targetRank
+          || st.targetRank
+          || currentRank
+          || 'Por definir';
 
         html += `
           <tr>

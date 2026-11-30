@@ -2028,7 +2028,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
       const res = await synthesizeSenseiObservationsWithAI({
         studentName: item.student.name,
-        targetRank: activeSyllabus?.targetRank || getNextRank(item.student?.currentRank) || item.student?.currentRank || '8° Kyu (Cinta Naranja)',
+        targetRank: item.consolidation?.promotedRank || item.student?.targetRank || item.student?.currentRank || activeSyllabus?.targetRank || '8° Kyu (Cinta Naranja)',
         syllabusName: activeSyllabus?.name || 'Temario Oficial ISKF',
         averagedPercentage: item.averagePercentage,
         isPassed: item.isPassed,
@@ -2089,7 +2089,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
         studentId,
         studentName: item.student.name,
         studentRank: item.student.currentRank,
-        targetRank: activeSyllabus?.targetRank || getNextRank(item.student?.currentRank) || item.student?.currentRank || '8° Kyu (Cinta Naranja)',
+        targetRank: item.consolidation?.promotedRank || item.student?.targetRank || item.student?.currentRank || activeSyllabus?.targetRank || '8° Kyu (Cinta Naranja)',
         dojoId: selectedDojo._id || selectedDojo.id,
         dojoName: selectedDojo.name,
         syllabusId: activeSyllabus?._id || activeSyllabus?.id,
@@ -3374,7 +3374,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       // Resolver el temario específico y los Katas oficiales del estudiante según su grado
       const studentSyllabus = findSyllabusForStudent(syllabi, item.student);
       const studentTechs = studentSyllabus?.techniques || examTechniques;
-      const targetRankForCert = studentSyllabus?.targetRank || getNextRank(item.student?.currentRank) || item.student?.currentRank || '8° Kyu (Cinta Naranja)';
+      const targetRankForCert = item.consolidation?.promotedRank || item.student?.targetRank || item.student?.currentRank || studentSyllabus?.targetRank || '8° Kyu (Cinta Naranja)';
       const isWrittenExempt = isKyuExemptFromWrittenExam(targetRankForCert);
       const writtenScore = isWrittenExempt ? null : 95;
 
@@ -3754,7 +3754,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     if (totalMax === 0) return { pct: 0, points: 0, totalMax: 0, isPassed: false };
     const pct = Math.round((totalScore / totalMax) * 100);
     const targetStudentObj = students.find(s => (s._id || s.id) === studentId);
-    const targetRankForCalc = targetStudentObj?.targetRank || getNextRank(targetStudentObj?.currentRank) || targetStudentObj?.currentRank || '';
+    const targetRankForCalc = targetStudentObj?.targetRank || targetStudentObj?.currentRank || '';
     const minPassing = getMinPassingScore(targetRankForCalc, gradeConfig);
     return {
       pct,
@@ -7977,7 +7977,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                         {/* Promedio General del Tribunal */}
                         <div className="flex items-center gap-2 self-start sm:self-auto">
                           {(() => {
-                            const stTarget = activeSyllabus?.targetRank || student.targetRank || getNextRank(student.currentRank) || student.currentRank;
+                            const stTarget = student.targetRank || student.currentRank || activeSyllabus?.targetRank;
                             const stMin = getMinPassingScore(stTarget, gradeConfig);
                             const isPassing = item.averagePercentage >= stMin;
                             return (

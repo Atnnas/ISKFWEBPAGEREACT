@@ -3200,9 +3200,7 @@ export async function getTribunalProgressForCall(params) {
       const dbSt = dbStudentsMap.get(sId);
       const currentRank = a.currentRank || dbSt?.currentRank || '10° Kyu (Cinta Blanca)';
       const rawTarget = a.targetRank || dbSt?.targetRank;
-      const targetRank = (rawTarget && !isSameRank(rawTarget, currentRank))
-        ? rawTarget
-        : (getNextRank(currentRank) || call.syllabusSnapshots?.[0]?.targetRank || '9° Kyu (Cinta Amarilla)');
+      const targetRank = rawTarget || currentRank || (call.syllabusSnapshots?.[0]?.targetRank || '9° Kyu (Cinta Amarilla)');
       const positiveAspects = (a.positiveAspects || dbSt?.positiveAspects || '').trim();
 
       // Resolver temario oficial y Katas exactos de este estudiante según su grado
@@ -3234,9 +3232,7 @@ export async function getTribunalProgressForCall(params) {
         const dbSt = dbStudentsMap.get(stId);
         const currentRank = dbSt?.currentRank || '10° Kyu (Cinta Blanca)';
         const rawTarget = dbSt?.targetRank;
-        const targetRank = (rawTarget && !isSameRank(rawTarget, currentRank))
-          ? rawTarget
-          : (getNextRank(currentRank) || call.syllabusSnapshots?.[0]?.targetRank || '9° Kyu (Cinta Amarilla)');
+        const targetRank = rawTarget || currentRank || (call.syllabusSnapshots?.[0]?.targetRank || '9° Kyu (Cinta Amarilla)');
         const positiveAspects = (dbSt?.positiveAspects || '').trim();
 
         const studentSyllabus = findSyllabusForStudent(syllabiSnapshots, { currentRank, targetRank }) || cleanAllDbSyllabi[0];
