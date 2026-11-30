@@ -1564,7 +1564,7 @@ export default function TechnicalExamEvaluatorCore({
       isValid: missing.size === 0,
       missing
     };
-  }, [adminAuditMode, bloqueStudents, evaluationsByStudent, effectivePhase, selectedTechniqueIndex, studentTechOverrides, getStudentTechniques, getStudentCriteriaForPhase]);
+  }, [adminAuditMode, isFinalCriteriaStep, bloqueStudents, evaluationsByStudent, effectivePhase, selectedTechniqueIndex, studentTechOverrides, getStudentTechniques, getStudentCriteriaForPhase]);
 
   // Flags para control de avance entre técnicas, fases y bloques
   const currentPhaseIndex = availablePhaseKeys.indexOf(effectivePhase);

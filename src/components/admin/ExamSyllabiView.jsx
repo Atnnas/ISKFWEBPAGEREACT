@@ -182,6 +182,63 @@ function KyuCombobox({ selectedRank, onSelectRank, syllabi }) {
   );
 }
 
+// KIHON: Piernas, Tronco, Brazos, Estado Físico y Mental -> luego Kata, Kumite y DO
+const CANONICAL_ASPECT_CATEGORIES = [
+  'piernas',              // 1° Piernas (Bases y Desplazamientos)
+  'tronco',               // 2° Tronco (Alineación y Cadera)
+  'brazos',               // 3° Brazos (Defensas y Ataques)
+  'estado_fisico_mental', // 4° Estado Físico y Mental
+  'kata',                 // 5° Kata
+  'kumite',               // 6° Kumite
+  'do',                   // 7° DO (Camino y Protocolo Marcial)
+  // Compatibilidad legada:
+  'dachi',
+  'tsuki',
+  'uke',
+  'geri',
+  'physical',
+  'mental'
+];
+
+const sortAspectsByCanonicalOrder = (aspects = []) => {
+  return [...aspects].sort((a, b) => {
+    const idxA = CANONICAL_ASPECT_CATEGORIES.indexOf(a.category);
+    const idxB = CANONICAL_ASPECT_CATEGORIES.indexOf(b.category);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return (a.order || 99) - (b.order || 99);
+  });
+};
+
+// Respetar estrictamente los aspectos técnicos asegurando orden canónico
+const mergeAspectsWithDefaults = (existingAspects) => {
+  if (!Array.isArray(existingAspects) || existingAspects.length === 0) {
+    return sortAspectsByCanonicalOrder(JSON.parse(JSON.stringify(DEFAULT_TECHNICAL_ASPECTS)));
+  }
+  const cloned = JSON.parse(JSON.stringify(existingAspects));
+
+  // Si el temario no tiene kata o sus puntos están vacíos, incorporar los 10 criterios oficiales WKF
+  const kataAspectIdx = cloned.findIndex(a => (a.category || a.id || '').toLowerCase().includes('kata'));
+  if (kataAspectIdx === -1) {
+    const defKata = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kata');
+    if (defKata) cloned.push(JSON.parse(JSON.stringify(defKata)));
+  } else if (!Array.isArray(cloned[kataAspectIdx].points) || cloned[kataAspectIdx].points.length === 0) {
+    cloned[kataAspectIdx].points = JSON.parse(JSON.stringify(DEFAULT_KATA_WKF_POINTS));
+  }
+
+  // Si el temario no tiene kumite o sus puntos están vacíos, incorporar los criterios oficiales de kumite
+  const kumiteAspectIdx = cloned.findIndex(a => (a.category || a.id || '').toLowerCase().includes('kumite'));
+  if (kumiteAspectIdx === -1) {
+    const defKumite = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kumite');
+    if (defKumite) cloned.push(JSON.parse(JSON.stringify(defKumite)));
+  } else if (!Array.isArray(cloned[kumiteAspectIdx].points) || cloned[kumiteAspectIdx].points.length === 0) {
+    cloned[kumiteAspectIdx].points = JSON.parse(JSON.stringify(DEFAULT_KUMITE_POINTS));
+  }
+
+  return sortAspectsByCanonicalOrder(cloned);
+};
+
 export default function ExamSyllabiView({ initialSyllabi = [], currentUser = null }) {
   const isAdmin = currentUser?.role === 'admin';
   const isSensei = currentUser?.role === 'sensei';
@@ -300,63 +357,6 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
   }, [selectedRankFilter, findSyllabusForRank, syllabi]);
 
   // Orden canónico estricto de categorías para todos los grados:
-  // KIHON: Piernas, Tronco, Brazos, Estado Físico y Mental -> luego Kata, Kumite y DO
-  const CANONICAL_ASPECT_CATEGORIES = [
-    'piernas',              // 1° Piernas (Bases y Desplazamientos)
-    'tronco',               // 2° Tronco (Alineación y Cadera)
-    'brazos',               // 3° Brazos (Defensas y Ataques)
-    'estado_fisico_mental', // 4° Estado Físico y Mental
-    'kata',                 // 5° Kata
-    'kumite',               // 6° Kumite
-    'do',                   // 7° DO (Camino y Protocolo Marcial)
-    // Compatibilidad legada:
-    'dachi',
-    'tsuki',
-    'uke',
-    'geri',
-    'physical',
-    'mental'
-  ];
-
-  const sortAspectsByCanonicalOrder = (aspects = []) => {
-    return [...aspects].sort((a, b) => {
-      const idxA = CANONICAL_ASPECT_CATEGORIES.indexOf(a.category);
-      const idxB = CANONICAL_ASPECT_CATEGORIES.indexOf(b.category);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-      return (a.order || 99) - (b.order || 99);
-    });
-  };
-
-  // Respetar estrictamente los aspectos técnicos asegurando orden canónico
-  const mergeAspectsWithDefaults = (existingAspects) => {
-    if (!Array.isArray(existingAspects) || existingAspects.length === 0) {
-      return sortAspectsByCanonicalOrder(JSON.parse(JSON.stringify(DEFAULT_TECHNICAL_ASPECTS)));
-    }
-    const cloned = JSON.parse(JSON.stringify(existingAspects));
-
-    // Si el temario no tiene kata o sus puntos están vacíos, incorporar los 10 criterios oficiales WKF
-    const kataAspectIdx = cloned.findIndex(a => (a.category || a.id || '').toLowerCase().includes('kata'));
-    if (kataAspectIdx === -1) {
-      const defKata = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kata');
-      if (defKata) cloned.push(JSON.parse(JSON.stringify(defKata)));
-    } else if (!Array.isArray(cloned[kataAspectIdx].points) || cloned[kataAspectIdx].points.length === 0) {
-      cloned[kataAspectIdx].points = JSON.parse(JSON.stringify(DEFAULT_KATA_WKF_POINTS));
-    }
-
-    // Si el temario no tiene kumite o sus puntos están vacíos, incorporar los criterios oficiales de kumite
-    const kumiteAspectIdx = cloned.findIndex(a => (a.category || a.id || '').toLowerCase().includes('kumite'));
-    if (kumiteAspectIdx === -1) {
-      const defKumite = DEFAULT_TECHNICAL_ASPECTS.find(a => a.category === 'kumite');
-      if (defKumite) cloned.push(JSON.parse(JSON.stringify(defKumite)));
-    } else if (!Array.isArray(cloned[kumiteAspectIdx].points) || cloned[kumiteAspectIdx].points.length === 0) {
-      cloned[kumiteAspectIdx].points = JSON.parse(JSON.stringify(DEFAULT_KUMITE_POINTS));
-    }
-
-    return sortAspectsByCanonicalOrder(cloned);
-  };
-
   // Aspectos técnicos en memoria para edición
   const [aspectsState, setAspectsState] = useState(() => {
     return selectedAspectSyllabus ? mergeAspectsWithDefaults(selectedAspectSyllabus.technicalAspects) : [];
