@@ -243,7 +243,7 @@ export async function saveTatamiBatchScores({
  * Obtener todas las evaluaciones individuales de todos los Senseis para un examen/tatami,
  * agrupadas por estudiante para calcular promedios cruzados y recopilar observaciones.
  */
-export async function getAllSenseiEvaluationsForTatami({ dojoId, syllabusId = null, studentIds = null, callId = null }) {
+export async function getAllSenseiEvaluationsForTatami({ dojoId, syllabusId: _syllabusId = null, studentIds = null, callId = null }) {
   try {
     await dbConnect();
 
@@ -253,12 +253,9 @@ export async function getAllSenseiEvaluationsForTatami({ dojoId, syllabusId = nu
 
     const query = {};
     if (callId && mongoose.Types.ObjectId.isValid(callId)) {
-      query.callId = new mongoose.Types.ObjectId(callId);
+      query.$or = [{ callId: new mongoose.Types.ObjectId(callId) }, { callId: String(callId) }];
     } else if (dojoId && mongoose.Types.ObjectId.isValid(dojoId)) {
       query.dojoId = new mongoose.Types.ObjectId(dojoId);
-    }
-    if (syllabusId) {
-      query.syllabusId = String(syllabusId);
     }
     if (Array.isArray(studentIds) && studentIds.length > 0) {
       query.studentId = { $in: studentIds.map(id => new mongoose.Types.ObjectId(id)) };
@@ -2295,14 +2292,21 @@ export async function getExamCallForEvaluator({ accessToken, evaluatorToken }) {
     const syllabi = await ExamSyllabus.find({}).sort({ name: 1 }).lean();
 
     // Cargar evaluaciones ya emitidas previamente por este evaluador para esta convocatoria
+    const canonicalEmail = getCanonicalEvaluatorEmail(evaluator.email, evaluator.name);
     const evalQuery = {
-      evaluatorEmail: evaluator.email,
+      $or: [
+        { evaluatorEmail: evaluator.email },
+        { evaluatorEmail: canonicalEmail },
+        { evaluatorEmail: { $regex: new RegExp(`^${evaluator.email}$`, 'i') } }
+      ],
       studentId: { $in: uniqueStudentIds.map(id => new mongoose.Types.ObjectId(id)) }
     };
     if (call._id) {
-      evalQuery.callId = call._id;
+      evalQuery.$and = [
+        { $or: [{ callId: new mongoose.Types.ObjectId(call._id) }, { callId: call._id.toString() }, { dojoId: call.dojoId }] }
+      ];
     }
-    let evaluations = await TechnicalExamEvaluation.find(evalQuery).lean();
+    let evaluations = await TechnicalExamEvaluation.find(evalQuery).sort({ updatedAt: -1, createdAt: -1 }).lean();
 
     const evaluatorCallPayload = {
       success: true,
@@ -2811,6 +2815,33 @@ export async function getEvaluatorGradesForCall({ callId, evaluatorEmail }) {
 /**
  * Obtener el progreso en vivo de todos los Senseis del Tribunal para una convocatoria
  */
+function getCanonicalEvaluatorEmail(rawEmail, rawName) {
+  const email = (rawEmail || '').toLowerCase().trim();
+  const name = (rawName || '').toLowerCase().trim();
+
+  if (email.includes('roygatjens') || email === 'roy@iskf.cr' || email.includes('senseiroy') || name.includes('roy gatjens')) {
+    return 'roygatjens@iskf.cr';
+  }
+  if (email.includes('meiyoiskf') || email.includes('delia') || name.includes('delia calder')) {
+    return 'meiyoiskf@gmail.com';
+  }
+  if (email.includes('luis.roman') || name.includes('luis román') || name.includes('luis roman')) {
+    return 'luis.roman@sekcostarica.com';
+  }
+  if (email.includes('andrea.maroto') || email.includes('andreamaroto') || name.includes('andrea maroto')) {
+    return 'andrea.maroto@sekcostarica.com';
+  }
+  return email;
+}
+
+function getCanonicalEvaluatorName(canonicalEmail, fallbackName) {
+  if (canonicalEmail === 'roygatjens@iskf.cr') return 'Sensei Roy Gatjens';
+  if (canonicalEmail === 'meiyoiskf@gmail.com') return 'Sensei Delia Calderón Quirós';
+  if (canonicalEmail === 'luis.roman@sekcostarica.com') return 'Sensei Luis Román Navarro';
+  if (canonicalEmail === 'andrea.maroto@sekcostarica.com') return 'Sensei Andrea Maroto';
+  return fallbackName || 'Sinodal ISKF';
+}
+
 export async function getTribunalProgressForCall(params) {
   try {
     await dbConnect();
@@ -2846,26 +2877,39 @@ export async function getTribunalProgressForCall(params) {
     // Helper para generar tokens si faltan
     const generateToken = (name) => `${(name || 'sinodal').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)}-${crypto.randomBytes(3).toString('hex')}`;
 
-    // 1. Evaluadores oficiales configurados en la convocatoria
-    const configuredEvaluators = (call.evaluators || []).map(e => ({
-      name: e.name,
-      email: e.email,
-      role: e.role || 'Sinodal',
-      token: e.token || generateToken(e.name)
-    }));
+    // 1. Evaluadores oficiales configurados en la convocatoria con canonicalización
+    const evaluatorsMap = new Map();
+    (call.evaluators || []).forEach(e => {
+      const cEmail = getCanonicalEvaluatorEmail(e.email, e.name);
+      if (cEmail && !evaluatorsMap.has(cEmail)) {
+        evaluatorsMap.set(cEmail, {
+          name: getCanonicalEvaluatorName(cEmail, e.name),
+          email: cEmail,
+          role: e.role || 'Sinodal',
+          token: e.token || generateToken(e.name)
+        });
+      }
+    });
 
     const studentObjIds = uniqueStudentIds.map(id => new mongoose.Types.ObjectId(id));
-
     const callObjId = new mongoose.Types.ObjectId(call._id);
 
     // 2. Ejecutar consultas en PARALELO para velocidad instantánea del monitor (0 latencia acumulada)
     const [allCallEvals, consolidations, dbStudents, gradeConfigDoc, rawDbSyllabi] = await Promise.all([
       TechnicalExamEvaluation.find({
-        $or: [{ callId: callObjId }, { callId: cIdStr }]
-      }).lean(),
+        $or: [
+          { callId: callObjId },
+          { callId: cIdStr },
+          { dojoId: call.dojoId, studentId: { $in: studentObjIds } }
+        ]
+      }).sort({ updatedAt: -1, createdAt: -1 }).lean(),
       TechnicalExamConsolidation.find({
-        $or: [{ callId: callObjId }, { callId: cIdStr }]
-      }).lean(),
+        $or: [
+          { callId: callObjId },
+          { callId: cIdStr },
+          { dojoId: call.dojoId, studentId: { $in: studentObjIds } }
+        ]
+      }).sort({ updatedAt: -1, createdAt: -1 }).lean(),
       studentObjIds.length > 0
         ? Student.find({ _id: { $in: studentObjIds } }).select('name currentRank targetRank positiveAspects birthDate hasSpecialCondition specialCondition').lean()
         : Promise.resolve([]),
@@ -2873,20 +2917,20 @@ export async function getTribunalProgressForCall(params) {
       getCachedAllSyllabi()
     ]);
 
-    const seenEmails = new Set(configuredEvaluators.map(e => (e.email || '').toLowerCase().trim()));
+    // Agregar cualquier otro evaluador que haya evaluado a los estudiantes en esta convocatoria
     allCallEvals.forEach(ev => {
-      const email = (ev.evaluatorEmail || '').toLowerCase().trim();
-      const rawName = String(ev.evaluatorName || '').trim();
-      if (email && rawName && !seenEmails.has(email)) {
-        seenEmails.add(email);
-        configuredEvaluators.push({
-          name: rawName,
-          email: ev.evaluatorEmail,
+      const cEmail = getCanonicalEvaluatorEmail(ev.evaluatorEmail, ev.evaluatorName);
+      if (cEmail && !evaluatorsMap.has(cEmail)) {
+        evaluatorsMap.set(cEmail, {
+          name: getCanonicalEvaluatorName(cEmail, ev.evaluatorName),
+          email: cEmail,
           role: 'Sinodal Activo',
-          token: generateToken(rawName)
+          token: generateToken(ev.evaluatorName)
         });
       }
     });
+
+    const configuredEvaluators = Array.from(evaluatorsMap.values());
 
     // 0. Mapeo estricto de técnicas del temario por fase para reflejar exactamente lo guardado sin adivinanzas
     const techGroupMap = {};
@@ -2913,7 +2957,7 @@ export async function getTribunalProgressForCall(params) {
 
     const progressByEvaluator = configuredEvaluators.map((ev) => {
       const cleanEmail = String(ev.email || '').trim().toLowerCase();
-      const evals = allCallEvals.filter(e => String(e.evaluatorEmail || '').trim().toLowerCase() === cleanEmail);
+      const evals = allCallEvals.filter(e => getCanonicalEvaluatorEmail(e.evaluatorEmail, e.evaluatorName) === cleanEmail);
 
       const evaluationsByStudent = {};
       let totalPercentage = 0;
@@ -2927,6 +2971,8 @@ export async function getTribunalProgressForCall(params) {
 
       evals.forEach(item => {
         const stId = item.studentId.toString();
+        if (evaluationsByStudent[stId]) return; // Conservar la evaluación más reciente del aspirante para este juez
+
         const scCount = Object.keys(item.scores || {}).length;
         totalScoresCount += scCount;
 
@@ -3036,7 +3082,7 @@ export async function getTribunalProgressForCall(params) {
         const evaluatedPhaseAvgs = [effectivePhaseScores.kihon, effectivePhaseScores.kata, effectivePhaseScores.kumite].filter(v => typeof v === 'number' && v > 0);
         const balancedPercentage = evaluatedPhaseAvgs.length > 0
           ? Math.round(evaluatedPhaseAvgs.reduce((a, b) => a + b, 0) / evaluatedPhaseAvgs.length)
-          : (item.percentage || 0);
+          : (typeof item.percentage === 'number' && item.percentage > 0 ? item.percentage : (item.generalScore || item.overallScore || 0));
 
         phaseAverages.total = balancedPercentage;
 

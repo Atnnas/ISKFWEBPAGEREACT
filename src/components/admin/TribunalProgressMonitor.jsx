@@ -118,6 +118,13 @@ export function getPhaseAvgFromEvalRecord(evalRecord, phaseKey) {
     }
   }
 
+  // 5. Fallback para Kihon si sólo existe porcentaje asentado sin desglose de otras fases
+  if (pKey === 'kihon' && typeof evalRecord.percentage === 'number' && evalRecord.percentage > 0) {
+    if (!evalRecord.phaseScores?.kata && !evalRecord.phaseScores?.kumite) {
+      return evalRecord.percentage;
+    }
+  }
+
   return null;
 }
 
@@ -176,7 +183,12 @@ function StudentMonitorDrawer({
   const evaluatedFinals = [finalKihon, finalKata, finalKumite].filter(v => v !== null);
   const calculatedFinalScore = evaluatedFinals.length > 0
     ? Math.round(evaluatedFinals.reduce((a, b) => a + b, 0) / evaluatedFinals.length)
-    : (typeof consolidation?.finalGrade === 'number' && consolidation.finalGrade > 0 ? consolidation.finalGrade : null);
+    : (typeof consolidation?.finalGrade === 'number' && consolidation.finalGrade > 0
+        ? consolidation.finalGrade
+        : (() => {
+            const evPctList = evalItems.map(e => e.evalRecord?.percentage).filter(v => typeof v === 'number' && v > 0);
+            return evPctList.length > 0 ? Math.round(evPctList.reduce((a, b) => a + b, 0) / evPctList.length) : null;
+          })());
 
   const targetRankStr = consolidation?.promotedRank
     || student?.targetRank
