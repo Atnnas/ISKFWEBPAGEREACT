@@ -8,11 +8,17 @@ import Dojo from '../../models/Dojo';
 import { auth } from '../../auth';
 import { compareStudentsForExam } from '../constants/kyuRanks';
 
+let DOJOS_SELECTOR_CACHE = { data: null, expiresAt: 0 };
+
 /**
  * Obtiene todos los dojos registrados para el combobox, incluyendo la información de su Sensei.
  */
 export async function getDojosForSelector() {
   try {
+    if (DOJOS_SELECTOR_CACHE.data && Date.now() < DOJOS_SELECTOR_CACHE.expiresAt) {
+      return DOJOS_SELECTOR_CACHE.data;
+    }
+
     await dbConnect();
     const dojos = await Dojo.find({}).sort({ name: 1 }).lean();
     
@@ -26,7 +32,7 @@ export async function getDojosForSelector() {
       countMap[item._id?.toString()] = item.count;
     });
 
-    return dojos.map(d => ({
+    const result = dojos.map(d => ({
       _id: d._id.toString(),
       id: d._id.toString(),
       idName: d.idName || '',
@@ -41,6 +47,9 @@ export async function getDojosForSelector() {
       address: d.address || '',
       studentCount: countMap[d._id.toString()] || 0
     }));
+
+    DOJOS_SELECTOR_CACHE = { data: result, expiresAt: Date.now() + 30000 };
+    return result;
   } catch (error) {
     console.error('Error en getDojosForSelector:', error);
     return [];

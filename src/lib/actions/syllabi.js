@@ -2270,11 +2270,18 @@ const DEFAULT_INITIAL_SYLLABI = [
   }
 ];
 
+let SYLLABI_CACHE = { key: null, data: null, expiresAt: 0 };
+
 /**
  * Obtener todos los temarios registrados, sembrando los por defecto si la colección está vacía
  */
 export async function getExamSyllabi(targetRankFilter = null) {
   try {
+    const cacheKey = String(targetRankFilter || 'all');
+    if (SYLLABI_CACHE.key === cacheKey && SYLLABI_CACHE.data && Date.now() < SYLLABI_CACHE.expiresAt) {
+      return SYLLABI_CACHE.data;
+    }
+
     await dbConnect();
 
     const count = await ExamSyllabus.countDocuments();
@@ -2302,7 +2309,7 @@ export async function getExamSyllabi(targetRankFilter = null) {
       return (a.name || '').localeCompare(b.name || '');
     });
 
-    return docs.map(doc => ({
+    const mappedResult = docs.map(doc => ({
       _id: doc._id.toString(),
       id: doc._id.toString(),
       name: doc.name,
@@ -2349,6 +2356,9 @@ export async function getExamSyllabi(targetRankFilter = null) {
       createdAt: doc.createdAt?.toISOString() || null,
       updatedAt: doc.updatedAt?.toISOString() || null
     }));
+
+    SYLLABI_CACHE = { key: cacheKey, data: mappedResult, expiresAt: Date.now() + 60000 };
+    return mappedResult;
   } catch (error) {
     console.error('Error al obtener temarios de examen:', error);
     return [];
@@ -2412,6 +2422,7 @@ export async function createExamSyllabus(data) {
       createdBy: sanitizeString(session.user.name, 100) || 'Comisión Técnica ISKF'
     });
 
+    SYLLABI_CACHE = { key: null, data: null, expiresAt: 0 };
     revalidatePath('/admin/examinations/syllabi');
     revalidatePath('/admin/examinations/technical');
 
@@ -2506,6 +2517,7 @@ export async function updateExamSyllabus(id, data) {
       await syncOpenCallsSnapshots(updatedDoc);
     }
 
+    SYLLABI_CACHE = { key: null, data: null, expiresAt: 0 };
     revalidatePath('/admin/examinations/syllabi');
     revalidatePath('/admin/examinations/technical');
 
@@ -2533,6 +2545,7 @@ export async function deleteExamSyllabus(id) {
     await dbConnect();
     await ExamSyllabus.findByIdAndDelete(id);
 
+    SYLLABI_CACHE = { key: null, data: null, expiresAt: 0 };
     revalidatePath('/admin/examinations/syllabi');
     revalidatePath('/admin/examinations/technical');
 
@@ -2634,6 +2647,7 @@ export async function updateSyllabusTechnicalAspects(syllabusId, technicalAspect
 
     await syncOpenCallsSnapshots(updated);
 
+    SYLLABI_CACHE = { key: null, data: null, expiresAt: 0 };
     revalidatePath('/admin/examinations/syllabi');
     revalidatePath('/admin/examinations/technical');
 
@@ -2746,6 +2760,7 @@ export async function cleanKihonAspectsExcludingWhite() {
       }
     }
 
+    SYLLABI_CACHE = { key: null, data: null, expiresAt: 0 };
     revalidatePath('/admin/examinations/syllabi');
     revalidatePath('/admin/examinations/technical');
 
