@@ -93,7 +93,9 @@ export async function getStudentsByDojo(dojoId) {
       }
     }
 
-    const students = await Student.find({ dojoId: new mongoose.Types.ObjectId(dojoId) }).lean();
+    const students = await Student.find({ dojoId: new mongoose.Types.ObjectId(dojoId) })
+      .select('name birthDate currentRank dojoId dojoName photo status notes positiveAspects hasSpecialCondition specialCondition isPromotedForExam promotedAt createdAt updatedAt')
+      .lean();
 
     const formatted = students.map(s => ({
       _id: s._id.toString(),

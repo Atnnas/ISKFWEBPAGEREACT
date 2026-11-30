@@ -29,7 +29,6 @@ import {
   Save
 } from 'lucide-react';
 import { getTribunalProgressForCall, saveConsolidatedVerdict } from '../../lib/actions/technicalExams';
-import { generateTechnicalExamCertificatePDF } from '../../lib/pdf/technicalExamCertificateGenerator';
 import { synthesizePhaseBulletsWithAI, extractAspectScoresFromEvaluations } from '../../lib/utils/martialAiSynthesizer';
 import { isKyuExemptFromWrittenExam, isSameRank, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
@@ -2072,6 +2071,7 @@ export default function TribunalProgressMonitor({
       const writtenScore = isWrittenExempt ? null : 95;
       const minPassingGrade = getMinPassingScore(targetRank, gradeConfig);
 
+      const { generateTechnicalExamCertificatePDF } = await import('../../lib/pdf/technicalExamCertificateGenerator');
       await generateTechnicalExamCertificatePDF({
         studentName,
         dojoName,

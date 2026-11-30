@@ -95,7 +95,6 @@ import {
 import { getExamCostConfig } from '../../lib/actions/examCosts';
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
 import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConfigHelper';
-import { generateTechnicalExamCertificatePDF } from '../../lib/pdf/technicalExamCertificateGenerator';
 import { synthesizePhaseBulletsWithAI, extractAspectScoresFromEvaluations } from '../../lib/utils/martialAiSynthesizer';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
@@ -3639,6 +3638,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
       const targetMinPassingScore = getMinPassingScore(targetRankForCert, gradeConfig);
 
+      const { generateTechnicalExamCertificatePDF } = await import('../../lib/pdf/technicalExamCertificateGenerator');
       await generateTechnicalExamCertificatePDF({
         studentName: item.student.name,
         dojoName: selectedDojo?.name || 'Kuma',
@@ -4841,7 +4841,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   </span>
                                   <div className="w-8 h-8 rounded-full bg-[#2D2E83]/10 text-[#2D2E83] flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden border border-gray-200">
                                     {st.photo ? (
-                                      <img src={st.photo} alt={st.name} className="w-full h-full object-cover" />
+                                      <img src={st.photo} alt={st.name} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                                     ) : (
                                       st.name.substring(0, 2).toUpperCase()
                                     )}
@@ -4984,7 +4984,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                   </span>
                                   <div className="w-8 h-8 rounded-full bg-gray-100 text-gray-600 flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden border border-gray-200">
                                     {st.photo ? (
-                                      <img src={st.photo} alt={st.name} className="w-full h-full object-cover" />
+                                      <img src={st.photo} alt={st.name} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                                     ) : (
                                       st.name.substring(0, 2).toUpperCase()
                                     )}
