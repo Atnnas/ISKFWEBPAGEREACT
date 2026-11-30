@@ -62,6 +62,8 @@ export function getTandasRosterSignature(schedules) {
   return schedules.map((s, idx) => `${s.id || idx}:${s.blockName || ''}:${s.day || 1}:${s.startTime || ''}:${s.endTime || ''}@${(s.studentIds || []).map(String).join(',')}`).join('||');
 }
 
+export const getBloquesRosterSignature = getTandasRosterSignature;
+
 export function parseAspectPoint(pointItem, idx, prefix, isSection2 = false) {
   if (!pointItem) return null;
   let raw = '';
