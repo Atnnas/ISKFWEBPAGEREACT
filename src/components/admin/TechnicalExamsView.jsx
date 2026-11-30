@@ -86,7 +86,6 @@ import {
   closeExamCall,
   reopenExamCall,
   deleteExamCall,
-  getStudentsReadyForExam,
   saveCallSchedules,
   toggleStudentPromotionForCall,
   updateExamCallSchedulesAndEvaluators,
@@ -737,6 +736,9 @@ function StudentEvaluationBreakdown({ item, examTechniques = [], onGenerateAI, i
     </div>
   );
 }
+
+// Caché en memoria para evitar consultas redundantes a MongoDB de alumnos y temarios
+const DOJO_STUDENTS_MEMORY_CACHE = new Map(); // dojoId -> { students: [], timestamp: number }
 
 export default function TechnicalExamsView({ initialDojos = [], initialSyllabi = [], currentUser = null, initialExamCosts = null, initialGradeConfig = null }) {
   const isInstructor = currentUser?.role === 'editor';
@@ -2457,21 +2459,18 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       setCallReadyStudents(immediateAspirants.sort(compareStudentsForExam));
     }
 
-    setIsLoadingCallStudents(true);
-    try {
-      const [readyStudents, allStudents, freshSyllabi] = await Promise.all([
-        getStudentsReadyForExam(call.dojoId),
-        getStudentsByDojo(call.dojoId),
-        getExamSyllabi()
-      ]);
-      const allDojoActive = (allStudents || []).filter(s => s.status !== 'inactive');
+    // Comprobar si ya tenemos alumnos del dojo en caché de sesión (0ms de latencia)
+    const cachedDojoData = call.dojoId ? DOJO_STUDENTS_MEMORY_CACHE.get(String(call.dojoId)) : null;
+    const isCacheFresh = cachedDojoData && (Date.now() - cachedDojoData.timestamp < 120000); // 2 minutos TTL
+
+    if (cachedDojoData) {
+      const allDojoActive = cachedDojoData.students;
       setDojoAllStudents(allDojoActive);
 
-      // Enriquecer a los aspirantes de la convocatoria con su fotografía y datos completos de estudiante
+      // Enriquecimiento instantáneo de fotos y datos en memoria
       const allAspirantsEnriched = (call.aspirants || []).map(a => {
         const sId = String(a.studentId || a._id || a.id);
-        const fullStudent = allDojoActive.find(s => String(s._id || s.id) === sId) 
-          || (readyStudents || []).find(s => String(s._id || s.id) === sId);
+        const fullStudent = allDojoActive.find(s => String(s._id || s.id) === sId);
         return {
           ...(fullStudent || {}),
           _id: sId,
@@ -2488,24 +2487,57 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
       if (allAspirantsEnriched.length > 0) {
         setCallReadyStudents(allAspirantsEnriched.sort(compareStudentsForExam));
-      } else {
-        const enrichedReady = (readyStudents || []).map(st => {
-          const asp = (call.aspirants || []).find(a => String(a.studentId) === String(st._id || st.id));
-          return {
-            ...st,
-            examDay: asp ? (Number(asp.examDay) === 2 ? 2 : 1) : 1
-          };
-        });
-        if (enrichedReady.length > 0) {
-          setCallReadyStudents(enrichedReady.sort(compareStudentsForExam));
-        }
       }
-      if (freshSyllabi && freshSyllabi.length > 0) {
-        setSyllabi(freshSyllabi);
+    }
+
+    // Solo mostrar spinner en el padrón de no postulados si la caché está completamente vacía
+    if (!cachedDojoData) {
+      setIsLoadingCallStudents(true);
+    }
+
+    // Si la caché está fresca, no disparamos petición de red; si es vieja o no existe, refrescamos en background
+    if (isCacheFresh) {
+      return;
+    }
+
+    try {
+      // Optimizamos: solo se consulta getStudentsByDojo (elimina la consulta redundante de getStudentsReadyForExam y getExamSyllabi)
+      const allStudents = await getStudentsByDojo(call.dojoId);
+      const allDojoActive = (allStudents || []).filter(s => s.status !== 'inactive');
+      
+      // Guardar en caché cliente
+      if (call.dojoId) {
+        DOJO_STUDENTS_MEMORY_CACHE.set(String(call.dojoId), {
+          students: allDojoActive,
+          timestamp: Date.now()
+        });
+      }
+
+      setDojoAllStudents(allDojoActive);
+
+      // Enriquecer a los aspirantes de la convocatoria con su fotografía y datos completos de estudiante
+      const allAspirantsEnriched = (call.aspirants || []).map(a => {
+        const sId = String(a.studentId || a._id || a.id);
+        const fullStudent = allDojoActive.find(s => String(s._id || s.id) === sId);
+        return {
+          ...(fullStudent || {}),
+          _id: sId,
+          id: sId,
+          name: a.studentName || fullStudent?.name || 'Karateca',
+          currentRank: a.currentRank || fullStudent?.currentRank || '10° Kyu',
+          targetRank: a.targetRank || fullStudent?.targetRank || '9° Kyu',
+          examDay: Number(a.examDay) === 2 ? 2 : 1,
+          scheduleBlock: a.scheduleBlock || '',
+          isPromotedForExam: true,
+          photo: fullStudent?.photo || fullStudent?.photoUrl || fullStudent?.image || ''
+        };
+      });
+
+      if (allAspirantsEnriched.length > 0) {
+        setCallReadyStudents(allAspirantsEnriched.sort(compareStudentsForExam));
       }
     } catch (err) {
-      console.error("Error al abrir detalle de convocatoria:", err);
-      showAlert("Error al cargar los examinandos de la convocatoria.", "Error", true);
+      console.error("Error al sincronizar alumnos del dojo en segundo plano:", err);
     } finally {
       setIsLoadingCallStudents(false);
     }
