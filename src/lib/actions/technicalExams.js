@@ -2002,6 +2002,7 @@ export async function getExamCallsByDojo(dojoId) {
       : {};
 
     const calls = await TechnicalExamCall.find(query)
+      .select('-syllabusSnapshots')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -2090,7 +2091,9 @@ export async function getStudentsReadyForExam(dojoId) {
       dojoId: new mongoose.Types.ObjectId(dojoId),
       isPromotedForExam: true,
       status: 'active'
-    }).lean();
+    })
+      .select('name currentRank targetRank birthDate photo hasSpecialCondition specialCondition positiveAspects notes isPromotedForExam dojoId')
+      .lean();
 
     const formattedStudents = students.map(s => ({
       _id: s._id.toString(),

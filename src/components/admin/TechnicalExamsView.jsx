@@ -102,8 +102,33 @@ import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
 import TimePickerField from '../ui/TimePickerField';
 import DatePickerField from '../ui/DatePickerField';
-import TechnicalExamEvaluatorCore from '../examinations/TechnicalExamEvaluatorCore';
-import TribunalProgressMonitor from './TribunalProgressMonitor';
+import dynamic from 'next/dynamic';
+
+const TechnicalExamEvaluatorCore = dynamic(
+  () => import('../examinations/TechnicalExamEvaluatorCore'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex flex-col items-center justify-center p-12 bg-white rounded-3xl border border-gray-200 shadow-sm animate-pulse space-y-3">
+        <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+        <p className="text-sm font-bold text-gray-700">Cargando mesa de evaluación técnica...</p>
+      </div>
+    )
+  }
+);
+
+const TribunalProgressMonitor = dynamic(
+  () => import('./TribunalProgressMonitor'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex flex-col items-center justify-center p-12 bg-white rounded-3xl border border-gray-200 shadow-sm animate-pulse space-y-3">
+        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+        <p className="text-sm font-bold text-gray-700">Cargando monitor del tribunal en vivo...</p>
+      </div>
+    )
+  }
+);
 import { DEFAULT_TECHNICAL_ASPECTS } from '../../lib/constants/technicalAspects';
 import { doesCriterionApplyToTechnique, sortCriteriaMartialOrder } from '../../lib/utils/evaluatorHelpers';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
