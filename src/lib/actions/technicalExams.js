@@ -33,6 +33,7 @@ const MEMORY_CACHE = {
   dojos: new Map(), // dojoId -> { data, expiresAt }
   callsMeta: new Map(), // callId -> { data, expiresAt }
   tribunalProgress: new Map(), // callId -> { data, expiresAt }
+  schedulesLatest: new Map(), // cacheKey -> { data, expiresAt }
 };
 
 const getCachedGradeConfig = async () => {
@@ -1262,6 +1263,8 @@ export async function getTandasLiveUpdateByToken(accessToken, lastUpdatedAt = nu
     return { success: false, error: 'Error al verificar actualizaciones en tiempo real.' };
   }
 }
+
+export const getBloquesLiveUpdateByToken = getTandasLiveUpdateByToken;
 
 /**
  * ============================================================================
@@ -3317,6 +3320,13 @@ export async function getTribunalProgressForCall(params) {
  */
 export async function getCallSchedulesLatest({ callId, accessToken }) {
   try {
+    const cacheKey = String(callId || accessToken || 'latest');
+    const now = Date.now();
+    const cached = MEMORY_CACHE.schedulesLatest.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
     await dbConnect();
     let call = null;
     if (callId && mongoose.Types.ObjectId.isValid(callId)) {
@@ -3341,14 +3351,14 @@ export async function getCallSchedulesLatest({ callId, accessToken }) {
 
     const students = await Student.find({
       _id: { $in: uniqueStudentIds.map(id => new mongoose.Types.ObjectId(id)) }
-    }).lean();
+    }).select('name birthDate currentRank targetRank photo dojoId dojoName status notes positiveAspects hasSpecialCondition specialCondition isPromotedForExam promotedAt').lean();
 
     const aspirantMap = new Map();
     (call.aspirants || []).forEach(a => {
       if (a.studentId) aspirantMap.set(a.studentId.toString(), a);
     });
 
-    return {
+    const resultPayload = {
       success: true,
       status: call.status,
       isUnlocked: Boolean(call.isUnlocked),
@@ -3386,6 +3396,8 @@ export async function getCallSchedulesLatest({ callId, accessToken }) {
         };
       }).sort(compareStudentsForExam)
     };
+    MEMORY_CACHE.schedulesLatest.set(cacheKey, { data: resultPayload, expiresAt: Date.now() + 2500 });
+    return resultPayload;
   } catch (err) {
     console.error('Error al consultar horarios recientes de convocatoria:', err);
     return { success: false, error: err.message };
