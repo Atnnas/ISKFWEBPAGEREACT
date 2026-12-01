@@ -41,6 +41,24 @@ import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConf
 // Caché en memoria del cliente para renderizado instantáneo (0ms)
 const TRIBUNAL_CLIENT_CACHE = new Map();
 
+// Formateador determinista SSR/Cliente para horas en Costa Rica (evita hydration mismatch por locale)
+function formatCostaRicaTime(dateInput) {
+  if (!dateInput) return null;
+  try {
+    const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return null;
+    return new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      timeZone: 'America/Costa_Rica'
+    }).format(d);
+  } catch {
+    return null;
+  }
+}
+
 // Helper inteligente para sintetizar viñetas correctivas por fase entre todos los evaluadores
 function getPhaseImprovementBullets(phase, notesList, techniqueScores = [], phaseAverage = 75, targetRank = '9° Kyu (Cinta Amarilla)', specificKataName = '', aspectScores = []) {
   return synthesizePhaseBulletsWithAI({
@@ -492,7 +510,7 @@ function StudentMonitorDrawer({
         const techEntries = Object.entries(rec?.techniqueAverages || {}).filter(([, val]) => typeof val === 'number' && val > 0);
         const obsEntries = Object.entries(rec?.observations || {}).filter(([, tags]) => Array.isArray(tags) && tags.length > 0);
         const syncedTime = rec?.evaluatedAt
-          ? new Date(rec.evaluatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          ? formatCostaRicaTime(rec.evaluatedAt)
           : null;
 
         return (
@@ -1242,7 +1260,7 @@ export default function TribunalProgressMonitor({
         const prevMap = prevSenseiSyncStateRef.current;
         const isFirstLoad = prevMap.size === 0;
         const newlyGeneratedAlerts = [];
-        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const timeStr = formatCostaRicaTime(new Date()) || '';
 
         nextList.forEach(item => {
           const key = String(item.evaluator?.email || item.evaluator?.name || '').toLowerCase();
@@ -1344,9 +1362,7 @@ export default function TribunalProgressMonitor({
       }
 
       if (res?.success) {
-        const verifiedTime = res.verifiedAt
-          ? new Date(res.verifiedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-          : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const verifiedTime = formatCostaRicaTime(res.verifiedAt || new Date()) || '';
         setBatchSaveFeedback({
           type: 'success',
           title: `Promedios Oficiales Grabados y Verificados en MongoDB (${verifiedTime})`,
@@ -1574,8 +1590,8 @@ export default function TribunalProgressMonitor({
               </button>
             )}
             {lastRefreshedAt && (
-              <span className="text-[11px] text-gray-400 font-mono hidden sm:inline">
-                {lastRefreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              <span suppressHydrationWarning className="text-[11px] text-gray-400 font-mono hidden sm:inline">
+                {formatCostaRicaTime(lastRefreshedAt)}
               </span>
             )}
             <button
@@ -1809,7 +1825,7 @@ export default function TribunalProgressMonitor({
                 const isDone = Boolean(item.isFullySynced);
                 const hasStarted = evaluated > 0;
                 const lastTime = item.lastEvaluatedAt
-                  ? new Date(item.lastEvaluatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                  ? formatCostaRicaTime(item.lastEvaluatedAt)
                   : null;
 
                 return (
@@ -1863,7 +1879,7 @@ export default function TribunalProgressMonitor({
                         {allPhases}/{total} completos
                       </span>
                       {lastTime ? (
-                        <span className="inline-flex items-center gap-0.5 font-mono text-gray-500" title="Última nota recibida en MongoDB">
+                        <span suppressHydrationWarning className="inline-flex items-center gap-0.5 font-mono text-gray-500" title="Última nota recibida en MongoDB">
                           <Clock className="w-2.5 h-2.5" />
                           {lastTime}
                         </span>
