@@ -247,7 +247,7 @@ export async function flushTatamiOutbox({
   evaluatorName,
   batchSaveFn,
   singleSaveFn = null,
-  timeoutMs = 12000
+  timeoutMs = 25000
 }) {
   const db = getTatamiDb();
   if (!db || typeof batchSaveFn !== 'function') {

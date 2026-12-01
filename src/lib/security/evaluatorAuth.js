@@ -11,6 +11,18 @@ const PIN_ATTEMPTS_STORE = new Map();
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_LOCK_WINDOW_MS = 5 * 60 * 1000; // 5 minutos
 
+// Micro-caché en memoria de 15s para documentos User activos (evita saturar MongoDB en cada toque del tatami)
+const ACTIVE_USER_CACHE = new Map();
+const ACTIVE_USER_CACHE_TTL_MS = 15000;
+
+export function invalidateEvaluatorUserCache(email = null) {
+  if (!email) {
+    ACTIVE_USER_CACHE.clear();
+  } else {
+    ACTIVE_USER_CACHE.delete(String(email).trim().toLowerCase());
+  }
+}
+
 function getSigningSecret() {
   const base =
     process.env.AUTH_SECRET ||
@@ -140,11 +152,25 @@ export async function getAuthenticatedActiveEvaluatorUser() {
     };
   }
 
-  await dbConnect();
-  const escaped = sessionEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const dbUser = await User.findOne({
-    email: { $regex: new RegExp(`^${escaped}$`, 'i') }
-  }).lean();
+  let dbUser = null;
+  const cachedUser = ACTIVE_USER_CACHE.get(sessionEmail);
+  if (cachedUser && cachedUser.expiresAt > Date.now()) {
+    dbUser = cachedUser.user;
+  } else {
+    await dbConnect();
+    const escaped = sessionEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    dbUser = await User.findOne({
+      email: { $regex: new RegExp(`^${escaped}$`, 'i') }
+    })
+      .select('name email role isActive dojoId dojoName')
+      .lean();
+    if (dbUser) {
+      ACTIVE_USER_CACHE.set(sessionEmail, {
+        user: dbUser,
+        expiresAt: Date.now() + ACTIVE_USER_CACHE_TTL_MS
+      });
+    }
+  }
 
   if (!dbUser) {
     return {

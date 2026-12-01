@@ -35,7 +35,7 @@ import {
   Download,
   Database
 } from 'lucide-react';
-import { saveEvaluatorAtomicGrade, saveEvaluatorBlockBatchGrades, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
+import { saveEvaluatorBlockBatchGrades, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
 import {
   enqueueGradeUpdate,
   enqueueBatchGradeUpdates,
@@ -163,9 +163,16 @@ export default function TechnicalExamEvaluatorCore({
     return () => clearInterval(interval);
   }, []);
 
-  // Sondeo en tiempo real de bloques y karatecas
+  const isPollingRosterRef = useRef(false);
+  const isBusySyncingRef = useRef(false);
+
+  // Sondeo en tiempo real de bloques y karatecas (respetando la cola FIFO de Server Actions)
   const pollCallRoster = useCallback(async (isManual = false) => {
     if (!call?.accessToken && !callId) return;
+    if (isPollingRosterRef.current) return;
+    // No competir con guardados activos ni con la confirmación de fase en la cola de Next.js
+    if (!isManual && isBusySyncingRef.current) return;
+    isPollingRosterRef.current = true;
     if (isManual) setIsSyncingRoster(true);
 
     try {
@@ -220,41 +227,35 @@ export default function TechnicalExamEvaluatorCore({
     } catch (err) {
       console.debug('Error al sincronizar bloques en vivo:', err);
     } finally {
+      isPollingRosterRef.current = false;
       if (isManual) {
         setTimeout(() => setIsSyncingRoster(false), 350);
       }
     }
   }, [callId, call?.accessToken]);
 
-  // Intervalo de sincronización en vivo cada 3.5s (sólo con pestaña activa) + ejecución inmediata al enfocar
+  // Intervalo de sincronización en vivo cada 20s (evita saturar la cola de Server Actions de Next.js)
   useEffect(() => {
     if (!call?.accessToken && !callId) return;
 
-    // Ejecutar de inmediato al cargar el tatami
-    pollCallRoster(false);
-
-    // Sondeo periódico inteligente: no realiza peticiones si la pestaña está en segundo plano o minimizada
+    // Sondeo periódico inteligente: no realiza peticiones si la pestaña está oculta o si se está guardando
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (isBusySyncingRef.current) return;
       pollCallRoster(false);
-    }, 3500);
+    }, 20000);
 
     const handleVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isBusySyncingRef.current) {
         pollCallRoster(false);
       }
     };
-    const handleFocus = () => {
-      pollCallRoster(false);
-    };
 
     window.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleFocus);
 
     return () => {
       clearInterval(interval);
       window.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleFocus);
     };
   }, [callId, call?.accessToken, pollCallRoster]);
 
@@ -550,15 +551,18 @@ export default function TechnicalExamEvaluatorCore({
     }
   }, [callId]);
 
-  // Cargar progreso del tribunal al abrir la revisión de fase y auto-refrescar cada 8s
+  // Cargar progreso del tribunal al abrir la revisión de fase (sin saturar la cola de guardado)
   useEffect(() => {
     if (!showPhaseReviewModal || !callId) return;
-    fetchTribunalProgress(false);
+    if (!isBusySyncingRef.current) {
+      fetchTribunalProgress(false);
+    }
 
-    // Sondeo periódico cada 8 segundos mientras el modal de revisión esté abierto
+    // Sondeo suave cada 25 segundos solo cuando no haya un guardado activo
     const interval = setInterval(() => {
+      if (isBusySyncingRef.current) return;
       fetchTribunalProgress(true);
-    }, 8000);
+    }, 25000);
 
     return () => clearInterval(interval);
   }, [showPhaseReviewModal, callId, fetchTribunalProgress]);
@@ -710,7 +714,7 @@ export default function TechnicalExamEvaluatorCore({
   );
 
   // Motor central de vaciado de cola Dexie -> MongoDB en un único lote atómico
-  const runOutboxSync = useCallback(async ({ timeoutMs = 12000 } = {}) => {
+  const runOutboxSync = useCallback(async ({ timeoutMs = 25000 } = {}) => {
     if (typeof window !== 'undefined' && !navigator.onLine) {
       setIsOnline(false);
       setSaveStatus('offline');
@@ -727,6 +731,7 @@ export default function TechnicalExamEvaluatorCore({
       };
     }
 
+    isBusySyncingRef.current = true;
     setIsFlushingOutbox(true);
     setSaveStatus('saving');
 
@@ -736,7 +741,7 @@ export default function TechnicalExamEvaluatorCore({
         evaluatorEmail,
         evaluatorName: evaluator?.name || 'Sensei Sinodal',
         batchSaveFn: saveEvaluatorBlockBatchGrades,
-        singleSaveFn: saveEvaluatorAtomicGrade,
+        singleSaveFn: null,
         timeoutMs
       });
 
@@ -792,6 +797,7 @@ export default function TechnicalExamEvaluatorCore({
       setOutboxPendingCount(summary.pendingCount);
       return { success: false, pendingCount: summary.pendingCount, error: msg };
     } finally {
+      isBusySyncingRef.current = false;
       setIsFlushingOutbox(false);
     }
   }, [effectiveCallIdForOutbox, evaluatorEmail, evaluator?.name]);
@@ -904,14 +910,15 @@ export default function TechnicalExamEvaluatorCore({
     window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Si hay notas pendientes en Dexie, reintentar automáticamente cada 5 segundos
+    // Si hay notas pendientes en Dexie, reintentar automáticamente cada 8 segundos si no hay otro guardado activo
     let retryInterval = null;
     if (outboxPendingCount > 0) {
       retryInterval = setInterval(() => {
+        if (isBusySyncingRef.current) return;
         if (typeof navigator === 'undefined' || navigator.onLine) {
           runOutboxSync();
         }
-      }, 5000);
+      }, 8000);
     }
 
     return () => {
@@ -2171,8 +2178,8 @@ export default function TechnicalExamEvaluatorCore({
         return;
       }
 
-      // 2. Vaciar TODA la cola Dexie hacia MongoDB en una sola transacción HTTP atómica
-      const res = await runOutboxSync({ timeoutMs: 12000 });
+      // 2. Vaciar TODA la cola Dexie hacia MongoDB en una sola transacción HTTP atómica (bulkWrite)
+      const res = await runOutboxSync({ timeoutMs: 25000 });
 
       if (!res?.success || (res?.pendingCount || 0) > 0) {
         console.error('Fallo de sincronización Dexie -> MongoDB:', res?.error);
