@@ -277,7 +277,9 @@ export async function flushTatamiOutbox({
   evaluatorName,
   batchSaveFn = null,
   singleSaveFn = null,
-  timeoutMs = 20000
+  timeoutMs = 20000,
+  phaseCompleted = false,
+  completedPhase = null
 }) {
   const db = getTatamiDb();
   if (!db) {
@@ -332,7 +334,9 @@ export async function flushTatamiOutbox({
       callId: callIdForServer,
       evaluatorEmail: safeEmail,
       evaluatorName: effectiveName,
-      grades: batchGrades
+      grades: batchGrades,
+      phaseCompleted: Boolean(phaseCompleted),
+      completedPhase: completedPhase || null
     };
 
     try {

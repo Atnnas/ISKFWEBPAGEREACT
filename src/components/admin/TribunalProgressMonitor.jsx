@@ -28,7 +28,7 @@ import {
   Save,
   X
 } from 'lucide-react';
-import { getTribunalProgressForCall, saveConsolidatedVerdict, regenerateExamCallPin, batchConsolidateAndSaveAverages } from '../../lib/actions/technicalExams';
+import { saveConsolidatedVerdict, regenerateExamCallPin, batchConsolidateAndSaveAverages } from '../../lib/actions/technicalExams';
 import { synthesizePhaseBulletsWithAI } from '../../lib/utils/martialAiSynthesizer';
 import { isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
@@ -171,6 +171,8 @@ function StudentMonitorDrawer({
   );
   const [isSavingVerdict, setIsSavingVerdict] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState(null);
+  // Pestaña activa del estudiante: 'colegiado' | 'senseis_all' | <key de cada sensei>
+  const [activeDrawerTab, setActiveDrawerTab] = useState('colegiado');
 
   // Bases numéricas
   const baseKihon = colegiadoKihon !== null 
@@ -398,6 +400,355 @@ function StudentMonitorDrawer({
         </button>
       </div>
 
+      {/* 1.5 BARRA DE PESTAÑAS DEL ESTUDIANTE: PROMEDIO COLEGIADO + TODOS LOS SENSEIS + CADA SENSEI INDIVIDUAL */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar bg-white p-1.5 rounded-xl border border-gray-200">
+        <button
+          type="button"
+          onClick={() => setActiveDrawerTab('colegiado')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeDrawerTab === 'colegiado'
+              ? 'bg-[#2D2E83] text-white shadow-2xs'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          <span>🏛️ Promedio Colegiado</span>
+          {calculatedFinalScore !== null && (
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+              activeDrawerTab === 'colegiado'
+                ? 'bg-white/20 text-white'
+                : calculatedIsPassed
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-rose-100 text-rose-800'
+            }`}>
+              {calculatedFinalScore}%
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveDrawerTab('senseis_all')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            activeDrawerTab === 'senseis_all'
+              ? 'bg-indigo-600 text-white shadow-2xs'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          <MessageCircle className="w-3.5 h-3.5" />
+          <span>Comentarios y Notas del Tribunal ({evalItems.length})</span>
+        </button>
+
+        {evalItems.map(evItem => {
+          const rec = evItem.evalRecord;
+          const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
+          const ka = getPhaseAvgFromEvalRecord(rec, 'kata');
+          const ku = getPhaseAvgFromEvalRecord(rec, 'kumite');
+          const sTotal = typeof rec?.percentage === 'number' && rec.percentage > 0
+            ? rec.percentage
+            : (() => {
+                const avgs = [k, ka, ku].filter(v => typeof v === 'number');
+                return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+              })();
+          const isSelected = activeDrawerTab === evItem.key;
+
+          return (
+            <button
+              key={evItem.key}
+              type="button"
+              onClick={() => setActiveDrawerTab(evItem.key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                isSelected
+                  ? 'bg-slate-900 text-white shadow-2xs font-black'
+                  : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 border border-transparent'
+              }`}
+            >
+              <span>🥋 {evItem.evaluator.name}</span>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                isSelected
+                  ? 'bg-white/20 text-white'
+                  : sTotal !== null
+                  ? (sTotal >= minPassingGrade ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200')
+                  : 'bg-gray-100 text-gray-400'
+              }`}>
+                {sTotal !== null ? `${sTotal}%` : 'Pend.'}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* PESTAÑA: COMPARATIVA DE COMENTARIOS Y CALIFICACIONES DE TODOS LOS SENSEIS */}
+      {activeDrawerTab === 'senseis_all' && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {evalItems.map(evItem => {
+              const rec = evItem.evalRecord;
+              const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
+              const ka = getPhaseAvgFromEvalRecord(rec, 'kata');
+              const ku = getPhaseAvgFromEvalRecord(rec, 'kumite');
+              const sTotal = typeof rec?.percentage === 'number' && rec.percentage > 0
+                ? rec.percentage
+                : (() => {
+                    const avgs = [k, ka, ku].filter(v => typeof v === 'number');
+                    return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+                  })();
+              const pNotes = rec?.phaseNotes || {};
+              const obsEntries = Object.entries(rec?.observations || {}).filter(([, tags]) => Array.isArray(tags) && tags.length > 0);
+              const syncedTime = rec?.evaluatedAt
+                ? new Date(rec.evaluatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                : null;
+
+              return (
+                <div key={evItem.key} className="bg-white rounded-xl border border-gray-200 p-3.5 shadow-2xs space-y-3">
+                  <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                    <div>
+                      <div className="text-xs font-black text-gray-900 flex items-center gap-1.5">
+                        <span>🥋 {evItem.evaluator.name}</span>
+                        <span className="text-[10px] font-medium text-gray-400">({evItem.evaluator.role || 'Sinodal'})</span>
+                      </div>
+                      <div className="text-[10px] text-gray-500 font-mono mt-0.5">
+                        {syncedTime ? `Sincronizado en BD: ${syncedTime}` : 'Aún sin evaluación sincronizada en BD'}
+                      </div>
+                    </div>
+                    <span className={`px-2.5 py-1 rounded-lg font-mono font-black text-xs border ${
+                      sTotal === null
+                        ? 'bg-gray-100 text-gray-400 border-gray-200'
+                        : sTotal >= minPassingGrade
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                    }`}>
+                      {sTotal !== null ? `${sTotal}%` : 'Pendiente'}
+                    </span>
+                  </div>
+
+                  {/* Notas por Fase de este Sensei */}
+                  <div className="grid grid-cols-3 gap-2 text-center font-mono">
+                    <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200">
+                      <div className="text-[9px] font-sans font-black uppercase text-blue-700">Kihon</div>
+                      <div className="text-sm font-black text-blue-950">{k !== null ? `${k}%` : '—'}</div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-purple-50/70 border border-purple-200">
+                      <div className="text-[9px] font-sans font-black uppercase text-purple-700">Kata</div>
+                      <div className="text-sm font-black text-purple-950">{ka !== null ? `${ka}%` : '—'}</div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-200">
+                      <div className="text-[9px] font-sans font-black uppercase text-amber-700">Kumite</div>
+                      <div className="text-sm font-black text-amber-950">{ku !== null ? `${ku}%` : '—'}</div>
+                    </div>
+                  </div>
+
+                  {/* Comentarios Correctivos Emitidos por este Sensei */}
+                  <div className="space-y-1.5 text-[11px]">
+                    {[
+                      { label: 'Kihon', text: pNotes.kihon, color: 'border-blue-200 bg-blue-50/30 text-blue-900' },
+                      { label: 'Kata', text: pNotes.kata, color: 'border-purple-200 bg-purple-50/30 text-purple-900' },
+                      { label: 'Kumite', text: pNotes.kumite, color: 'border-amber-200 bg-amber-50/30 text-amber-900' },
+                      { label: 'Aspectos', text: pNotes.aspectos, color: 'border-slate-200 bg-slate-50 text-slate-800' },
+                      { label: 'Observación Final', text: rec?.finalComments || pNotes.promedio_final, color: 'border-indigo-200 bg-indigo-50/40 text-indigo-950' }
+                    ]
+                      .filter(c => typeof c.text === 'string' && c.text.trim().length > 0)
+                      .map((c, idx) => (
+                        <div key={idx} className={`p-2 rounded-lg border ${c.color}`}>
+                          <span className="font-black uppercase text-[9.5px] block mb-0.5">{c.label}:</span>
+                          <p className="whitespace-pre-line leading-snug text-gray-800">{c.text.trim()}</p>
+                        </div>
+                      ))}
+
+                    {obsEntries.length > 0 && (
+                      <div className="p-2 rounded-lg border border-gray-200 bg-gray-50/70">
+                        <span className="font-black uppercase text-[9.5px] text-gray-600 block mb-1">Etiquetas por Técnica:</span>
+                        <div className="flex flex-wrap gap-1">
+                          {obsEntries.flatMap(([tKey, tags]) =>
+                            tags.map((tag, tIdx) => (
+                              <span key={`${tKey}-${tIdx}`} className="px-2 py-0.5 rounded bg-white border border-gray-200 text-[10px] font-semibold text-gray-700">
+                                {tag}
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {!pNotes.kihon && !pNotes.kata && !pNotes.kumite && !pNotes.aspectos && !rec?.finalComments && !pNotes.promedio_final && obsEntries.length === 0 && (
+                      <div className="p-2.5 rounded-lg bg-gray-50 border border-dashed border-gray-200 text-gray-400 italic text-center">
+                        {rec?.notes?.trim()
+                          ? <p className="not-italic text-left text-gray-700 whitespace-pre-line">{rec.notes.trim()}</p>
+                          : 'Este Sensei no registró comentarios escritos adicionales para este aspirante.'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Resumen rápido del Promedio Colegiado debajo de la comparativa */}
+          <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-black text-[#2D2E83]">🏛️ Promedio Colegiado Resultante:</span>
+              <span className="font-mono text-xs text-blue-900 font-bold">K: {finalKihon !== null ? `${finalKihon}%` : '—'}</span>
+              <span className="text-gray-300">•</span>
+              <span className="font-mono text-xs text-purple-900 font-bold">Ka: {finalKata !== null ? `${finalKata}%` : '—'}</span>
+              <span className="text-gray-300">•</span>
+              <span className="font-mono text-xs text-amber-900 font-bold">Ku: {finalKumite !== null ? `${finalKumite}%` : '—'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {calculatedFinalScore !== null && (
+                <span className={`px-2.5 py-1 rounded-lg font-mono text-xs font-black ${
+                  calculatedIsPassed ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                }`}>
+                  Final: {calculatedFinalScore}% ({calculatedIsPassed ? 'Aprobado' : 'Reprobado'})
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveDrawerTab('colegiado')}
+                className="px-3 py-1 rounded-lg bg-white hover:bg-indigo-100 text-[#2D2E83] border border-indigo-300 text-xs font-black cursor-pointer"
+              >
+                Ir a Promedio Colegiado →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PESTAÑA INDIVIDUAL DE UN SENSEI ESPECÍFICO */}
+      {activeDrawerTab !== 'colegiado' && activeDrawerTab !== 'senseis_all' && (() => {
+        const selectedEv = evalItems.find(e => e.key === activeDrawerTab);
+        if (!selectedEv) return null;
+        const rec = selectedEv.evalRecord;
+        const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
+        const ka = getPhaseAvgFromEvalRecord(rec, 'kata');
+        const ku = getPhaseAvgFromEvalRecord(rec, 'kumite');
+        const sTotal = typeof rec?.percentage === 'number' && rec.percentage > 0
+          ? rec.percentage
+          : (() => {
+              const avgs = [k, ka, ku].filter(v => typeof v === 'number');
+              return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+            })();
+        const pNotes = rec?.phaseNotes || {};
+        const pAdj = rec?.phaseAdjustments || {};
+        const techEntries = Object.entries(rec?.techniqueAverages || {}).filter(([, val]) => typeof val === 'number' && val > 0);
+        const obsEntries = Object.entries(rec?.observations || {}).filter(([, tags]) => Array.isArray(tags) && tags.length > 0);
+        const syncedTime = rec?.evaluatedAt
+          ? new Date(rec.evaluatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          : null;
+
+        return (
+          <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
+              <div>
+                <h4 className="text-sm font-black text-gray-900">
+                  🥋 {selectedEv.evaluator.name}
+                  <span className="ml-2 text-xs font-medium text-gray-500">({selectedEv.evaluator.role || 'Sinodal'})</span>
+                </h4>
+                <p className="text-[11px] text-gray-500 font-mono mt-0.5">
+                  {syncedTime ? `Última sincronización en MongoDB: ${syncedTime}` : 'Sin calificación registrada en MongoDB aún'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {sTotal !== null ? (
+                  <span className={`px-3 py-1 rounded-xl font-mono text-sm font-black border ${
+                    sTotal >= minPassingGrade
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-rose-50 text-rose-800 border-rose-300'
+                  }`}>
+                    Nota Sensei: {sTotal}% ({sTotal >= minPassingGrade ? 'Aprobado' : 'Reprobado'})
+                  </span>
+                ) : (
+                  <span className="px-3 py-1 rounded-xl bg-gray-100 text-gray-500 font-bold text-xs border border-gray-200">
+                    Pendiente de evaluar
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Calificaciones por fase de este Sensei */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                { key: 'kihon', label: 'Kihon', score: k, adj: pAdj.kihon, note: pNotes.kihon, box: 'border-blue-200 bg-blue-50/30', title: 'text-blue-900' },
+                { key: 'kata', label: 'Kata', score: ka, adj: pAdj.kata, note: pNotes.kata, box: 'border-purple-200 bg-purple-50/30', title: 'text-purple-900' },
+                { key: 'kumite', label: 'Kumite', score: ku, adj: pAdj.kumite, note: pNotes.kumite, box: 'border-amber-200 bg-amber-50/30', title: 'text-amber-900' }
+              ].map(ph => (
+                <div key={ph.key} className={`rounded-xl border p-3 space-y-2 ${ph.box}`}>
+                  <div className="flex items-center justify-between">
+                    <span className={`font-black uppercase text-xs ${ph.title}`}>{ph.label}</span>
+                    <div className="flex items-center gap-1.5 font-mono">
+                      <span className="text-base font-black text-gray-900">
+                        {ph.score !== null ? `${ph.score}%` : '—'}
+                      </span>
+                      {Number(ph.adj) !== 0 && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white border border-gray-300 text-gray-700">
+                          {Number(ph.adj) > 0 ? `+${ph.adj}%` : `${ph.adj}%`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-lg border border-gray-200/80 p-2.5 text-[11px] text-gray-800 min-h-[60px]">
+                    {ph.note && ph.note.trim() ? (
+                      <p className="whitespace-pre-line leading-snug">{ph.note.trim()}</p>
+                    ) : (
+                      <span className="text-gray-400 italic">Sin observaciones técnicas escritas en {ph.label}.</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Observaciones generales / finales y etiquetas por técnica */}
+            {(pNotes.aspectos || rec?.finalComments || pNotes.promedio_final || rec?.notes) && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="text-[11px] font-black uppercase text-slate-700">Comentarios Adicionales del Sensei</div>
+                {pNotes.aspectos && (
+                  <p className="text-xs text-gray-800 whitespace-pre-line"><strong>Aspectos:</strong> {pNotes.aspectos}</p>
+                )}
+                {(rec?.finalComments || pNotes.promedio_final) && (
+                  <p className="text-xs text-gray-800 whitespace-pre-line"><strong>Observación Final:</strong> {rec?.finalComments || pNotes.promedio_final}</p>
+                )}
+                {!pNotes.kihon && !pNotes.kata && !pNotes.kumite && !pNotes.aspectos && rec?.notes && (
+                  <p className="text-xs text-gray-800 whitespace-pre-line">{rec.notes}</p>
+                )}
+              </div>
+            )}
+
+            {obsEntries.length > 0 && (
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5">
+                <div className="text-[11px] font-black uppercase text-gray-700">Etiquetas Correctivas Registradas por Técnica</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {obsEntries.flatMap(([tKey, tags]) =>
+                    tags.map((tag, idx) => (
+                      <span key={`${tKey}-${idx}`} className="px-2 py-0.5 rounded-md bg-white border border-gray-300 text-[11px] font-semibold text-gray-800">
+                        {tag}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {techEntries.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-black uppercase text-gray-600">Puntaje por Técnica Evaluada ({techEntries.length})</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {techEntries.map(([tKey, tVal]) => {
+                    const normPct = tVal <= 10 ? Math.round(tVal * 10) : Math.round(tVal);
+                    return (
+                      <span key={tKey} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] font-mono">
+                        <span className="text-gray-600 font-sans font-semibold">{tKey}:</span>
+                        <strong className="text-gray-900">{normPct}%</strong>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* PESTAÑA PRINCIPAL: PROMEDIO COLEGIADO OFICIAL */}
+      {activeDrawerTab === 'colegiado' && (
+      <>
       {/* 2. Matriz Minimalista de Calificaciones por Fase (Cada Sensei por aparte + Colegiado) */}
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-2xs">
         <table className="w-full text-left text-xs">
@@ -791,6 +1142,8 @@ function StudentMonitorDrawer({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
@@ -996,41 +1349,77 @@ export default function TribunalProgressMonitor({
     if (!silent && !hasData) setIsLoading(true);
     else setIsRefreshing(true);
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+
     try {
-      const res = await getTribunalProgressForCall({ callId, forceRefresh: true });
+      // Alimentación directa desde MongoDB vía endpoint REST dedicado sin caché HTTP ni cola FIFO
+      const response = await fetch(
+        `/api/examinations/technical/tribunal-progress?callId=${encodeURIComponent(callId)}&t=${Date.now()}`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal
+        }
+      );
+      const res = await response.json().catch(() => null);
       if (res && res.success) {
-        // Detectar en tiempo real cuando algún Sensei completa el 100% de sincronización en MongoDB
+        // Detectar en tiempo real cuando algún Sensei sincroniza una fase (Kihon / Kata / Kumite) o completa el 100% en MongoDB
         const nextList = res.progressByEvaluator || [];
         const prevMap = prevSenseiSyncStateRef.current;
         const isFirstLoad = prevMap.size === 0;
-        const newlySyncedNames = [];
+        const newlyGeneratedAlerts = [];
+        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
         nextList.forEach(item => {
           const key = String(item.evaluator?.email || item.evaluator?.name || '').toLowerCase();
           if (!key) return;
           const prev = prevMap.get(key);
           const nowFull = Boolean(item.isFullySynced);
-          if (!isFirstLoad && prev && !prev.isFullySynced && nowFull) {
-            newlySyncedNames.push(item.evaluator?.name || key);
+          const nowKihon = item.kihonSyncedCount || 0;
+          const nowKata = item.kataSyncedCount || 0;
+          const nowKumite = item.kumiteSyncedCount || 0;
+          const total = item.totalToEvaluate || 0;
+          const evName = item.evaluator?.name || key;
+
+          if (!isFirstLoad && prev) {
+            if (!prev.isFullySynced && nowFull) {
+              newlyGeneratedAlerts.push({
+                id: `${Date.now()}-${key}-full`,
+                type: 'sensei_done',
+                title: `${evName} sincronizó el 100% de sus notas en MongoDB (${timeStr})`,
+                desc: 'Todas las fases (Kihon, Kata y Kumite) quedaron grabadas en base de datos.'
+              });
+            } else {
+              const updatedPhases = [];
+              if (nowKihon > (prev.kihonSyncedCount || 0)) updatedPhases.push(`KIHON (${nowKihon}/${total})`);
+              if (nowKata > (prev.kataSyncedCount || 0)) updatedPhases.push(`KATA (${nowKata}/${total})`);
+              if (nowKumite > (prev.kumiteSyncedCount || 0)) updatedPhases.push(`KUMITE (${nowKumite}/${total})`);
+
+              if (updatedPhases.length > 0) {
+                newlyGeneratedAlerts.push({
+                  id: `${Date.now()}-${key}-phase`,
+                  type: 'phase_sync',
+                  title: `${evName} sincronizó en MongoDB: ${updatedPhases.join(' • ')} (${timeStr})`,
+                  desc: 'Datos recibidos directamente desde la base de datos.'
+                });
+              }
+            }
           }
+
           prevMap.set(key, {
             isFullySynced: nowFull,
             evaluatedCount: item.evaluatedCount || 0,
-            allPhasesSyncedCount: item.allPhasesSyncedCount || 0
+            allPhasesSyncedCount: item.allPhasesSyncedCount || 0,
+            kihonSyncedCount: nowKihon,
+            kataSyncedCount: nowKata,
+            kumiteSyncedCount: nowKumite
           });
         });
 
-        if (newlySyncedNames.length > 0) {
-          const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          setLiveSyncAlerts(prev => [
-            ...newlySyncedNames.map((name, idx) => ({
-              id: `${Date.now()}-${idx}`,
-              type: 'sensei_done',
-              title: `${name} sincronizó el 100% de sus notas en MongoDB (${timeStr})`,
-              desc: 'Todas las fases (Kihon, Kata y Kumite) quedaron grabadas en base de datos.'
-            })),
-            ...prev
-          ].slice(0, 4));
+        if (newlyGeneratedAlerts.length > 0) {
+          setLiveSyncAlerts(prev => [...newlyGeneratedAlerts, ...prev].slice(0, 5));
         }
 
         TRIBUNAL_CLIENT_CACHE.set(String(callId), res);
@@ -1038,8 +1427,11 @@ export default function TribunalProgressMonitor({
         setLastRefreshedAt(new Date());
       }
     } catch (err) {
-      console.error('Error al actualizar progreso del tribunal:', err);
+      if (err?.name !== 'AbortError') {
+        console.error('Error al actualizar progreso del tribunal:', err);
+      }
     } finally {
+      clearTimeout(timer);
       setIsLoading(false);
       setIsRefreshing(false);
       isFetchingRef.current = false;
@@ -1112,23 +1504,55 @@ export default function TribunalProgressMonitor({
       }
     };
 
+    const handleStorageSync = (e) => {
+      if (!callId) return;
+      if (e.key === `iskf_tribunal_last_sync_${String(callId)}`) {
+        fetchProgress(true);
+      }
+    };
+
+    let channel = null;
+    if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('iskf-tribunal-sync');
+        channel.onmessage = (event) => {
+          const msg = event?.data;
+          if (!msg || !callId || String(msg.callId) === String(callId)) {
+            fetchProgress(true);
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', handleStorageSync);
+    }
 
+    // Sondeo en vivo directo a MongoDB cada 3 segundos para reflejar notas de todas las tablets en tatami
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         fetchProgress(true);
       }
-    }, 4000);
+    }, 3000);
 
     return () => {
       clearInterval(interval);
+      if (channel) {
+        try { channel.close(); } catch { /* noop */ }
+      }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('storage', handleStorageSync);
+      }
     };
-  }, [fetchProgress]);
+  }, [fetchProgress, callId]);
 
   const [copiedPin, setCopiedPin] = useState(false);
   const [isRegeneratingPin, setIsRegeneratingPin] = useState(false);

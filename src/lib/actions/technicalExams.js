@@ -3114,7 +3114,9 @@ export async function saveEvaluatorBlockBatchGrades({
   callId,
   evaluatorEmail,
   evaluatorName,
-  grades = []
+  grades = [],
+  phaseCompleted = false,
+  completedPhase = null
 }) {
   try {
     // 1. Autenticación única para todo el lote
@@ -3436,13 +3438,149 @@ export async function saveEvaluatorBlockBatchGrades({
       await TechnicalExamConsolidation.bulkWrite(consolidationCommentOps, { ordered: false }).catch(() => null);
     }
 
+    // 5. Si el Sensei confirmó el cierre de una fase (Kihon / Kata / Kumite), recalcular y sincronizar
+    //    de inmediato los promedios colegiados en TechnicalExamConsolidation directo desde MongoDB
+    let consolidatedUpdatedCount = 0;
+    if (phaseCompleted && safeCallObjId && uniqueStudentObjIds.length > 0) {
+      try {
+        const [allStudentEvals, existingConsDocs, callMetaDoc] = await Promise.all([
+          TechnicalExamEvaluation.find({
+            callId: safeCallObjId,
+            studentId: { $in: uniqueStudentObjIds }
+          })
+            .select('studentId evaluatorName evaluatorEmail percentage phaseScores phaseAverages syllabusId syllabusName')
+            .lean(),
+          TechnicalExamConsolidation.find({
+            callId: safeCallObjId,
+            studentId: { $in: uniqueStudentObjIds }
+          }).lean(),
+          getCachedCallMeta(safeCallIdStr)
+        ]);
+
+        const evalsByStudentId = new Map();
+        allStudentEvals.forEach(ev => {
+          const k = ev.studentId.toString();
+          if (!evalsByStudentId.has(k)) evalsByStudentId.set(k, []);
+          evalsByStudentId.get(k).push(ev);
+        });
+
+        const existingConsMap = new Map();
+        existingConsDocs.forEach(c => existingConsMap.set(c.studentId.toString(), c));
+
+        const consBulkOps = [];
+        for (const sObjId of uniqueStudentObjIds) {
+          const sId = sObjId.toString();
+          const stEvals = evalsByStudentId.get(sId) || [];
+          if (stEvals.length === 0) continue;
+
+          const student = studentMap.get(sId);
+          const existingCons = existingConsMap.get(sId) || null;
+
+          const kihonVals = [];
+          const kataVals = [];
+          const kumiteVals = [];
+          const pctVals = [];
+          const evalSummaries = [];
+
+          stEvals.forEach(ev => {
+            const ps = ev.phaseScores || {};
+            const pa = ev.phaseAverages || {};
+            const k = typeof ps.kihon === 'number' && ps.kihon > 0 ? ps.kihon : (typeof pa.kihon === 'number' && pa.kihon > 0 ? pa.kihon : null);
+            const ka = typeof ps.kata === 'number' && ps.kata > 0 ? ps.kata : (typeof pa.kata === 'number' && pa.kata > 0 ? pa.kata : null);
+            const ku = typeof ps.kumite === 'number' && ps.kumite > 0 ? ps.kumite : (typeof pa.kumite === 'number' && pa.kumite > 0 ? pa.kumite : null);
+            const pct = typeof ev.percentage === 'number' && ev.percentage > 0 ? ev.percentage : null;
+
+            if (k !== null) kihonVals.push(k);
+            if (ka !== null) kataVals.push(ka);
+            if (ku !== null) kumiteVals.push(ku);
+            if (pct !== null) pctVals.push(pct);
+
+            evalSummaries.push({
+              evaluatorName: ev.evaluatorName || 'Sinodal',
+              evaluatorEmail: ev.evaluatorEmail || '',
+              percentage: pct || 0,
+              phaseScores: { kihon: k, kata: ka, kumite: ku }
+            });
+          });
+
+          const avgKihon = kihonVals.length > 0 ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : null;
+          const avgKata = kataVals.length > 0 ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : null;
+          const avgKumite = kumiteVals.length > 0 ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null;
+
+          const activePhases = [avgKihon, avgKata, avgKumite].filter(v => typeof v === 'number' && v > 0);
+          const baseTechnical = activePhases.length > 0
+            ? Math.round(activePhases.reduce((a, b) => a + b, 0) / activePhases.length)
+            : (pctVals.length > 0 ? Math.round(pctVals.reduce((a, b) => a + b, 0) / pctVals.length) : 0);
+
+          const adj = Number(existingCons?.martialAdjustment || 0);
+          const finalGrade = Math.min(100, Math.max(0, Math.round(baseTechnical + adj)));
+          const aspInfo = (callMetaDoc?.aspirants || []).find(a => String(a.studentId) === sId);
+          const targetRankStr = existingCons?.promotedRank || aspInfo?.targetRank || student?.targetRank || student?.currentRank || '9° Kyu (Cinta Amarilla)';
+          const minPass = gConf ? getMinPassingScore(targetRankStr, gConf) : 70;
+          const isPassed = finalGrade >= minPass;
+
+          const phaseScoresObj = {};
+          if (avgKihon !== null) phaseScoresObj.kihon = avgKihon;
+          if (avgKata !== null) phaseScoresObj.kata = avgKata;
+          if (avgKumite !== null) phaseScoresObj.kumite = avgKumite;
+
+          consBulkOps.push({
+            updateOne: {
+              filter: existingCons?._id ? { _id: existingCons._id } : { callId: safeCallObjId, studentId: sObjId },
+              update: {
+                $set: {
+                  callId: safeCallObjId,
+                  studentId: sObjId,
+                  studentName: student?.name || aspInfo?.studentName || 'Estudiante',
+                  studentRank: student?.currentRank || aspInfo?.currentRank || '10° Kyu (Cinta Blanca)',
+                  targetRank: targetRankStr,
+                  promotedRank: targetRankStr,
+                  dojoId: student?.dojoId || callMetaDoc?.dojoId,
+                  dojoName: callMetaDoc?.dojoName || '',
+                  syllabusId: existingCons?.syllabusId || stEvals[0]?.syllabusId || '',
+                  syllabusName: existingCons?.syllabusName || stEvals[0]?.syllabusName || 'Temario Oficial ISKF',
+                  evaluators: evalSummaries,
+                  evaluatorCount: evalSummaries.length,
+                  phaseScores: phaseScoresObj,
+                  technicalPercentage: baseTechnical,
+                  martialAdjustment: adj,
+                  martialAdjustmentReason: existingCons?.martialAdjustmentReason || '',
+                  finalComments: existingCons?.finalComments || '',
+                  overallPercentage: finalGrade,
+                  finalGrade,
+                  officialVerdict: isPassed ? 'Aprobado' : 'Reprobado',
+                  isPassed,
+                  consolidatedBy: existingCons?.consolidatedBy || 'Sincronización Automática de Tribunal',
+                  status: existingCons?.status || 'sincronizado',
+                  consolidatedAt: now
+                }
+              },
+              upsert: true
+            }
+          });
+        }
+
+        if (consBulkOps.length > 0) {
+          await TechnicalExamConsolidation.bulkWrite(consBulkOps, { ordered: false });
+          consolidatedUpdatedCount = consBulkOps.length;
+        }
+      } catch (consErr) {
+        console.warn('Advertencia actualizando consolidación automática de fase:', consErr);
+      }
+    }
+
     if (safeCallIdStr) {
       MEMORY_CACHE.tribunalProgress.delete(safeCallIdStr);
+      revalidatePath(`/admin/examinations/technical/${safeCallIdStr}/monitor`);
     }
 
     return {
       success: true,
-      count: evalBulkOps.length
+      count: evalBulkOps.length,
+      consolidatedUpdatedCount,
+      phaseCompleted: Boolean(phaseCompleted),
+      completedPhase: completedPhase || null,
+      tribunalUpdatedAt: now.toISOString()
     };
   } catch (error) {
     console.error('Error al guardar bloque de calificaciones en lote:', error);
@@ -3862,9 +4000,12 @@ export async function getTribunalProgressForCall(params) {
           minPassingScore,
           scoresCount: scCount,
           scores: item.scores || {},
+          observations: item.observations || {},
           techniqueAverages: item.techniqueAverages || {},
           techniquesCount: Object.keys(item.techniqueAverages || {}).length,
           phaseNotes: item.phaseNotes || {},
+          notes: item.notes || '',
+          finalComments: item.finalComments || '',
           phaseAverages,
           phaseAdjustments: savedPhaseAdjustments,
           phaseScores: effectivePhaseScores,

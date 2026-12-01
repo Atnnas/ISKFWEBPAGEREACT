@@ -18,13 +18,15 @@ export async function POST(request) {
       );
     }
 
-    const { callId, evaluatorEmail, evaluatorName, grades } = body;
+    const { callId, evaluatorEmail, evaluatorName, grades, phaseCompleted, completedPhase } = body;
 
     const result = await saveEvaluatorBlockBatchGrades({
       callId,
       evaluatorEmail,
       evaluatorName,
-      grades: Array.isArray(grades) ? grades : []
+      grades: Array.isArray(grades) ? grades : [],
+      phaseCompleted: Boolean(phaseCompleted),
+      completedPhase: completedPhase || null
     });
 
     if (!result?.success) {

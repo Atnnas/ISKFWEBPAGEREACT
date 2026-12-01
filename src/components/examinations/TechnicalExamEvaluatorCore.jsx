@@ -35,7 +35,7 @@ import {
   Download,
   Database
 } from 'lucide-react';
-import { getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
+import { getCallSchedulesLatest, getEvaluatorGradesForCall } from '../../lib/actions/technicalExams';
 import {
   enqueueGradeUpdate,
   enqueueBatchGradeUpdates,
@@ -472,20 +472,30 @@ export default function TechnicalExamEvaluatorCore({
   // Helper para normalizar el nombre del bloque evitando términos legados como "Bloque"
   const formatBlockTitle = (name, fallback) => (name ? String(name).replace(/\bbloques?\b/gi, 'Bloque') : fallback);
 
-  // Función para refrescar el progreso del tribunal (manual y automático en segundo plano)
+  // Función para refrescar el progreso del tribunal directo desde MongoDB (endpoint REST sin caché)
   const fetchTribunalProgress = useCallback(async (isSilent = false) => {
     if (!callId) return;
     if (!isSilent) setIsLoadingTribunal(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const fetchPromise = getTribunalProgressForCall({ callId });
-      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve({ success: false, timeout: true }), 7000));
-      const res = await Promise.race([fetchPromise, timeoutPromise]);
+      const response = await fetch(
+        `/api/examinations/technical/tribunal-progress?callId=${encodeURIComponent(callId)}&t=${Date.now()}`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal
+        }
+      );
+      const res = await response.json().catch(() => null);
       if (res?.success) {
         setTribunalProgress(res);
       }
     } catch (err) {
       console.debug('Error al sincronizar progreso del tribunal:', err);
     } finally {
+      clearTimeout(timer);
       if (!isSilent) setIsLoadingTribunal(false);
     }
   }, [callId]);
@@ -705,8 +715,8 @@ export default function TechnicalExamEvaluatorCore({
     [callId, call?._id, call?.id]
   );
 
-  // Motor central de vaciado de cola Dexie -> MongoDB en un único lote atómico
-  const runOutboxSync = useCallback(async ({ timeoutMs = 25000 } = {}) => {
+  // Motor central de vaciado de cola Dexie -> MongoDB en un único lote atómico vía REST
+  const runOutboxSync = useCallback(async ({ timeoutMs = 20000, phaseCompleted = false, completedPhase = null } = {}) => {
     if (typeof window !== 'undefined' && !navigator.onLine) {
       setIsOnline(false);
       setSaveStatus('offline');
@@ -732,7 +742,9 @@ export default function TechnicalExamEvaluatorCore({
         callId: effectiveCallIdForOutbox,
         evaluatorEmail,
         evaluatorName: evaluator?.name || 'Sensei Sinodal',
-        timeoutMs
+        timeoutMs,
+        phaseCompleted,
+        completedPhase
       });
 
       setOutboxPendingCount(res.pendingCount || 0);
@@ -752,20 +764,50 @@ export default function TechnicalExamEvaluatorCore({
         if (res.lastSyncedAt || res.syncedCount > 0) {
           setLastConfirmedSyncTime(res.lastSyncedAt || new Date());
         }
+
+        // Notificar instantáneamente al Monitor del Tribunal (BroadcastChannel + storage) para lectura fresca desde MongoDB
+        if (typeof window !== 'undefined' && ((res.syncedCount || 0) > 0 || phaseCompleted)) {
+          const syncNotice = {
+            callId: effectiveCallIdForOutbox,
+            evaluatorEmail,
+            evaluatorName: evaluator?.name || 'Sensei Sinodal',
+            phaseCompleted: Boolean(phaseCompleted),
+            completedPhase: completedPhase || null,
+            syncedAt: Date.now()
+          };
+          try {
+            if (typeof BroadcastChannel !== 'undefined') {
+              const ch = new BroadcastChannel('iskf-tribunal-sync');
+              ch.postMessage(syncNotice);
+              ch.close();
+            }
+          } catch {
+            // Ignorar si BroadcastChannel no está disponible
+          }
+          try {
+            localStorage.setItem(`iskf_tribunal_last_sync_${effectiveCallIdForOutbox}`, JSON.stringify(syncNotice));
+          } catch {
+            // Ignorar
+          }
+        }
+
         if ((res.pendingCount || 0) > 0) {
           // El Sensei tocó otra estrella mientras viajaba el lote -> programar nueva pasada inmediata
           setSaveStatus('saving');
           if (outboxFlushTimerRef.current) clearTimeout(outboxFlushTimerRef.current);
           outboxFlushTimerRef.current = setTimeout(() => {
-            runOutboxSync({ timeoutMs });
+            runOutboxSync({ timeoutMs, phaseCompleted, completedPhase });
           }, 500);
         } else {
           setSaveStatus('saved');
-          if ((res.syncedCount || 0) > 0) {
+          if ((res.syncedCount || 0) > 0 || phaseCompleted) {
             const syncNow = res.lastSyncedAt || new Date();
+            const phaseLabel = completedPhase ? `FASE ${String(completedPhase).toUpperCase()} ` : '';
             setSyncConfirmedToast({
-              title: `100% Sincronizado con Base de Datos (${syncNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`,
-              desc: `${res.syncedCount} calificación${res.syncedCount > 1 ? 'es confirmadas' : ' confirmada'} en MongoDB y reflejada${res.syncedCount > 1 ? 's' : ''} en vivo en el Monitor del Tribunal.`
+              title: `${phaseLabel}100% Sincronizado con Base de Datos (${syncNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`,
+              desc: phaseCompleted
+                ? 'Calificaciones y promedios actualizados en MongoDB y reflejados de inmediato en el Monitor del Tribunal.'
+                : `${res.syncedCount} calificación${res.syncedCount > 1 ? 'es confirmadas' : ' confirmada'} en MongoDB y reflejada${res.syncedCount > 1 ? 's' : ''} en vivo en el Monitor del Tribunal.`
             });
           }
         }
@@ -2169,11 +2211,20 @@ export default function TechnicalExamEvaluatorCore({
         return;
       }
 
-      // 2. Vaciar TODA la cola Dexie hacia MongoDB vía endpoint REST dedicado (sin cola FIFO de Server Actions)
-      let res = await runOutboxSync({ timeoutMs: 20000 });
+      // 2. Vaciar TODA la cola Dexie hacia MongoDB vía endpoint REST dedicado marcando cierre de fase
+      //    para que el Monitor del Tribunal se alimente de inmediato directo de la base de datos
+      let res = await runOutboxSync({
+        timeoutMs: 20000,
+        phaseCompleted: true,
+        completedPhase: phaseToReview
+      });
       if (res?.success && (res?.pendingCount || 0) > 0) {
         // Drenar una pasada adicional si hubo cambios simultáneos durante el envío
-        res = await runOutboxSync({ timeoutMs: 20000 });
+        res = await runOutboxSync({
+          timeoutMs: 20000,
+          phaseCompleted: true,
+          completedPhase: phaseToReview
+        });
       }
 
       if (!res?.success || (res?.pendingCount || 0) > 0) {
