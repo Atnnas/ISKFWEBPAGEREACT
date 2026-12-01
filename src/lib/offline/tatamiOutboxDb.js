@@ -237,20 +237,50 @@ export async function getOutboxSummary({ callId, evaluatorEmail }) {
 // Control de concurrencia por convocatoria/evaluador para evitar envíos duplicados simultáneos
 const IN_FLIGHT_FLUSHES = new Map();
 
+async function postBatchGradesViaApi(payload, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch('/api/examinations/technical/batch-grades', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== 'object') {
+      return {
+        success: false,
+        error: `Respuesta inesperada del servidor (HTTP ${response.status}).`
+      };
+    }
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`TIMEOUT: El servidor excedió ${Math.round(timeoutMs / 1000)}s.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
 /**
- * Vacía la cola Outbox pendiente hacia MongoDB usando un único request HTTP en lote,
- * con protección contra race conditions (compara sentVersion vs localVersion al confirmar).
+ * Vacía la cola Outbox pendiente hacia MongoDB usando el endpoint REST dedicado con AbortController
+ * (inmune a bloqueos de la cola FIFO de Server Actions de Next.js y con protección contra race conditions).
  */
 export async function flushTatamiOutbox({
   callId,
   evaluatorEmail,
   evaluatorName,
-  batchSaveFn,
+  batchSaveFn = null,
   singleSaveFn = null,
-  timeoutMs = 25000
+  timeoutMs = 20000
 }) {
   const db = getTatamiDb();
-  if (!db || typeof batchSaveFn !== 'function') {
+  if (!db) {
     return { success: true, syncedCount: 0, pendingCount: 0 };
   }
 
@@ -298,20 +328,24 @@ export async function flushTatamiOutbox({
 
     const callIdForServer = safeCallId !== 'default' ? safeCallId : null;
     const effectiveName = String(evaluatorName || pendingItems[0]?.evaluatorName || 'Sensei Sinodal');
+    const requestPayload = {
+      callId: callIdForServer,
+      evaluatorEmail: safeEmail,
+      evaluatorName: effectiveName,
+      grades: batchGrades
+    };
 
     try {
-      const batchPromise = batchSaveFn({
-        callId: callIdForServer,
-        evaluatorEmail: safeEmail,
-        evaluatorName: effectiveName,
-        grades: batchGrades
-      });
-
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`TIMEOUT: El servidor excedió ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs)
-      );
-
-      const res = await Promise.race([batchPromise, timeoutPromise]);
+      let res;
+      if (typeof batchSaveFn === 'function') {
+        const batchPromise = batchSaveFn(requestPayload);
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`TIMEOUT: El servidor excedió ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs)
+        );
+        res = await Promise.race([batchPromise, timeoutPromise]);
+      } else {
+        res = await postBatchGradesViaApi(requestPayload, timeoutMs);
+      }
 
       if (res?.code === 'PIN_REQUIRED' || res?.code === 'UNAUTHENTICATED' || res?.code === 'USER_INACTIVE') {
         await db.transaction('rw', db.gradeOutbox, async () => {

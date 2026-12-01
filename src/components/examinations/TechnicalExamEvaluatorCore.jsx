@@ -35,7 +35,7 @@ import {
   Download,
   Database
 } from 'lucide-react';
-import { saveEvaluatorBlockBatchGrades, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
+import { getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
 import {
   enqueueGradeUpdate,
   enqueueBatchGradeUpdates,
@@ -297,7 +297,7 @@ export default function TechnicalExamEvaluatorCore({
     return findSyllabusForStudent(syllabi, st) || syllabi[0] || null;
   }, [syllabi]);
 
-  // Evaluaciones en memoria indexadas por studentId con caché local y datos de servidor
+  // Evaluaciones en memoria indexadas por studentId (inicialización determinista SSR-safe; la caché local se hidrata en useEffect)
   const [evaluationsByStudent, setEvaluationsByStudent] = useState(() => {
     const map = {};
     (initialEvaluations || []).forEach(ev => {
@@ -311,39 +311,6 @@ export default function TechnicalExamEvaluatorCore({
         phaseNotes: existingPhaseNotes
       };
     });
-
-    // Fusión con caché local para prevenir cualquier pérdida visual al cambiar de pestaña o viñeta
-    if (typeof window !== 'undefined') {
-      try {
-        const rawCached = localStorage.getItem(localEvaluationsKey);
-        if (rawCached) {
-          const parsed = JSON.parse(rawCached);
-          if (typeof parsed === 'object' && parsed !== null) {
-            Object.entries(parsed).forEach(([sId, cEv]) => {
-              map[sId] = {
-                ...(map[sId] || {}),
-                ...cEv,
-                scores: {
-                  ...(map[sId]?.scores || {}),
-                  ...(cEv.scores || {})
-                },
-                techniqueAverages: {
-                  ...(map[sId]?.techniqueAverages || {}),
-                  ...(cEv.techniqueAverages || {})
-                },
-                phaseNotes: {
-                  ...(map[sId]?.phaseNotes || {}),
-                  ...(cEv.phaseNotes || {})
-                }
-              };
-            });
-          }
-        }
-      } catch (err) {
-        console.debug('Error al leer caché local de evaluaciones:', err);
-      }
-    }
-
     return map;
   });
 
@@ -413,39 +380,17 @@ export default function TechnicalExamEvaluatorCore({
   // Fase seleccionada en el modal de observaciones (Kihon, Kata, Kumite)
   const [obsModalPhase, setObsModalPhase] = useState('kihon');
 
-  // Helper para leer caché persistente sincrónicamente con validación estricta
-  const getCachedState = () => {
-    if (typeof window === 'undefined') return null;
-    try {
-      const raw = localStorage.getItem(localStorageKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (typeof parsed !== 'object' || parsed === null) return null;
-      return {
-        selectedBloqueIndex: typeof parsed.selectedBloqueIndex === 'number' && Number.isInteger(parsed.selectedBloqueIndex) ? parsed.selectedBloqueIndex : 0,
-        selectedPhase: ['kihon', 'kumite', 'kata'].includes(parsed.selectedPhase) ? parsed.selectedPhase : 'kihon',
-        selectedTechniqueIndex: typeof parsed.selectedTechniqueIndex === 'number' && Number.isInteger(parsed.selectedTechniqueIndex) ? parsed.selectedTechniqueIndex : 0,
-        lastUpdated: typeof parsed.lastUpdated === 'number' ? parsed.lastUpdated : null
-      };
-    } catch {
-      return null;
-    }
-  };
-
   // Filtro de día para convocatorias multi-día
   const [dayFilter, setDayFilter] = useState(() => {
     return initialDay === 2 ? 2 : 'all';
   });
 
-  // Bloque, fase y técnica activas inicializadas desde caché o día objetivo
+  // Bloque, fase y técnica activas con valores deterministas en SSR (se restauran tras hidratar en cliente)
+  const hasHydratedNavRef = useRef(false);
   const [selectedBloqueIndex, setSelectedBloqueIndex] = useState(() => {
-    const cached = getCachedState();
     if (initialDay === 2 && Array.isArray(bloques) && bloques.length > 0) {
       const firstD2 = bloques.findIndex(t => Number(t.day) === 2);
       if (firstD2 >= 0) return firstD2;
-    }
-    if (typeof cached?.selectedBloqueIndex === 'number' && bloques[cached.selectedBloqueIndex]) {
-      return cached.selectedBloqueIndex;
     }
     return 0;
   });
@@ -474,15 +419,9 @@ export default function TechnicalExamEvaluatorCore({
     }
   }, [liveSchedules, selectedBloqueIndex]);
 
-  const [selectedPhase, setSelectedPhase] = useState(() => {
-    const cached = getCachedState();
-    return cached?.selectedPhase || 'kihon';
-  });
+  const [selectedPhase, setSelectedPhase] = useState('kihon');
 
-  const [selectedTechniqueIndex, setSelectedTechniqueIndex] = useState(() => {
-    const cached = getCachedState();
-    return typeof cached?.selectedTechniqueIndex === 'number' ? cached.selectedTechniqueIndex : 0;
-  });
+  const [selectedTechniqueIndex, setSelectedTechniqueIndex] = useState(0);
 
   // Control manual independiente de técnica por karateca en caso de desajuste en tatami
   const [studentTechOverrides, setStudentTechOverrides] = useState({});
@@ -697,16 +636,69 @@ export default function TechnicalExamEvaluatorCore({
   const [outboxLastError, setOutboxLastError] = useState('');
   const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
   const outboxFlushTimerRef = useRef(null);
-  const [restoredToast, setRestoredToast] = useState(() => {
-    const cached = getCachedState();
-    return Boolean(cached && cached.lastUpdated);
-  });
+  const [restoredToast, setRestoredToast] = useState(false);
   const [bloqueToast, setBloqueToast] = useState(null);
   const [syncConfirmedToast, setSyncConfirmedToast] = useState(null);
-  const [isOnline, setIsOnline] = useState(() => (typeof window !== 'undefined' ? navigator.onLine : true));
+  const [isOnline, setIsOnline] = useState(true);
   const [lastConfirmedSyncTime, setLastConfirmedSyncTime] = useState(null);
   const [phaseSyncError, setPhaseSyncError] = useState(null);
   const [phaseSyncSuccess, setPhaseSyncSuccess] = useState(false);
+
+  // Hidratación post-montaje en cliente (evita 100% errores de hydration mismatch en Next.js)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
+
+    try {
+      const rawNav = localStorage.getItem(localStorageKey);
+      if (rawNav) {
+        const parsed = JSON.parse(rawNav);
+        if (parsed && typeof parsed === 'object') {
+          if (initialDay !== 2 && typeof parsed.selectedBloqueIndex === 'number' && Number.isInteger(parsed.selectedBloqueIndex) && parsed.selectedBloqueIndex >= 0) {
+            setSelectedBloqueIndex(parsed.selectedBloqueIndex);
+          }
+          if (['kihon', 'kumite', 'kata'].includes(parsed.selectedPhase)) {
+            setSelectedPhase(parsed.selectedPhase);
+          }
+          if (typeof parsed.selectedTechniqueIndex === 'number' && Number.isInteger(parsed.selectedTechniqueIndex) && parsed.selectedTechniqueIndex >= 0) {
+            setSelectedTechniqueIndex(parsed.selectedTechniqueIndex);
+          }
+          if (typeof parsed.lastUpdated === 'number') {
+            setRestoredToast(true);
+          }
+        }
+      }
+    } catch {
+      // Silencioso si localStorage no está disponible
+    }
+
+    try {
+      const rawEvals = localStorage.getItem(localEvaluationsKey);
+      if (rawEvals) {
+        const parsedEvals = JSON.parse(rawEvals);
+        if (parsedEvals && typeof parsedEvals === 'object') {
+          setEvaluationsByStudent(prev => {
+            const merged = { ...prev };
+            Object.entries(parsedEvals).forEach(([sId, cEv]) => {
+              merged[sId] = {
+                ...(merged[sId] || {}),
+                ...cEv,
+                scores: { ...(merged[sId]?.scores || {}), ...(cEv.scores || {}) },
+                techniqueAverages: { ...(merged[sId]?.techniqueAverages || {}), ...(cEv.techniqueAverages || {}) },
+                phaseNotes: { ...(merged[sId]?.phaseNotes || {}), ...(cEv.phaseNotes || {}) }
+              };
+            });
+            latestEvaluationsRef.current = merged;
+            return merged;
+          });
+        }
+      }
+    } catch {
+      // Silencioso
+    }
+
+    hasHydratedNavRef.current = true;
+  }, [localStorageKey, localEvaluationsKey, initialDay]);
 
   const effectiveCallIdForOutbox = useMemo(
     () => String(callId || call?._id || call?.id || 'default').trim(),
@@ -740,8 +732,6 @@ export default function TechnicalExamEvaluatorCore({
         callId: effectiveCallIdForOutbox,
         evaluatorEmail,
         evaluatorName: evaluator?.name || 'Sensei Sinodal',
-        batchSaveFn: saveEvaluatorBlockBatchGrades,
-        singleSaveFn: null,
         timeoutMs
       });
 
@@ -1255,8 +1245,9 @@ export default function TechnicalExamEvaluatorCore({
     return selectedTechniqueIndex >= maxTechs;
   }, [beltGroups, selectedTechniqueIndex]);
 
-  // Guardar estado de navegación en localStorage
+  // Guardar estado de navegación en localStorage (solo después de hidratar el estado previo del cliente)
   useEffect(() => {
+    if (!hasHydratedNavRef.current) return;
     try {
       localStorage.setItem(localStorageKey, JSON.stringify({
         selectedBloqueIndex,
@@ -2178,14 +2169,18 @@ export default function TechnicalExamEvaluatorCore({
         return;
       }
 
-      // 2. Vaciar TODA la cola Dexie hacia MongoDB en una sola transacción HTTP atómica (bulkWrite)
-      const res = await runOutboxSync({ timeoutMs: 25000 });
+      // 2. Vaciar TODA la cola Dexie hacia MongoDB vía endpoint REST dedicado (sin cola FIFO de Server Actions)
+      let res = await runOutboxSync({ timeoutMs: 20000 });
+      if (res?.success && (res?.pendingCount || 0) > 0) {
+        // Drenar una pasada adicional si hubo cambios simultáneos durante el envío
+        res = await runOutboxSync({ timeoutMs: 20000 });
+      }
 
       if (!res?.success || (res?.pendingCount || 0) > 0) {
-        console.error('Fallo de sincronización Dexie -> MongoDB:', res?.error);
+        const errDetail = res?.error || `Aún quedan ${res?.pendingCount || 1} registro(s) pendientes de confirmar en MongoDB.`;
+        console.error('Fallo de sincronización Dexie -> MongoDB:', errDetail);
         setPhaseSyncError(
-          res?.error ||
-          `⚠️ PENDIENTES EN COLA (${res?.pendingCount || 1}): No pudieron confirmarse todas las notas en MongoDB. Tus notas están respaldadas en IndexedDB en esta tablet. Verifica la conexión y reintenta.`
+          `${errDetail} Tus notas están respaldadas en IndexedDB en esta tablet. Verifica la conexión y reintenta.`
         );
         setSaveStatus(res?.offline ? 'offline' : 'error');
         return;
