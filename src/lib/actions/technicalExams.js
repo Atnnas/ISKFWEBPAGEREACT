@@ -3840,6 +3840,11 @@ export async function getTribunalProgressForCall(params) {
       getCachedAllSyllabi()
     ]);
 
+    const dbStudentsMap = new Map();
+    dbStudents.forEach(st => {
+      dbStudentsMap.set(st._id.toString(), st);
+    });
+
     // Agregar cualquier otro evaluador que haya evaluado a los estudiantes en esta convocatoria
     allCallEvals.forEach(ev => {
       const cEmail = getCanonicalEvaluatorEmail(ev.evaluatorEmail, ev.evaluatorName);
@@ -4142,11 +4147,6 @@ export async function getTribunalProgressForCall(params) {
         certificateIssued: Boolean(c.certificateIssued),
         consolidatedAt: c.consolidatedAt ? c.consolidatedAt.toISOString() : null
       };
-    });
-
-    const dbStudentsMap = new Map();
-    dbStudents.forEach(st => {
-      dbStudentsMap.set(st._id.toString(), st);
     });
 
     const cleanCallSyllabusSnapshots = (call.syllabusSnapshots || []).map(s => ({
