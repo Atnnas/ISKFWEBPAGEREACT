@@ -404,8 +404,11 @@ function StudentMonitorDrawer({
         </button>
       </div>
 
-      {/* 1.5 BARRA DE PESTAÑAS DEL ESTUDIANTE: UNA PESTAÑA POR CADA SENSEI + PROMEDIO COLEGIADO */}
+      {/* 1.5 BARRA DE PESTAÑAS DEL ESTUDIANTE: UNA PESTAÑA POR CADA SENSEI CONVOCADO + TAB APARTE DE PROMEDIO COLEGIADO */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar bg-white p-1.5 rounded-xl border border-gray-200">
+        <span className="text-[10px] font-black uppercase tracking-wider text-gray-400 px-2 shrink-0 hidden sm:inline">
+          Tribunal Convocado:
+        </span>
         {evalItems.map(evItem => {
           const rec = evItem.evalRecord;
           const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
@@ -427,7 +430,7 @@ function StudentMonitorDrawer({
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 isSelected
                   ? 'bg-slate-900 text-white shadow-2xs font-black'
-                  : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 border border-transparent'
+                  : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 border border-gray-200/70'
               }`}
             >
               <span>🥋 {evItem.evaluator.name}</span>
@@ -444,10 +447,12 @@ function StudentMonitorDrawer({
           );
         })}
 
+        <div className="h-5 w-px bg-gray-200 mx-1 shrink-0 hidden sm:block" />
+
         <button
           type="button"
           onClick={() => setActiveDrawerTab('colegiado')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ml-auto ${
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ml-auto ${
             activeDrawerTab === 'colegiado'
               ? 'bg-[#2D2E83] text-white shadow-2xs'
               : 'bg-indigo-50/70 text-[#2D2E83] hover:bg-indigo-100 border border-indigo-200'

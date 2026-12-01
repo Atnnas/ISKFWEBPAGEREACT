@@ -3817,20 +3817,18 @@ export async function getTribunalProgressForCall(params) {
     const studentObjIds = uniqueStudentIds.map(id => new mongoose.Types.ObjectId(id));
     const callObjId = new mongoose.Types.ObjectId(call._id);
 
-    // 2. Ejecutar consultas en PARALELO para velocidad instantánea del monitor (0 latencia acumulada)
+    // 2. Ejecutar consultas en PARALELO estrictamente para ESTA convocatoria (sin contaminar con exámenes pasados)
     const [allCallEvals, consolidations, dbStudents, gradeConfigDoc, rawDbSyllabi] = await Promise.all([
       TechnicalExamEvaluation.find({
         $or: [
           { callId: callObjId },
-          { callId: cIdStr },
-          { dojoId: call.dojoId, studentId: { $in: studentObjIds } }
+          { callId: cIdStr }
         ]
       }).sort({ updatedAt: -1, createdAt: -1 }).lean(),
       TechnicalExamConsolidation.find({
         $or: [
           { callId: callObjId },
-          { callId: cIdStr },
-          { dojoId: call.dojoId, studentId: { $in: studentObjIds } }
+          { callId: cIdStr }
         ]
       }).sort({ updatedAt: -1, createdAt: -1 }).lean(),
       studentObjIds.length > 0
@@ -3845,19 +3843,7 @@ export async function getTribunalProgressForCall(params) {
       dbStudentsMap.set(st._id.toString(), st);
     });
 
-    // Agregar cualquier otro evaluador que haya evaluado a los estudiantes en esta convocatoria
-    allCallEvals.forEach(ev => {
-      const cEmail = getCanonicalEvaluatorEmail(ev.evaluatorEmail, ev.evaluatorName);
-      if (cEmail && !evaluatorsMap.has(cEmail)) {
-        evaluatorsMap.set(cEmail, {
-          name: getCanonicalEvaluatorName(cEmail, ev.evaluatorName),
-          email: cEmail,
-          role: 'Sinodal Activo',
-          token: generateToken(ev.evaluatorName)
-        });
-      }
-    });
-
+    // Mostrar EXCLUSIVAMENTE los Senseis convocados oficialmente en esta evaluación (call.evaluators)
     const configuredEvaluators = Array.from(evaluatorsMap.values());
 
     // 0. Mapeo estricto de técnicas del temario por fase para reflejar exactamente lo guardado sin adivinanzas
