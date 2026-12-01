@@ -3374,6 +3374,29 @@ export async function saveEvaluatorBlockBatchGrades({
         }
       }
 
+      // Fusión defensiva de phaseAverages y phaseScores para nunca perder fases previas (Kihon / Kata / Kumite)
+      const mergeNumericPhaseMap = (...sources) => {
+        const out = {};
+        for (const src of sources) {
+          if (!src || typeof src !== 'object') continue;
+          for (const [pk, pv] of Object.entries(src)) {
+            if (typeof pv === 'number' && Number.isFinite(pv) && pv > 0) {
+              out[pk] = Math.min(100, Math.max(0, Math.round(pv)));
+            }
+          }
+        }
+        return out;
+      };
+
+      const finalPhaseAverages = mergeNumericPhaseMap(existing?.phaseAverages, calculatedPhaseAverages, item.phaseAverages);
+      const finalPhaseScores = mergeNumericPhaseMap(existing?.phaseScores, calculatedPhaseScores, item.phaseScores);
+
+      const mergedEvaluatedPhases = [finalPhaseScores.kihon, finalPhaseScores.kata, finalPhaseScores.kumite]
+        .filter(v => typeof v === 'number' && v > 0);
+      if (mergedEvaluatedPhases.length > 0) {
+        calculatedPercentage = Math.round(mergedEvaluatedPhases.reduce((a, b) => a + b, 0) / mergedEvaluatedPhases.length);
+      }
+
       const minPassingScore = gConf ? getMinPassingScore(student.targetRank || student.currentRank, gConf) : 70;
       const resolvedFinalComments = typeof item.finalComments === 'string' && item.finalComments.trim()
         ? item.finalComments.trim().substring(0, 3000)
@@ -3392,9 +3415,9 @@ export async function saveEvaluatorBlockBatchGrades({
         techniqueAverages: mergedTechniqueAverages,
         observations: mergedObservations,
         phaseNotes: mergedPhaseNotes,
-        phaseAverages: (item.phaseAverages && Object.keys(item.phaseAverages).length > 0) ? item.phaseAverages : (calculatedPhaseAverages || existing?.phaseAverages || {}),
+        phaseAverages: finalPhaseAverages,
         phaseAdjustments: safePhaseAdjustments,
-        phaseScores: (item.phaseScores && Object.keys(item.phaseScores).length > 0) ? item.phaseScores : (calculatedPhaseScores || existing?.phaseScores || {}),
+        phaseScores: finalPhaseScores,
         percentage: Math.max(0, Math.min(100, Math.round(Number(calculatedPercentage) || 0))),
         pointsEarned: Math.max(0, Math.min(5000, Number(item.pointsEarned) || 0)),
         pointsPossible: Math.max(0, Math.min(5000, Number(item.pointsPossible) || 0)),
@@ -3551,7 +3574,7 @@ export async function saveEvaluatorBlockBatchGrades({
                   officialVerdict: isPassed ? 'Aprobado' : 'Reprobado',
                   isPassed,
                   consolidatedBy: existingCons?.consolidatedBy || 'Sincronización Automática de Tribunal',
-                  status: existingCons?.status || 'sincronizado',
+                  status: existingCons?.status || 'expuesto',
                   consolidatedAt: now
                 }
               },

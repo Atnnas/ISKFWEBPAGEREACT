@@ -109,6 +109,10 @@ const TechnicalExamEvaluationSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: {},
   },
+  phaseScores: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {},
+  },
   phaseAdjustments: {
     type: mongoose.Schema.Types.Mixed,
     default: {},
@@ -135,7 +139,10 @@ TechnicalExamEvaluationSchema.index({ callId: 1, evaluatorEmail: 1, studentId: 1
 TechnicalExamEvaluationSchema.index({ callId: 1, studentId: 1, updatedAt: -1 });
 
 if (mongoose.models && mongoose.models.TechnicalExamEvaluation) {
-  if (!mongoose.models.TechnicalExamEvaluation.schema?.paths?.callId) {
+  if (
+    !mongoose.models.TechnicalExamEvaluation.schema?.paths?.callId ||
+    !mongoose.models.TechnicalExamEvaluation.schema?.paths?.phaseScores
+  ) {
     delete mongoose.models.TechnicalExamEvaluation;
   }
 }

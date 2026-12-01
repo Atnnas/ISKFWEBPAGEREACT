@@ -106,6 +106,22 @@ const TechnicalExamConsolidationSchema = new mongoose.Schema({
     min: 0,
     max: 100,
   },
+  finalGrade: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 100,
+  },
+  officialVerdict: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  promotedRank: {
+    type: String,
+    default: '',
+    trim: true,
+  },
   isPassed: {
     type: Boolean,
     default: false,

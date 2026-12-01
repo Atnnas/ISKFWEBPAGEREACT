@@ -8,7 +8,6 @@ import {
   Check,
   Award,
   ExternalLink,
-  MessageCircle,
   Loader2,
   Layers,
   ChevronDown,
@@ -29,6 +28,11 @@ import {
   X
 } from 'lucide-react';
 import { saveConsolidatedVerdict, regenerateExamCallPin, batchConsolidateAndSaveAverages } from '../../lib/actions/technicalExams';
+import {
+  saveTribunalSnapshotToDexie,
+  getTribunalSnapshotFromDexie,
+  flushAllPendingOutboxForCall
+} from '../../lib/offline/tatamiOutboxDb';
 import { synthesizePhaseBulletsWithAI } from '../../lib/utils/martialAiSynthesizer';
 import { isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
@@ -400,44 +404,8 @@ function StudentMonitorDrawer({
         </button>
       </div>
 
-      {/* 1.5 BARRA DE PESTAÑAS DEL ESTUDIANTE: PROMEDIO COLEGIADO + TODOS LOS SENSEIS + CADA SENSEI INDIVIDUAL */}
+      {/* 1.5 BARRA DE PESTAÑAS DEL ESTUDIANTE: UNA PESTAÑA POR CADA SENSEI + PROMEDIO COLEGIADO */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar bg-white p-1.5 rounded-xl border border-gray-200">
-        <button
-          type="button"
-          onClick={() => setActiveDrawerTab('colegiado')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-            activeDrawerTab === 'colegiado'
-              ? 'bg-[#2D2E83] text-white shadow-2xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <span>🏛️ Promedio Colegiado</span>
-          {calculatedFinalScore !== null && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-              activeDrawerTab === 'colegiado'
-                ? 'bg-white/20 text-white'
-                : calculatedIsPassed
-                ? 'bg-emerald-100 text-emerald-800'
-                : 'bg-rose-100 text-rose-800'
-            }`}>
-              {calculatedFinalScore}%
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveDrawerTab('senseis_all')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-            activeDrawerTab === 'senseis_all'
-              ? 'bg-indigo-600 text-white shadow-2xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <MessageCircle className="w-3.5 h-3.5" />
-          <span>Comentarios y Notas del Tribunal ({evalItems.length})</span>
-        </button>
-
         {evalItems.map(evItem => {
           const rec = evItem.evalRecord;
           const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
@@ -475,145 +443,33 @@ function StudentMonitorDrawer({
             </button>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => setActiveDrawerTab('colegiado')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ml-auto ${
+            activeDrawerTab === 'colegiado'
+              ? 'bg-[#2D2E83] text-white shadow-2xs'
+              : 'bg-indigo-50/70 text-[#2D2E83] hover:bg-indigo-100 border border-indigo-200'
+          }`}
+        >
+          <span>🏛️ Promedio Colegiado</span>
+          {calculatedFinalScore !== null && (
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+              activeDrawerTab === 'colegiado'
+                ? 'bg-white/20 text-white'
+                : calculatedIsPassed
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-rose-100 text-rose-800'
+            }`}>
+              {calculatedFinalScore}%
+            </span>
+          )}
+        </button>
       </div>
 
-      {/* PESTAÑA: COMPARATIVA DE COMENTARIOS Y CALIFICACIONES DE TODOS LOS SENSEIS */}
-      {activeDrawerTab === 'senseis_all' && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {evalItems.map(evItem => {
-              const rec = evItem.evalRecord;
-              const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
-              const ka = getPhaseAvgFromEvalRecord(rec, 'kata');
-              const ku = getPhaseAvgFromEvalRecord(rec, 'kumite');
-              const sTotal = typeof rec?.percentage === 'number' && rec.percentage > 0
-                ? rec.percentage
-                : (() => {
-                    const avgs = [k, ka, ku].filter(v => typeof v === 'number');
-                    return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
-                  })();
-              const pNotes = rec?.phaseNotes || {};
-              const obsEntries = Object.entries(rec?.observations || {}).filter(([, tags]) => Array.isArray(tags) && tags.length > 0);
-              const syncedTime = rec?.evaluatedAt
-                ? new Date(rec.evaluatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-                : null;
-
-              return (
-                <div key={evItem.key} className="bg-white rounded-xl border border-gray-200 p-3.5 shadow-2xs space-y-3">
-                  <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
-                    <div>
-                      <div className="text-xs font-black text-gray-900 flex items-center gap-1.5">
-                        <span>🥋 {evItem.evaluator.name}</span>
-                        <span className="text-[10px] font-medium text-gray-400">({evItem.evaluator.role || 'Sinodal'})</span>
-                      </div>
-                      <div className="text-[10px] text-gray-500 font-mono mt-0.5">
-                        {syncedTime ? `Sincronizado en BD: ${syncedTime}` : 'Aún sin evaluación sincronizada en BD'}
-                      </div>
-                    </div>
-                    <span className={`px-2.5 py-1 rounded-lg font-mono font-black text-xs border ${
-                      sTotal === null
-                        ? 'bg-gray-100 text-gray-400 border-gray-200'
-                        : sTotal >= minPassingGrade
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-rose-50 text-rose-800 border-rose-200'
-                    }`}>
-                      {sTotal !== null ? `${sTotal}%` : 'Pendiente'}
-                    </span>
-                  </div>
-
-                  {/* Notas por Fase de este Sensei */}
-                  <div className="grid grid-cols-3 gap-2 text-center font-mono">
-                    <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200">
-                      <div className="text-[9px] font-sans font-black uppercase text-blue-700">Kihon</div>
-                      <div className="text-sm font-black text-blue-950">{k !== null ? `${k}%` : '—'}</div>
-                    </div>
-                    <div className="p-2 rounded-lg bg-purple-50/70 border border-purple-200">
-                      <div className="text-[9px] font-sans font-black uppercase text-purple-700">Kata</div>
-                      <div className="text-sm font-black text-purple-950">{ka !== null ? `${ka}%` : '—'}</div>
-                    </div>
-                    <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-200">
-                      <div className="text-[9px] font-sans font-black uppercase text-amber-700">Kumite</div>
-                      <div className="text-sm font-black text-amber-950">{ku !== null ? `${ku}%` : '—'}</div>
-                    </div>
-                  </div>
-
-                  {/* Comentarios Correctivos Emitidos por este Sensei */}
-                  <div className="space-y-1.5 text-[11px]">
-                    {[
-                      { label: 'Kihon', text: pNotes.kihon, color: 'border-blue-200 bg-blue-50/30 text-blue-900' },
-                      { label: 'Kata', text: pNotes.kata, color: 'border-purple-200 bg-purple-50/30 text-purple-900' },
-                      { label: 'Kumite', text: pNotes.kumite, color: 'border-amber-200 bg-amber-50/30 text-amber-900' },
-                      { label: 'Aspectos', text: pNotes.aspectos, color: 'border-slate-200 bg-slate-50 text-slate-800' },
-                      { label: 'Observación Final', text: rec?.finalComments || pNotes.promedio_final, color: 'border-indigo-200 bg-indigo-50/40 text-indigo-950' }
-                    ]
-                      .filter(c => typeof c.text === 'string' && c.text.trim().length > 0)
-                      .map((c, idx) => (
-                        <div key={idx} className={`p-2 rounded-lg border ${c.color}`}>
-                          <span className="font-black uppercase text-[9.5px] block mb-0.5">{c.label}:</span>
-                          <p className="whitespace-pre-line leading-snug text-gray-800">{c.text.trim()}</p>
-                        </div>
-                      ))}
-
-                    {obsEntries.length > 0 && (
-                      <div className="p-2 rounded-lg border border-gray-200 bg-gray-50/70">
-                        <span className="font-black uppercase text-[9.5px] text-gray-600 block mb-1">Etiquetas por Técnica:</span>
-                        <div className="flex flex-wrap gap-1">
-                          {obsEntries.flatMap(([tKey, tags]) =>
-                            tags.map((tag, tIdx) => (
-                              <span key={`${tKey}-${tIdx}`} className="px-2 py-0.5 rounded bg-white border border-gray-200 text-[10px] font-semibold text-gray-700">
-                                {tag}
-                              </span>
-                            ))
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {!pNotes.kihon && !pNotes.kata && !pNotes.kumite && !pNotes.aspectos && !rec?.finalComments && !pNotes.promedio_final && obsEntries.length === 0 && (
-                      <div className="p-2.5 rounded-lg bg-gray-50 border border-dashed border-gray-200 text-gray-400 italic text-center">
-                        {rec?.notes?.trim()
-                          ? <p className="not-italic text-left text-gray-700 whitespace-pre-line">{rec.notes.trim()}</p>
-                          : 'Este Sensei no registró comentarios escritos adicionales para este aspirante.'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Resumen rápido del Promedio Colegiado debajo de la comparativa */}
-          <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black text-[#2D2E83]">🏛️ Promedio Colegiado Resultante:</span>
-              <span className="font-mono text-xs text-blue-900 font-bold">K: {finalKihon !== null ? `${finalKihon}%` : '—'}</span>
-              <span className="text-gray-300">•</span>
-              <span className="font-mono text-xs text-purple-900 font-bold">Ka: {finalKata !== null ? `${finalKata}%` : '—'}</span>
-              <span className="text-gray-300">•</span>
-              <span className="font-mono text-xs text-amber-900 font-bold">Ku: {finalKumite !== null ? `${finalKumite}%` : '—'}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              {calculatedFinalScore !== null && (
-                <span className={`px-2.5 py-1 rounded-lg font-mono text-xs font-black ${
-                  calculatedIsPassed ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-                }`}>
-                  Final: {calculatedFinalScore}% ({calculatedIsPassed ? 'Aprobado' : 'Reprobado'})
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveDrawerTab('colegiado')}
-                className="px-3 py-1 rounded-lg bg-white hover:bg-indigo-100 text-[#2D2E83] border border-indigo-300 text-xs font-black cursor-pointer"
-              >
-                Ir a Promedio Colegiado →
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* PESTAÑA INDIVIDUAL DE UN SENSEI ESPECÍFICO */}
-      {activeDrawerTab !== 'colegiado' && activeDrawerTab !== 'senseis_all' && (() => {
+      {/* PESTAÑA INDIVIDUAL DE UN SENSEI DEL TRIBUNAL (NOTAS POR FASE Y COMENTARIOS POR FASE) */}
+      {activeDrawerTab !== 'colegiado' && (() => {
         const selectedEv = evalItems.find(e => e.key === activeDrawerTab);
         if (!selectedEv) return null;
         const rec = selectedEv.evalRecord;
@@ -1157,13 +1013,15 @@ export default function TribunalProgressMonitor({
   currentEvaluatorEmail = null,
   currentEvaluatorToken = null,
   onEditTribunal = null,
-  gradeConfig: propGradeConfig = null
+  gradeConfig: propGradeConfig = null,
+  initialProgressData = null
 }) {
   const callId = call?._id || call?.id;
-  const initialCache = callId ? TRIBUNAL_CLIENT_CACHE.get(String(callId)) : null;
+  const initialCache = initialProgressData || (callId ? TRIBUNAL_CLIENT_CACHE.get(String(callId)) : null);
   const [isLoading, setIsLoading] = useState(!initialCache);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [progressData, setProgressData] = useState(initialCache);
+  const [dexiePendingLocalCount, setDexiePendingLocalCount] = useState(0);
   const gradeConfig = propGradeConfig || progressData?.gradeConfig || null;
   const [copiedToken, setCopiedToken] = useState(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
@@ -1353,7 +1211,14 @@ export default function TribunalProgressMonitor({
     const timer = setTimeout(() => controller.abort(), 12000);
 
     try {
-      // Alimentación directa desde MongoDB vía endpoint REST dedicado sin caché HTTP ni cola FIFO
+      // 1. Integración Dexie en el Monitor: si en este dispositivo quedaron notas pendientes en IndexedDB,
+      //    subirlas primero automáticamente a MongoDB antes de consultar el estado del tribunal
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        const flushRes = await flushAllPendingOutboxForCall(callId).catch(() => ({ flushedCount: 0, remainingCount: 0 }));
+        setDexiePendingLocalCount(flushRes?.remainingCount || 0);
+      }
+
+      // 2. Alimentación directa desde MongoDB vía endpoint REST dedicado sin caché HTTP ni cola FIFO
       const response = await fetch(
         `/api/examinations/technical/tribunal-progress?callId=${encodeURIComponent(callId)}&t=${Date.now()}`,
         {
@@ -1365,6 +1230,8 @@ export default function TribunalProgressMonitor({
       );
       const res = await response.json().catch(() => null);
       if (res && res.success) {
+        // Persistir snapshot fresco en Dexie IndexedDB para carga instantánea y resiliencia offline
+        saveTribunalSnapshotToDexie(callId, res).catch(() => null);
         // Detectar en tiempo real cuando algún Sensei sincroniza una fase (Kihon / Kata / Kumite) o completa el 100% en MongoDB
         const nextList = res.progressByEvaluator || [];
         const prevMap = prevSenseiSyncStateRef.current;
@@ -1429,6 +1296,11 @@ export default function TribunalProgressMonitor({
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.error('Error al actualizar progreso del tribunal:', err);
+        // Respaldo automático desde Dexie si la red falló
+        const cachedDexie = await getTribunalSnapshotFromDexie(callId).catch(() => null);
+        if (cachedDexie) {
+          setProgressData(prev => prev || cachedDexie);
+        }
       }
     } finally {
       clearTimeout(timer);
@@ -1685,6 +1557,17 @@ export default function TribunalProgressMonitor({
           </div>
 
           <div className="flex items-center gap-2">
+            {dexiePendingLocalCount > 0 && (
+              <button
+                type="button"
+                onClick={() => fetchProgress(false)}
+                className="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                title="Hay calificaciones locales en Dexie en este dispositivo pendientes de subir a MongoDB. Clic para sincronizar ahora."
+              >
+                <Database className="w-3.5 h-3.5 text-amber-700" />
+                <span>Subir {dexiePendingLocalCount} de Dexie</span>
+              </button>
+            )}
             {lastRefreshedAt && (
               <span className="text-[11px] text-gray-400 font-mono hidden sm:inline">
                 {lastRefreshedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}

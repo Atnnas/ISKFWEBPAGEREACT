@@ -1,6 +1,6 @@
 import { auth } from "../../../../../../auth";
 import { redirect } from "next/navigation";
-import { getTechnicalExamCallDetails } from "../../../../../../lib/actions/technicalExams";
+import { getTechnicalExamCallDetails, getTribunalProgressForCall } from "../../../../../../lib/actions/technicalExams";
 import { getExamGradeConfig } from "../../../../../../lib/actions/gradeConfig";
 import TribunalProgressMonitor from "../../../../../../components/admin/TribunalProgressMonitor";
 
@@ -26,9 +26,10 @@ export default async function TechnicalExamMonitorPage({ params }) {
     redirect('/admin/examinations/technical');
   }
 
-  const [detailsRes, gradeRes] = await Promise.all([
+  const [detailsRes, gradeRes, initialProgressRes] = await Promise.all([
     getTechnicalExamCallDetails(callId),
-    getExamGradeConfig()
+    getExamGradeConfig(),
+    getTribunalProgressForCall({ callId, forceRefresh: true }).catch(() => null)
   ]);
 
   if (!detailsRes?.success || !detailsRes?.call) {
@@ -43,6 +44,7 @@ export default async function TechnicalExamMonitorPage({ params }) {
         call={call}
         students={students}
         gradeConfig={gradeRes?.config || null}
+        initialProgressData={initialProgressRes?.success ? initialProgressRes : null}
       />
     </div>
   );

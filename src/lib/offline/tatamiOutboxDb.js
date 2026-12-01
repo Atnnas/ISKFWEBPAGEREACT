@@ -13,6 +13,10 @@ function getTatamiDb() {
     db.version(1).stores({
       gradeOutbox: 'key, callId, evaluatorEmail, studentId, [callId+evaluatorEmail], status, updatedAt'
     });
+    db.version(2).stores({
+      gradeOutbox: 'key, callId, evaluatorEmail, studentId, [callId+evaluatorEmail], status, updatedAt',
+      tribunalSnapshots: 'callId, updatedAt'
+    });
     dbInstance = db;
   }
   return dbInstance;
@@ -550,3 +554,82 @@ export async function downloadOutboxBackupJson({ callId, evaluatorEmail, callTit
   URL.revokeObjectURL(url);
   return true;
 }
+
+/**
+ * Guarda en Dexie IndexedDB el último snapshot completo del Monitor del Tribunal
+ * para carga instantánea y resiliencia ante cortes de Wi-Fi.
+ */
+export async function saveTribunalSnapshotToDexie(callId, progressData) {
+  const db = getTatamiDb();
+  if (!db || !callId || !progressData) return false;
+  try {
+    await db.tribunalSnapshots.put({
+      callId: String(callId).trim(),
+      data: progressData,
+      updatedAt: Date.now()
+    });
+    return true;
+  } catch (err) {
+    console.debug('Error guardando snapshot de tribunal en Dexie:', err);
+    return false;
+  }
+}
+
+/**
+ * Recupera desde Dexie IndexedDB el último snapshot guardado del Monitor del Tribunal.
+ */
+export async function getTribunalSnapshotFromDexie(callId) {
+  const db = getTatamiDb();
+  if (!db || !callId) return null;
+  try {
+    const row = await db.tribunalSnapshots.get(String(callId).trim());
+    return row?.data || null;
+  } catch (err) {
+    console.debug('Error leyendo snapshot de tribunal en Dexie:', err);
+    return null;
+  }
+}
+
+/**
+ * Busca todas las calificaciones pendientes en Dexie (de cualquier Sensei en este dispositivo)
+ * para una convocatoria y las sincroniza hacia MongoDB vía el endpoint REST dedicado.
+ */
+export async function flushAllPendingOutboxForCall(callId) {
+  const db = getTatamiDb();
+  if (!db || !callId) return { flushedCount: 0, remainingCount: 0 };
+  const safeCallId = String(callId).trim();
+
+  try {
+    const allForCall = await db.gradeOutbox
+      .where('callId')
+      .equals(safeCallId)
+      .toArray();
+
+    const pending = allForCall.filter(r => r.localVersion > (r.syncedVersion || 0));
+    if (pending.length === 0) {
+      return { flushedCount: 0, remainingCount: 0 };
+    }
+
+    const emails = [...new Set(pending.map(r => r.evaluatorEmail).filter(Boolean))];
+    let flushedCount = 0;
+    let remainingCount = 0;
+
+    for (const email of emails) {
+      const sample = pending.find(r => r.evaluatorEmail === email);
+      const res = await flushTatamiOutbox({
+        callId: safeCallId,
+        evaluatorEmail: email,
+        evaluatorName: sample?.evaluatorName || 'Sensei Sinodal',
+        timeoutMs: 20000
+      });
+      flushedCount += res?.syncedCount || 0;
+      remainingCount += res?.pendingCount || 0;
+    }
+
+    return { flushedCount, remainingCount };
+  } catch (err) {
+    console.debug('Error vaciando cola Dexie desde el Monitor:', err);
+    return { flushedCount: 0, remainingCount: 0 };
+  }
+}
+
