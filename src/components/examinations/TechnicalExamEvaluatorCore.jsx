@@ -31,9 +31,19 @@ import {
   Maximize2,
   Minimize2,
   Zap,
-  Filter
+  Filter,
+  Download,
+  Database
 } from 'lucide-react';
 import { saveEvaluatorAtomicGrade, saveEvaluatorBlockBatchGrades, getCallSchedulesLatest, getEvaluatorGradesForCall, getTribunalProgressForCall } from '../../lib/actions/technicalExams';
+import {
+  enqueueGradeUpdate,
+  enqueueBatchGradeUpdates,
+  getOutboxRecordsForCall,
+  getOutboxSummary,
+  flushTatamiOutbox,
+  downloadOutboxBackupJson
+} from '../../lib/offline/tatamiOutboxDb';
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
 import { getMinPassingScore } from '../../lib/utils/gradeConfigHelper';
 import { updateStudent } from '../../lib/actions/students';
@@ -677,8 +687,12 @@ export default function TechnicalExamEvaluatorCore({
     return calculateAge(editStudentForm.birthDate);
   }, [editStudentForm.birthDate]);
 
-  // Estados de conexión y autoguardado
+  // Estados de conexión, autoguardado y Cola Outbox Dexie (IndexedDB)
   const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'offline' | 'error'
+  const [outboxPendingCount, setOutboxPendingCount] = useState(0);
+  const [outboxLastError, setOutboxLastError] = useState('');
+  const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
+  const outboxFlushTimerRef = useRef(null);
   const [restoredToast, setRestoredToast] = useState(() => {
     const cached = getCachedState();
     return Boolean(cached && cached.lastUpdated);
@@ -688,6 +702,155 @@ export default function TechnicalExamEvaluatorCore({
   const [lastConfirmedSyncTime, setLastConfirmedSyncTime] = useState(null);
   const [phaseSyncError, setPhaseSyncError] = useState(null);
   const [phaseSyncSuccess, setPhaseSyncSuccess] = useState(false);
+
+  const effectiveCallIdForOutbox = useMemo(
+    () => String(callId || call?._id || call?.id || 'default').trim(),
+    [callId, call?._id, call?.id]
+  );
+
+  // Motor central de vaciado de cola Dexie -> MongoDB en un único lote atómico
+  const runOutboxSync = useCallback(async ({ timeoutMs = 12000 } = {}) => {
+    if (typeof window !== 'undefined' && !navigator.onLine) {
+      setIsOnline(false);
+      setSaveStatus('offline');
+      const summary = await getOutboxSummary({
+        callId: effectiveCallIdForOutbox,
+        evaluatorEmail
+      });
+      setOutboxPendingCount(summary.pendingCount);
+      return {
+        success: false,
+        offline: true,
+        pendingCount: summary.pendingCount,
+        error: 'Sin conexión a internet en el dispositivo.'
+      };
+    }
+
+    setIsFlushingOutbox(true);
+    setSaveStatus('saving');
+
+    try {
+      const res = await flushTatamiOutbox({
+        callId: effectiveCallIdForOutbox,
+        evaluatorEmail,
+        evaluatorName: evaluator?.name || 'Sensei Sinodal',
+        batchSaveFn: saveEvaluatorBlockBatchGrades,
+        singleSaveFn: saveEvaluatorAtomicGrade,
+        timeoutMs
+      });
+
+      setOutboxPendingCount(res.pendingCount || 0);
+
+      if (res.authRequired) {
+        setSaveStatus('error');
+        setOutboxLastError(res.error || 'Sesión o PIN expirado.');
+        if (typeof window !== 'undefined') {
+          window.location.reload();
+        }
+        return res;
+      }
+
+      if (res.success) {
+        setIsOnline(true);
+        setOutboxLastError('');
+        if (res.lastSyncedAt || res.syncedCount > 0) {
+          setLastConfirmedSyncTime(res.lastSyncedAt || new Date());
+        }
+        if ((res.pendingCount || 0) > 0) {
+          // El Sensei tocó otra estrella mientras viajaba el lote -> programar nueva pasada inmediata
+          setSaveStatus('saving');
+          if (outboxFlushTimerRef.current) clearTimeout(outboxFlushTimerRef.current);
+          outboxFlushTimerRef.current = setTimeout(() => {
+            runOutboxSync({ timeoutMs });
+          }, 500);
+        } else {
+          setSaveStatus('saved');
+        }
+      } else {
+        const isOff = typeof window !== 'undefined' && !navigator.onLine;
+        setIsOnline(!isOff);
+        setSaveStatus(isOff ? 'offline' : 'error');
+        setOutboxLastError(res.error || 'Error al sincronizar con MongoDB.');
+      }
+
+      return res;
+    } catch (err) {
+      const isOff = typeof window !== 'undefined' && !navigator.onLine;
+      setIsOnline(!isOff);
+      setSaveStatus(isOff ? 'offline' : 'error');
+      const msg = err?.message || 'Error inesperado sincronizando cola IndexedDB.';
+      setOutboxLastError(msg);
+      const summary = await getOutboxSummary({ callId: effectiveCallIdForOutbox, evaluatorEmail }).catch(() => ({ pendingCount: 1 }));
+      setOutboxPendingCount(summary.pendingCount);
+      return { success: false, pendingCount: summary.pendingCount, error: msg };
+    } finally {
+      setIsFlushingOutbox(false);
+    }
+  }, [effectiveCallIdForOutbox, evaluatorEmail, evaluator?.name]);
+
+  // Hidratación inicial desde Dexie IndexedDB (recupera notas locales tras recarga/corte de red) y auto-flush si hay pendientes
+  useEffect(() => {
+    let isMounted = true;
+    const hydrateFromDexie = async () => {
+      try {
+        const records = await getOutboxRecordsForCall({
+          callId: effectiveCallIdForOutbox,
+          evaluatorEmail
+        });
+        if (!isMounted || !Array.isArray(records) || records.length === 0) return;
+
+        const pending = records.filter(r => r.localVersion > (r.syncedVersion || 0));
+        setOutboxPendingCount(pending.length);
+
+        setEvaluationsByStudent(prev => {
+          const merged = { ...prev };
+          records.forEach(rec => {
+            const sId = String(rec.studentId || '').trim();
+            if (!sId || !rec.payload) return;
+            const prevEv = merged[sId] || {};
+            // Si el registro local tiene cambios no sincronizados, prevalece sobre la versión de BD
+            const localWins = rec.localVersion > (rec.syncedVersion || 0);
+            merged[sId] = localWins
+              ? {
+                  ...prevEv,
+                  ...rec.payload,
+                  scores: { ...(prevEv.scores || {}), ...(rec.payload.scores || {}) },
+                  techniqueAverages: { ...(prevEv.techniqueAverages || {}), ...(rec.payload.techniqueAverages || {}) },
+                  observations: { ...(prevEv.observations || {}), ...(rec.payload.observations || {}) },
+                  phaseNotes: { ...(prevEv.phaseNotes || {}), ...(rec.payload.phaseNotes || {}) },
+                  phaseAverages: { ...(prevEv.phaseAverages || {}), ...(rec.payload.phaseAverages || {}) },
+                  phaseAdjustments: { ...(prevEv.phaseAdjustments || {}), ...(rec.payload.phaseAdjustments || {}) },
+                  phaseScores: { ...(prevEv.phaseScores || {}), ...(rec.payload.phaseScores || {}) }
+                }
+              : {
+                  ...rec.payload,
+                  ...prevEv,
+                  scores: { ...(rec.payload.scores || {}), ...(prevEv.scores || {}) },
+                  techniqueAverages: { ...(rec.payload.techniqueAverages || {}), ...(prevEv.techniqueAverages || {}) },
+                  observations: { ...(rec.payload.observations || {}), ...(prevEv.observations || {}) },
+                  phaseNotes: { ...(rec.payload.phaseNotes || {}), ...(prevEv.phaseNotes || {}) }
+                };
+          });
+          latestEvaluationsRef.current = merged;
+          return merged;
+        });
+
+        if (pending.length > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+          runOutboxSync();
+        }
+      } catch (err) {
+        console.debug('Error hidratando cola Dexie:', err);
+      }
+    };
+
+    hydrateFromDexie();
+    return () => {
+      isMounted = false;
+      if (outboxFlushTimerRef.current) {
+        clearTimeout(outboxFlushTimerRef.current);
+      }
+    };
+  }, [effectiveCallIdForOutbox, evaluatorEmail, runOutboxSync]);
 
   // Auto-ocultar notificación de restauración
   useEffect(() => {
@@ -705,59 +868,48 @@ export default function TechnicalExamEvaluatorCore({
     }
   }, [bloqueToast]);
 
-  // Detector de conectividad y sincronización automática al recuperar red
+  // Detector de conectividad + motor de reintento automático anti "lie-fi" (solo si hay pendientes en Dexie)
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      // Al recuperar conexión, sincronizar de inmediato todas las notas pendientes en memoria
-      const currentEvals = latestEvaluationsRef.current || {};
-      const studentIds = Object.keys(currentEvals);
-      if (studentIds.length > 0) {
-        setSaveStatus('saving');
-        Promise.all(studentIds.map(sId => {
-          const evalData = currentEvals[sId];
-          if (!evalData) return Promise.resolve();
-          const studentObj = liveStudents.find(s => String(s._id || s.id) === String(sId));
-          const stSyllabus = getStudentSyllabus(studentObj);
-          return saveEvaluatorAtomicGrade({
-            callId: String(callId || call?._id || call?.id || '').trim() || null,
-            studentId: sId,
-            evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
-            evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
-            syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
-            syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
-            scores: evalData.scores || {},
-            techniqueAverages: evalData.techniqueAverages || {},
-            observations: evalData.observations || {},
-            percentage: Number(evalData.percentage) || 0,
-            pointsEarned: Number(evalData.pointsEarned) || 0,
-            pointsPossible: Number(evalData.pointsPossible) || 0,
-            isPassed: Boolean(evalData.isPassed),
-            phaseNotes: evalData.phaseNotes || {},
-            phaseAverages: evalData.phaseAverages || {},
-            phaseAdjustments: evalData.phaseAdjustments || {},
-            phaseScores: evalData.phaseScores || {},
-            finalComments: evalData.finalComments || '',
-            notes: evalData.notes || ''
-          }).catch(e => console.debug('Error reintentando sincronización offline:', e));
-        })).finally(() => {
-          setSaveStatus('saved');
-        });
+      runOutboxSync();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setSaveStatus('offline');
+    };
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && outboxPendingCount > 0) {
+        runOutboxSync();
       }
     };
-    const handleOffline = () => setIsOnline(false);
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Si hay notas pendientes en Dexie, reintentar automáticamente cada 5 segundos
+    let retryInterval = null;
+    if (outboxPendingCount > 0) {
+      retryInterval = setInterval(() => {
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          runOutboxSync();
+        }
+      }, 5000);
+    }
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (retryInterval) clearInterval(retryInterval);
     };
-  }, [liveStudents, callId, call, evaluatorEmail, evaluator, getStudentSyllabus]);
+  }, [outboxPendingCount, runOutboxSync]);
 
-  // Advertencia de salida si hay calificaciones en proceso de guardado
+  // Advertencia de salida si hay calificaciones pendientes en Dexie sin subir a MongoDB
   useEffect(() => {
     const handleBeforeUnload = (e) => {
-      if (saveStatus === 'saving') {
+      if (saveStatus === 'saving' || outboxPendingCount > 0) {
         e.preventDefault();
         e.returnValue = 'Tienes notas pendientes de sincronizar con el servidor.';
         return e.returnValue;
@@ -765,7 +917,7 @@ export default function TechnicalExamEvaluatorCore({
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [saveStatus]);
+  }, [saveStatus, outboxPendingCount]);
 
   // Estudiantes de el bloque activa respetando fielmente el orden específico fijado por el admin
   const activeBloque = bloques[selectedBloqueIndex] || bloques[0] || null;
@@ -1165,72 +1317,36 @@ export default function TechnicalExamEvaluatorCore({
 
     if (saveTimeoutRefs.current[studentId]) {
       clearTimeout(saveTimeoutRefs.current[studentId]);
+      delete saveTimeoutRefs.current[studentId];
     }
 
-    const stSyllabus = getStudentSyllabus(studentObj || liveStudents.find(s => String(s._id || s.id) === String(studentId)));
+    const targetStudentObj = studentObj || liveStudents.find(s => String(s._id || s.id) === String(studentId));
+    const stSyllabus = getStudentSyllabus(targetStudentObj);
+    const latestStudentEval = latestEvaluationsRef.current[studentId] || newEvalData;
 
-    const executeSaveWithRetry = async (attempt = 1) => {
-      try {
-        const latestStudentEval = latestEvaluationsRef.current[studentId] || newEvalData;
-        const payloadCallId = String(callId || call?._id || call?.id || '').trim();
-        const payloadStudentId = String(studentId).trim();
-        const payloadEmail = String(evaluatorEmail || '').trim().toLowerCase();
-        const payloadSyllabusId = String(stSyllabus?._id || stSyllabus?.id || 'general').trim();
-
-        const res = await saveEvaluatorAtomicGrade({
-          callId: payloadCallId || null,
-          studentId: payloadStudentId,
-          evaluatorEmail: payloadEmail,
-          evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
-          syllabusId: payloadSyllabusId,
-          syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
-          scores: latestStudentEval.scores || {},
-          techniqueAverages: latestStudentEval.techniqueAverages || {},
-          observations: latestStudentEval.observations || {},
-          percentage: Number(latestStudentEval.percentage) || 0,
-          pointsEarned: Number(latestStudentEval.pointsEarned) || 0,
-          pointsPossible: Number(latestStudentEval.pointsPossible) || 0,
-          isPassed: Boolean(latestStudentEval.isPassed),
-          phaseNotes: latestStudentEval.phaseNotes || {},
-          phaseAverages: latestStudentEval.phaseAverages || {},
-          phaseAdjustments: latestStudentEval.phaseAdjustments || {},
-          phaseScores: latestStudentEval.phaseScores || {},
-          finalComments: latestStudentEval.finalComments || latestStudentEval.phaseNotes?.promedio_final || '',
-          notes: String(latestStudentEval.notes || '')
-        });
-
-        if (res.success) {
-          setSaveStatus('saved');
-          setLastConfirmedSyncTime(new Date());
-          setIsOnline(true);
-        } else if (res.code === 'PIN_REQUIRED' || res.code === 'UNAUTHENTICATED' || res.code === 'USER_INACTIVE') {
-          setSaveStatus('error');
-          if (typeof window !== 'undefined') {
-            window.location.reload();
-          }
-        } else if (attempt < 3) {
-          setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
-        } else {
-          console.warn('Advertencia al guardar nota atómica:', res.error);
-          setSaveStatus(typeof window !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
-          if (typeof window !== 'undefined' && !navigator.onLine) setIsOnline(false);
-        }
-      } catch (err) {
-        if (attempt < 3) {
-          setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
-        } else {
-          console.error('Error al persistir nota atómica:', err);
-          const isOff = typeof window !== 'undefined' && !navigator.onLine;
-          setSaveStatus(isOff ? 'offline' : 'error');
-          if (isOff) setIsOnline(false);
-        }
+    // 1. Persistencia transaccional inmediata en Dexie IndexedDB (0 bloqueo de UI, versión monotónica)
+    enqueueGradeUpdate({
+      callId: effectiveCallIdForOutbox,
+      evaluatorEmail,
+      evaluatorName: evaluator?.name || 'Sensei Sinodal',
+      studentId: String(studentId).trim(),
+      studentName: targetStudentObj?.name || '',
+      syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
+      syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
+      evalData: latestStudentEval
+    }).then((qRes) => {
+      if (qRes?.ok) {
+        setOutboxPendingCount(qRes.pendingCount);
       }
-    };
-
-    saveTimeoutRefs.current[studentId] = setTimeout(() => {
-      executeSaveWithRetry(1);
-    }, 300);
-  }, [evaluatorEmail, evaluator, getStudentSyllabus, liveStudents, callId, call?._id, call?.id, localEvaluationsKey]);
+      // 2. Vaciar la cola en lote debounced (450ms) para agrupar toques rápidos en una sola petición HTTP
+      if (outboxFlushTimerRef.current) {
+        clearTimeout(outboxFlushTimerRef.current);
+      }
+      outboxFlushTimerRef.current = setTimeout(() => {
+        runOutboxSync();
+      }, 450);
+    });
+  }, [evaluatorEmail, evaluator, getStudentSyllabus, liveStudents, effectiveCallIdForOutbox, localEvaluationsKey, runOutboxSync]);
 
   // Calificar un criterio específico para un karateca con estrellas (1 a 5)
   const handleRateStudentCriterion = (student, criterionKey, scoreVal) => {
@@ -1890,41 +2006,41 @@ export default function TechnicalExamEvaluatorCore({
       }
     });
 
-    // Sincronizar de inmediato en MongoDB para todos los karatecas en tatami
-    setSaveStatus('saving');
-    Promise.all(bloqueStudents.map(student => {
-      const sId = String(student._id || student.id);
-      const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId];
-      if (!evalData) return Promise.resolve();
-      const stSyllabus = getStudentSyllabus(student);
-      return saveEvaluatorAtomicGrade({
-        callId: String(callId || call?._id || call?.id || '').trim() || null,
-        studentId: sId,
-        evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
-        evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
-        syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
-        syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
-        scores: evalData.scores || {},
-        techniqueAverages: evalData.techniqueAverages || {},
-        observations: evalData.observations || {},
-        percentage: Number(evalData.percentage) || 0,
-        pointsEarned: Number(evalData.pointsEarned) || 0,
-        pointsPossible: Number(evalData.pointsPossible) || 0,
-        isPassed: Boolean(evalData.isPassed),
-        phaseNotes: evalData.phaseNotes || {},
-        phaseAverages: evalData.phaseAverages || {},
-        phaseAdjustments: evalData.phaseAdjustments || {},
-        phaseScores: evalData.phaseScores || {},
-        finalComments: evalData.finalComments || '',
-        notes: evalData.notes || ''
-      }).catch(e => console.debug('Error en guardado al paso siguiente:', e));
-    })).finally(() => {
-      setSaveStatus('saved');
-    });
+    // Encolar en Dexie IndexedDB y sincronizar en un solo lote atómico hacia MongoDB
+    if (outboxFlushTimerRef.current) {
+      clearTimeout(outboxFlushTimerRef.current);
+      outboxFlushTimerRef.current = null;
+    }
 
-    setTimeout(() => {
-      setSaveStatus(prev => prev === 'saving' ? 'saved' : prev);
-    }, 2000);
+    const stepItems = bloqueStudents
+      .map(student => {
+        const sId = String(student._id || student.id);
+        const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId];
+        if (!evalData) return null;
+        const stSyllabus = getStudentSyllabus(student);
+        return {
+          studentId: sId,
+          studentName: student.name || '',
+          syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
+          syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
+          evalData
+        };
+      })
+      .filter(Boolean);
+
+    if (stepItems.length > 0) {
+      enqueueBatchGradeUpdates({
+        callId: effectiveCallIdForOutbox,
+        evaluatorEmail,
+        evaluatorName: evaluator?.name || 'Sensei Sinodal',
+        items: stepItems
+      }).then((qRes) => {
+        if (qRes?.ok) setOutboxPendingCount(qRes.pendingCount);
+        runOutboxSync();
+      });
+    } else {
+      runOutboxSync();
+    }
 
     // 1. Si no es el último paso de la fase actual, avanzar al siguiente paso
     if (selectedTechniqueIndex < totalPhaseSteps - 1) {
@@ -1962,14 +2078,6 @@ export default function TechnicalExamEvaluatorCore({
     setPhaseSyncSuccess(false);
 
     // Verificación preliminar de conectividad en el navegador
-    if (typeof window !== 'undefined' && !navigator.onLine) {
-      setIsOnline(false);
-      setSaveStatus('offline');
-      setPhaseSyncError('⚠️ SIN CONEXIÓN AL SERVIDOR: Su dispositivo no tiene internet. Conéctese a Wi-Fi o active datos móviles para confirmar y enviar las calificaciones a la Base de Datos antes de continuar.');
-      setIsConfirmingPhase(false);
-      return;
-    }
-
     // Limpiar temporizadores locales de guardado diferido
     Object.keys(saveTimeoutRefs.current).forEach(sId => {
       if (saveTimeoutRefs.current[sId]) {
@@ -1977,12 +2085,17 @@ export default function TechnicalExamEvaluatorCore({
         delete saveTimeoutRefs.current[sId];
       }
     });
+    if (outboxFlushTimerRef.current) {
+      clearTimeout(outboxFlushTimerRef.current);
+      outboxFlushTimerRef.current = null;
+    }
 
     setSaveStatus('saving');
 
     try {
-      // 2. Preparar el payload del lote completo del bloque para guardado atómico en una sola llamada HTTP
-      const batchGrades = bloqueStudents.map((student) => {
+      // 1. Preparar y persistir primero en Dexie IndexedDB (transacción atómica local)
+      //    Esto garantiza que todos los ajustes de fase queden blindados aunque el Wi-Fi falle
+      const batchItems = bloqueStudents.map((student) => {
         const sId = String(student._id || student.id);
         const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
         const stSyllabus = getStudentSyllabus(student);
@@ -2003,47 +2116,60 @@ export default function TechnicalExamEvaluatorCore({
 
         return {
           studentId: sId,
+          studentName: student.name || '',
           syllabusId: String(stSyllabus?._id || stSyllabus?.id || 'general').trim(),
           syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
-          scores: evalData.scores || {},
-          techniqueAverages: evalData.techniqueAverages || {},
-          observations: evalData.observations || {},
-          percentage: Number(evalData.percentage) || phaseSum.finalScore,
-          pointsEarned: Number(evalData.pointsEarned) || 0,
-          pointsPossible: Number(evalData.pointsPossible) || 0,
-          isPassed: Boolean(evalData.isPassed !== undefined ? evalData.isPassed : (phaseSum.finalScore >= 70)),
-          phaseNotes: evalData.phaseNotes || {},
-          phaseAverages: mergedPhaseAverages,
-          phaseAdjustments: mergedPhaseAdjustments,
-          phaseScores: mergedPhaseScores,
-          finalComments: evalData.finalComments || '',
-          notes: evalData.notes || ''
+          evalData: {
+            ...evalData,
+            scores: evalData.scores || {},
+            techniqueAverages: evalData.techniqueAverages || {},
+            observations: evalData.observations || {},
+            percentage: Number(evalData.percentage) || phaseSum.finalScore,
+            pointsEarned: Number(evalData.pointsEarned) || 0,
+            pointsPossible: Number(evalData.pointsPossible) || 0,
+            isPassed: Boolean(evalData.isPassed !== undefined ? evalData.isPassed : (phaseSum.finalScore >= 70)),
+            phaseNotes: evalData.phaseNotes || {},
+            phaseAverages: mergedPhaseAverages,
+            phaseAdjustments: mergedPhaseAdjustments,
+            phaseScores: mergedPhaseScores,
+            finalComments: evalData.finalComments || '',
+            notes: evalData.notes || ''
+          }
         };
       });
 
-      // Timeout defensivo de 8 segundos para evitar que la interfaz se congele si la red falla
-      const batchPromise = saveEvaluatorBlockBatchGrades({
-        callId: String(callId || call?._id || call?.id || '').trim() || null,
-        evaluatorEmail: String(evaluatorEmail || '').trim().toLowerCase(),
-        evaluatorName: String(evaluator?.name || 'Sensei Sinodal'),
-        grades: batchGrades
+      const enqueueRes = await enqueueBatchGradeUpdates({
+        callId: effectiveCallIdForOutbox,
+        evaluatorEmail,
+        evaluatorName: evaluator?.name || 'Sensei Sinodal',
+        items: batchItems
       });
+      if (enqueueRes?.ok) {
+        setOutboxPendingCount(enqueueRes.pendingCount);
+      }
 
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('TIMEOUT: El servidor tardó más de 8s en responder.')), 8000)
-      );
-
-      const res = await Promise.race([batchPromise, timeoutPromise]);
-
-      if (!res?.success) {
-        console.error('Fallo de guardado en el servidor:', res?.error);
-        setPhaseSyncError(res?.error || '⚠️ ERROR EN EL SERVIDOR: No pudieron confirmarse las notas en la Base de Datos. Sus notas siguen protegidas en esta tablet. Verifique la conexión y reintente.');
-        setSaveStatus('error');
+      if (typeof window !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        setSaveStatus('offline');
+        setPhaseSyncError('⚠️ SIN CONEXIÓN AL SERVIDOR: Tus notas están 100% protegidas en la base local IndexedDB de esta tablet. Conéctate a Wi-Fi o datos móviles y presiona reintentar para subirlas a MongoDB antes de avanzar.');
         return;
       }
 
-      // Confirmación exitosa en servidor
-      setLastConfirmedSyncTime(new Date());
+      // 2. Vaciar TODA la cola Dexie hacia MongoDB en una sola transacción HTTP atómica
+      const res = await runOutboxSync({ timeoutMs: 12000 });
+
+      if (!res?.success || (res?.pendingCount || 0) > 0) {
+        console.error('Fallo de sincronización Dexie -> MongoDB:', res?.error);
+        setPhaseSyncError(
+          res?.error ||
+          `⚠️ PENDIENTES EN COLA (${res?.pendingCount || 1}): No pudieron confirmarse todas las notas en MongoDB. Tus notas están respaldadas en IndexedDB en esta tablet. Verifica la conexión y reintenta.`
+        );
+        setSaveStatus(res?.offline ? 'offline' : 'error');
+        return;
+      }
+
+      // Confirmación total (0 pendientes en Dexie, 100% en MongoDB)
+      setLastConfirmedSyncTime(res.lastSyncedAt || new Date());
       setSaveStatus('saved');
       setIsOnline(true);
       setPhaseSyncError(null);
@@ -2095,21 +2221,45 @@ export default function TechnicalExamEvaluatorCore({
 
   return (
     <div className="space-y-3 w-full pb-20 select-none">
-      {/* ALERTA CRÍTICA: SIN CONEXIÓN AL SERVIDOR */}
+      {/* ALERTA CRÍTICA: SIN CONEXIÓN AL SERVIDOR / COLA DEXIE PENDIENTE */}
       {(!isOnline || saveStatus === 'offline' || saveStatus === 'error') && (
-        <div className="bg-rose-600 border-2 border-rose-400 text-white p-3.5 sm:p-4 rounded-2xl flex items-center justify-between gap-3 shadow-2xl shadow-rose-950/60 animate-pulse sticky top-2 z-50">
+        <div className="bg-rose-600 border-2 border-rose-400 text-white p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xl shadow-rose-950/60 sticky top-2 z-50">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
               <WifiOff className="w-6 h-6 text-white" />
             </div>
             <div>
               <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
-                🔴 SIN CONEXIÓN AL SERVIDOR DE BASE DE DATOS
+                SIN CONEXIÓN AL SERVIDOR {outboxPendingCount > 0 ? `• ${outboxPendingCount} NOTA${outboxPendingCount > 1 ? 'S' : ''} EN COLA LOCAL` : ''}
               </h4>
               <p className="text-xs text-rose-100 font-semibold mt-0.5 leading-snug">
-                Atención Sensei: El dispositivo no tiene comunicación con el servidor. Sus notas están guardadas localmente en este dispositivo pero NO se han enviado a la Base de Datos. No podrá avanzar de bloque hasta restablecer la conexión.
+                Tus calificaciones están resguardadas en IndexedDB (Dexie) en esta tablet y se subirán automáticamente en cuanto regrese la señal. No podrás avanzar de fase hasta confirmar el envío en MongoDB.
               </p>
             </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => runOutboxSync()}
+              disabled={isFlushingOutbox}
+              className="px-3 py-2 rounded-xl bg-white text-rose-700 hover:bg-rose-50 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isFlushingOutbox ? 'animate-spin' : ''}`} />
+              <span>Reintentar Ahora</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadOutboxBackupJson({
+                callId: effectiveCallIdForOutbox,
+                evaluatorEmail,
+                callTitle: call?.title || 'Examen_Tecnico_ISKF'
+              })}
+              className="px-3 py-2 rounded-xl bg-rose-900/70 hover:bg-rose-900 border border-rose-300/40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              title="Descargar copia local de seguridad en JSON"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Respaldo JSON</span>
+            </button>
           </div>
         </div>
       )}
@@ -2981,24 +3131,43 @@ export default function TechnicalExamEvaluatorCore({
             )}
             <div className="flex items-center gap-1.5 shrink-0">
               {(!isOnline || saveStatus === 'offline') ? (
-                <span className="text-xs font-black text-white flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-600 shadow-md animate-pulse" title="Sin conexión al servidor">
+                <button
+                  type="button"
+                  onClick={() => runOutboxSync()}
+                  className="text-xs font-black text-white flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 shadow-md animate-pulse cursor-pointer"
+                  title="Sin conexión al servidor. Notas resguardadas en IndexedDB local. Clic para reintentar."
+                >
                   <WifiOff className="w-3.5 h-3.5" />
-                  <span>🔴 SIN CONEXIÓN</span>
-                </span>
-              ) : saveStatus === 'saving' ? (
+                  <span>
+                    OFFLINE{outboxPendingCount > 0 ? ` (${outboxPendingCount} en tablet)` : ''}
+                  </span>
+                </button>
+              ) : (isFlushingOutbox || saveStatus === 'saving') ? (
                 <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400/20 border border-amber-400/30">
                   <RotateCcw className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                  <span>Enviando a BD...</span>
+                  <span>
+                    Sincronizando{outboxPendingCount > 0 ? ` (${outboxPendingCount})` : '...'}
+                  </span>
                 </span>
-              ) : saveStatus === 'error' ? (
-                <span className="text-xs font-black text-rose-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-950/80 border border-rose-500/40">
-                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Error BD</span>
-                </span>
+              ) : (saveStatus === 'error' || outboxPendingCount > 0) ? (
+                <button
+                  type="button"
+                  onClick={() => runOutboxSync()}
+                  className="text-xs font-black text-amber-200 hover:text-white flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-950/90 hover:bg-rose-900 border border-rose-500/50 cursor-pointer transition-colors"
+                  title={outboxLastError || 'Hay calificaciones pendientes en IndexedDB local. Clic para subir ahora.'}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                  <span>
+                    {outboxPendingCount > 0 ? `${outboxPendingCount} pendiente${outboxPendingCount > 1 ? 's' : ''} • Reintentar` : 'Reintentar BD'}
+                  </span>
+                </button>
               ) : (
-                <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30" title="Conexión activa con el servidor ISKF">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span>En Línea</span>
+                <span
+                  className="text-xs font-bold text-emerald-300 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30"
+                  title="Cola IndexedDB (Dexie) vacía: 100% de tus calificaciones están confirmadas en MongoDB"
+                >
+                  <Database className="w-3 h-3 text-emerald-400" />
+                  <span>Nube 100%</span>
                   {lastConfirmedSyncTime && (
                     <span className="text-[10px] text-emerald-400/70 font-mono hidden sm:inline">
                       ({lastConfirmedSyncTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})
@@ -3431,16 +3600,31 @@ export default function TechnicalExamEvaluatorCore({
 
             {/* AVISOS DE CONFIRMACIÓN O BLOQUEO POR RED */}
             {phaseSyncError && (
-              <div className="mx-5 sm:mx-6 my-3 p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-900 flex items-start gap-3 shadow-lg animate-bounce">
-                <WifiOff className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="font-black text-sm text-rose-800">
-                    BLOQUEO PREVENTIVO: SIN CONFIRMACIÓN DEL SERVIDOR
-                  </p>
-                  <p className="text-xs text-rose-700 leading-relaxed font-semibold">
-                    {phaseSyncError}
-                  </p>
+              <div className="mx-5 sm:mx-6 my-3 p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-start gap-3">
+                  <WifiOff className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-black text-sm text-rose-800">
+                      BLOQUEO PREVENTIVO: SIN CONFIRMACIÓN EN MONGODB
+                    </p>
+                    <p className="text-xs text-rose-700 leading-relaxed font-semibold">
+                      {phaseSyncError}
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => downloadOutboxBackupJson({
+                    callId: effectiveCallIdForOutbox,
+                    evaluatorEmail,
+                    callTitle: call?.title || 'Examen_Tecnico_ISKF'
+                  })}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs"
+                  title="Descargar respaldo JSON de contingencia desde IndexedDB local"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Respaldo JSON</span>
+                </button>
               </div>
             )}
 
