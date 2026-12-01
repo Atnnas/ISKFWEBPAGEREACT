@@ -698,6 +698,7 @@ export default function TechnicalExamEvaluatorCore({
     return Boolean(cached && cached.lastUpdated);
   });
   const [bloqueToast, setBloqueToast] = useState(null);
+  const [syncConfirmedToast, setSyncConfirmedToast] = useState(null);
   const [isOnline, setIsOnline] = useState(() => (typeof window !== 'undefined' ? navigator.onLine : true));
   const [lastConfirmedSyncTime, setLastConfirmedSyncTime] = useState(null);
   const [phaseSyncError, setPhaseSyncError] = useState(null);
@@ -765,6 +766,13 @@ export default function TechnicalExamEvaluatorCore({
           }, 500);
         } else {
           setSaveStatus('saved');
+          if ((res.syncedCount || 0) > 0) {
+            const syncNow = res.lastSyncedAt || new Date();
+            setSyncConfirmedToast({
+              title: `100% Sincronizado con Base de Datos (${syncNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`,
+              desc: `${res.syncedCount} calificación${res.syncedCount > 1 ? 'es confirmadas' : ' confirmada'} en MongoDB y reflejada${res.syncedCount > 1 ? 's' : ''} en vivo en el Monitor del Tribunal.`
+            });
+          }
         }
       } else {
         const isOff = typeof window !== 'undefined' && !navigator.onLine;
@@ -867,6 +875,14 @@ export default function TechnicalExamEvaluatorCore({
       return () => clearTimeout(t);
     }
   }, [bloqueToast]);
+
+  // Auto-ocultar alerta de confirmación de sincronización con MongoDB
+  useEffect(() => {
+    if (syncConfirmedToast) {
+      const t = setTimeout(() => setSyncConfirmedToast(null), 4200);
+      return () => clearTimeout(t);
+    }
+  }, [syncConfirmedToast]);
 
   // Detector de conectividad + motor de reintento automático anti "lie-fi" (solo si hay pendientes en Dexie)
   useEffect(() => {
@@ -2263,6 +2279,29 @@ export default function TechnicalExamEvaluatorCore({
           </div>
         </div>
       )}
+      {/* ALERTA EN VIVO: SINCRONIZACIÓN 100% CONFIRMADA EN MONGODB */}
+      {syncConfirmedToast && isOnline && outboxPendingCount === 0 && (
+        <div className="bg-emerald-950/95 border-2 border-emerald-400 text-emerald-100 px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-xs shadow-xl shadow-emerald-950/50 sticky top-2 z-40 animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+            </div>
+            <div>
+              <div className="font-black text-white">{syncConfirmedToast.title}</div>
+              <div className="text-[11px] text-emerald-200/90 font-medium">{syncConfirmedToast.desc}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncConfirmedToast(null)}
+            className="p-1 text-emerald-300 hover:text-white rounded-lg hover:bg-emerald-900/60 cursor-pointer shrink-0"
+            title="Cerrar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* 1. NOTIFICACIÓN DE PROGRESO RESTAURADO */}
       {restoredToast && (
         <div className="bg-emerald-950/80 border border-emerald-500/50 text-emerald-200 px-3.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-bold animate-in fade-in duration-150">

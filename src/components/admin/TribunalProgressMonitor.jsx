@@ -20,9 +20,15 @@ import {
   Plus,
   RotateCcw,
   EyeOff,
-  KeyRound
+  KeyRound,
+  CheckCircle2,
+  Database,
+  AlertTriangle,
+  Clock,
+  Save,
+  X
 } from 'lucide-react';
-import { getTribunalProgressForCall, saveConsolidatedVerdict, regenerateExamCallPin } from '../../lib/actions/technicalExams';
+import { getTribunalProgressForCall, saveConsolidatedVerdict, regenerateExamCallPin, batchConsolidateAndSaveAverages } from '../../lib/actions/technicalExams';
 import { synthesizePhaseBulletsWithAI } from '../../lib/utils/martialAiSynthesizer';
 import { isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
@@ -978,6 +984,10 @@ export default function TribunalProgressMonitor({
   };
 
   const isFetchingRef = useRef(false);
+  const prevSenseiSyncStateRef = useRef(new Map());
+  const [liveSyncAlerts, setLiveSyncAlerts] = useState([]);
+  const [isBatchSavingAverages, setIsBatchSavingAverages] = useState(false);
+  const [batchSaveFeedback, setBatchSaveFeedback] = useState(null);
 
   const fetchProgress = useCallback(async (silent = false) => {
     if (!callId || isFetchingRef.current) return;
@@ -989,6 +999,40 @@ export default function TribunalProgressMonitor({
     try {
       const res = await getTribunalProgressForCall({ callId, forceRefresh: true });
       if (res && res.success) {
+        // Detectar en tiempo real cuando algún Sensei completa el 100% de sincronización en MongoDB
+        const nextList = res.progressByEvaluator || [];
+        const prevMap = prevSenseiSyncStateRef.current;
+        const isFirstLoad = prevMap.size === 0;
+        const newlySyncedNames = [];
+
+        nextList.forEach(item => {
+          const key = String(item.evaluator?.email || item.evaluator?.name || '').toLowerCase();
+          if (!key) return;
+          const prev = prevMap.get(key);
+          const nowFull = Boolean(item.isFullySynced);
+          if (!isFirstLoad && prev && !prev.isFullySynced && nowFull) {
+            newlySyncedNames.push(item.evaluator?.name || key);
+          }
+          prevMap.set(key, {
+            isFullySynced: nowFull,
+            evaluatedCount: item.evaluatedCount || 0,
+            allPhasesSyncedCount: item.allPhasesSyncedCount || 0
+          });
+        });
+
+        if (newlySyncedNames.length > 0) {
+          const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          setLiveSyncAlerts(prev => [
+            ...newlySyncedNames.map((name, idx) => ({
+              id: `${Date.now()}-${idx}`,
+              type: 'sensei_done',
+              title: `${name} sincronizó el 100% de sus notas en MongoDB (${timeStr})`,
+              desc: 'Todas las fases (Kihon, Kata y Kumite) quedaron grabadas en base de datos.'
+            })),
+            ...prev
+          ].slice(0, 4));
+        }
+
         TRIBUNAL_CLIENT_CACHE.set(String(callId), res);
         setProgressData(res);
         setLastRefreshedAt(new Date());
@@ -1001,6 +1045,63 @@ export default function TribunalProgressMonitor({
       isFetchingRef.current = false;
     }
   }, [callId]);
+
+  const handleBatchConsolidateAverages = async ({ studentIds = null, allowPartial = false } = {}) => {
+    if (!callId || isBatchSavingAverages) return;
+    setIsBatchSavingAverages(true);
+    setBatchSaveFeedback(null);
+
+    try {
+      const res = await batchConsolidateAndSaveAverages({
+        callId,
+        studentIds,
+        allowPartial
+      });
+
+      if (res?.code === 'INCOMPLETE_TRIBUNAL' && !allowPartial) {
+        const confirmPartial = window.confirm(
+          `${res.error}\n\n¿Deseas calcular y grabar igualmente los promedios parciales con las notas ya sincronizadas en MongoDB? (Podrás recalcular y regrabar cuando terminen todos los Senseis).`
+        );
+        if (confirmPartial) {
+          setIsBatchSavingAverages(false);
+          return handleBatchConsolidateAverages({ studentIds, allowPartial: true });
+        }
+        setBatchSaveFeedback({
+          type: 'warning',
+          title: 'Esperando sincronización completa del tribunal',
+          message: res.error
+        });
+        return;
+      }
+
+      if (res?.success) {
+        const verifiedTime = res.verifiedAt
+          ? new Date(res.verifiedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setBatchSaveFeedback({
+          type: 'success',
+          title: `Promedios Oficiales Grabados y Verificados en MongoDB (${verifiedTime})`,
+          message: `${res.savedCount} de ${res.totalStudents} resultados colegiados fueron calculados y guardados de forma permanente en la base de datos.`
+        });
+        await fetchProgress(true);
+      } else {
+        setBatchSaveFeedback({
+          type: 'error',
+          title: 'No se pudieron grabar los promedios',
+          message: res?.error || 'Error de conexión con la base de datos.'
+        });
+      }
+    } catch (err) {
+      console.error('Error grabando promedios en lote:', err);
+      setBatchSaveFeedback({
+        type: 'error',
+        title: 'Error de conexión',
+        message: 'No se pudo contactar al servidor para grabar los promedios.'
+      });
+    } finally {
+      setIsBatchSavingAverages(false);
+    }
+  };
 
   useEffect(() => {
     fetchProgress(false);
@@ -1247,6 +1348,225 @@ export default function TribunalProgressMonitor({
         )}
       </div>
 
+      {/* 1.5 PANEL DE SINCRONIZACIÓN EN VIVO POR SENSEI + ALERTAS + GRABADO OFICIAL DE PROMEDIOS */}
+      {rawEvaluatorsProgress.length > 0 && (() => {
+        const totalEvs = rawEvaluatorsProgress.length;
+        const syncedEvsCount = rawEvaluatorsProgress.filter(p => p.isFullySynced).length;
+        const allEvsSynced = totalEvs > 0 && syncedEvsCount === totalEvs;
+        const totalAsp = progressData?.tribunalSyncSummary?.totalAspirants || progressData?.totalAspirants || 0;
+        const savedConsCount = progressData?.tribunalSyncSummary?.savedConsolidationsCount
+          ?? Object.keys(progressData?.consolidationsByStudent || {}).length;
+        const allPersisted = totalAsp > 0 && savedConsCount >= totalAsp;
+
+        return (
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs space-y-3">
+            {/* Alertas en vivo cuando un Sensei completa el 100% */}
+            {liveSyncAlerts.length > 0 && (
+              <div className="space-y-1.5">
+                {liveSyncAlerts.map(alert => (
+                  <div
+                    key={alert.id}
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs animate-in fade-in slide-in-from-top-1 duration-200"
+                  >
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div>
+                        <span className="font-black">{alert.title}</span>
+                        <span className="text-emerald-800 ml-1.5 hidden sm:inline">— {alert.desc}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLiveSyncAlerts(prev => prev.filter(a => a.id !== alert.id))}
+                      className="p-0.5 text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                      title="Cerrar alerta"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Banner Global de Estado del Tribunal + Botón Oficial de Cálculo y Grabado */}
+            <div className={`rounded-xl border p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+              allEvsSynced
+                ? 'bg-emerald-50/90 border-emerald-300'
+                : 'bg-amber-50/70 border-amber-200'
+            }`}>
+              <div className="flex items-start gap-2.5">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                  allEvsSynced
+                    ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
+                    : 'bg-amber-100 border-amber-300 text-amber-700'
+                }`}>
+                  {allEvsSynced ? <CheckCircle2 className="w-5 h-5" /> : <Database className="w-5 h-5" />}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className={`text-xs sm:text-sm font-black ${allEvsSynced ? 'text-emerald-950' : 'text-amber-950'}`}>
+                      {allEvsSynced
+                        ? 'Tribunal 100% Sincronizado en Base de Datos'
+                        : `Sincronización en Progreso (${syncedEvsCount} de ${totalEvs} Senseis al 100% en BD)`}
+                    </h4>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono border ${
+                      allPersisted
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : 'bg-white text-gray-700 border-gray-300'
+                    }`}>
+                      {savedConsCount}/{totalAsp} promedios grabados en BD
+                    </span>
+                  </div>
+                  <p className={`text-xs mt-0.5 ${allEvsSynced ? 'text-emerald-800' : 'text-amber-800'}`}>
+                    {allEvsSynced
+                      ? 'Todas las calificaciones de cada Sensei están confirmadas en MongoDB. Presiona el botón para calcular y grabar oficialmente los promedios colegiados.'
+                      : 'Las notas aparecen abajo por cada Sensei conforme se graban en MongoDB. Cuando todos lleguen al 100%, calcula y graba los promedios oficiales.'}
+                  </p>
+                </div>
+              </div>
+
+              {!isSenseiSession && (
+                <button
+                  type="button"
+                  onClick={() => handleBatchConsolidateAverages({ allowPartial: false })}
+                  disabled={isBatchSavingAverages}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 ${
+                    allEvsSynced
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-[#2D2E83] hover:bg-[#222368] text-white'
+                  }`}
+                >
+                  {isBatchSavingAverages ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Calculando y Grabando en BD...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>
+                        {allEvsSynced
+                          ? 'Calcular y Grabar Promedios Oficiales en BD'
+                          : 'Calcular y Grabar Promedios en BD'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {/* Confirmación irrefutable del grabado oficial en MongoDB */}
+            {batchSaveFeedback && (
+              <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-start justify-between gap-2 ${
+                batchSaveFeedback.type === 'success'
+                  ? 'bg-emerald-600 text-white border-emerald-500 shadow-md'
+                  : batchSaveFeedback.type === 'warning'
+                  ? 'bg-amber-50 text-amber-950 border-amber-300'
+                  : 'bg-rose-50 text-rose-900 border-rose-300'
+              }`}>
+                <div className="flex items-start gap-2">
+                  {batchSaveFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <div className="font-black">{batchSaveFeedback.title}</div>
+                    <div className={`text-[11px] mt-0.5 ${batchSaveFeedback.type === 'success' ? 'text-emerald-100' : ''}`}>
+                      {batchSaveFeedback.message}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBatchSaveFeedback(null)}
+                  className="p-0.5 opacity-80 hover:opacity-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Tarjetas de Estado de Sincronización Directa por Cada Sensei */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5">
+              {rawEvaluatorsProgress.map((item, idx) => {
+                const total = item.totalToEvaluate || totalAsp || 0;
+                const evaluated = item.evaluatedCount || 0;
+                const allPhases = item.allPhasesSyncedCount || 0;
+                const pct = total > 0 ? Math.min(100, Math.round((allPhases / total) * 100)) : 0;
+                const isDone = Boolean(item.isFullySynced);
+                const hasStarted = evaluated > 0;
+                const lastTime = item.lastEvaluatedAt
+                  ? new Date(item.lastEvaluatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                  : null;
+
+                return (
+                  <div
+                    key={item.evaluator?.email || idx}
+                    className={`rounded-xl border p-3 space-y-2 transition-all ${
+                      isDone
+                        ? 'bg-emerald-50/70 border-emerald-300'
+                        : hasStarted
+                        ? 'bg-blue-50/40 border-blue-200'
+                        : 'bg-gray-50 border-gray-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-gray-900 truncate">
+                          🥋 {item.evaluator?.name}
+                        </div>
+                        <div className="text-[10px] text-gray-500 truncate">
+                          {item.evaluator?.role || 'Sinodal'}
+                        </div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase shrink-0 border ${
+                        isDone
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : hasStarted
+                          ? 'bg-blue-100 text-blue-800 border-blue-200'
+                          : 'bg-gray-100 text-gray-500 border-gray-200'
+                      }`}>
+                        {isDone ? '✓ 100% BD' : hasStarted ? `${pct}% BD` : 'Esperando'}
+                      </span>
+                    </div>
+
+                    <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isDone ? 'bg-emerald-500' : 'bg-[#2D2E83]'
+                        }`}
+                        style={{ width: `${Math.max(hasStarted ? 8 : 0, pct)}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] font-mono text-gray-600">
+                      <span>K:{item.kihonSyncedCount || 0}/{total}</span>
+                      <span>Ka:{item.kataSyncedCount || 0}/{total}</span>
+                      <span>Ku:{item.kumiteSyncedCount || 0}/{total}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] text-gray-500 pt-0.5 border-t border-gray-200/60">
+                      <span className="font-semibold">
+                        {allPhases}/{total} completos
+                      </span>
+                      {lastTime ? (
+                        <span className="inline-flex items-center gap-0.5 font-mono text-gray-500" title="Última nota recibida en MongoDB">
+                          <Clock className="w-2.5 h-2.5" />
+                          {lastTime}
+                        </span>
+                      ) : (
+                        <span className="text-gray-400">Sin datos</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 2. PESTAÑAS DE BLOQUES DE HORARIO */}
       <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-gray-100">
@@ -1340,9 +1660,26 @@ export default function TribunalProgressMonitor({
                         {bloque.startTime ? `(${bloque.startTime} - ${bloque.endTime})` : ''}
                       </span>
                     </div>
-                    <span className="text-[11px] font-bold text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-md">
-                      {bloqueStudentsList.length} karatecas
-                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {!isSenseiSession && bloqueStudentsList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleBatchConsolidateAverages({
+                            studentIds: bloqueStudentsList.map(s => String(s._id || s.id)),
+                            allowPartial: false
+                          })}
+                          disabled={isBatchSavingAverages}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-50"
+                          title="Calcular promedios colegiados y grabar este bloque en MongoDB"
+                        >
+                          {isBatchSavingAverages ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                          <span>Grabar Bloque en BD</span>
+                        </button>
+                      )}
+                      <span className="text-[11px] font-bold text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-md">
+                        {bloqueStudentsList.length} karatecas
+                      </span>
+                    </div>
                   </div>
 
                   {/* Tabla Minimalista del Bloque */}
@@ -1511,35 +1848,73 @@ export default function TribunalProgressMonitor({
 
                                   {/* Promedio Colegiado y Dictamen */}
                                   <td className="py-2.5 px-3 text-center font-bold font-mono">
-                                    {finalVal !== null ? (
-                                      <div className="inline-flex flex-col items-center gap-0.5">
-                                        <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${
-                                          isStPassed ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-rose-100 text-rose-900 border-rose-300'
-                                        }`}>
-                                          {finalVal}% {isStPassed ? '✓' : '✗'}
-                                        </span>
-                                        <div className="flex items-center gap-1 text-[9px] font-mono text-gray-500">
-                                          <span title="Kihon Colegiado" className={stKihonAvg !== null ? 'font-bold text-blue-700' : 'text-gray-300'}>
-                                            K:{stKihonAvg !== null ? `${stKihonAvg}%` : '—'}
+                                    {(() => {
+                                      const totalEvsForRow = evaluatorsProgress.length;
+                                      const ratedEvsForRow = evaluatorsProgress.filter(item => {
+                                        const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                        if (!rec) return false;
+                                        const k = getPhaseAvgFromEvalRecord(rec, 'kihon');
+                                        const ka = getPhaseAvgFromEvalRecord(rec, 'kata');
+                                        const ku = getPhaseAvgFromEvalRecord(rec, 'kumite');
+                                        return (typeof rec.percentage === 'number' && rec.percentage > 0) || k !== null || ka !== null || ku !== null;
+                                      }).length;
+                                      const isAllSenseisForStudent = totalEvsForRow > 0 && ratedEvsForRow >= totalEvsForRow;
+                                      const isPersistedInDb = Boolean(cons?.consolidatedAt || cons?.id);
+
+                                      if (finalVal === null) {
+                                        return <span className="text-gray-300 font-mono text-xs">—</span>;
+                                      }
+
+                                      return (
+                                        <div className="inline-flex flex-col items-center gap-0.5">
+                                          <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${
+                                            isStPassed ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-rose-100 text-rose-900 border-rose-300'
+                                          }`}>
+                                            {finalVal}% {isStPassed ? '✓' : '✗'}
                                           </span>
-                                          <span className="text-gray-300">•</span>
-                                          <span title="Kata Colegiado" className={stKataAvg !== null ? 'font-bold text-purple-700' : 'text-gray-300'}>
-                                            Ka:{stKataAvg !== null ? `${stKataAvg}%` : '—'}
-                                          </span>
-                                          <span className="text-gray-300">•</span>
-                                          <span title="Kumite Colegiado" className={stKumiteAvg !== null ? 'font-bold text-amber-700' : 'text-gray-300'}>
-                                            Ku:{stKumiteAvg !== null ? `${stKumiteAvg}%` : '—'}
-                                          </span>
+                                          <div className="flex items-center gap-1 text-[9px] font-mono text-gray-500">
+                                            <span title="Kihon Colegiado" className={stKihonAvg !== null ? 'font-bold text-blue-700' : 'text-gray-300'}>
+                                              K:{stKihonAvg !== null ? `${stKihonAvg}%` : '—'}
+                                            </span>
+                                            <span className="text-gray-300">•</span>
+                                            <span title="Kata Colegiado" className={stKataAvg !== null ? 'font-bold text-purple-700' : 'text-gray-300'}>
+                                              Ka:{stKataAvg !== null ? `${stKataAvg}%` : '—'}
+                                            </span>
+                                            <span className="text-gray-300">•</span>
+                                            <span title="Kumite Colegiado" className={stKumiteAvg !== null ? 'font-bold text-amber-700' : 'text-gray-300'}>
+                                              Ku:{stKumiteAvg !== null ? `${stKumiteAvg}%` : '—'}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1 flex-wrap justify-center mt-0.5">
+                                            <span
+                                              className={`text-[8.5px] font-sans font-bold px-1.5 py-0.2 rounded border ${
+                                                isAllSenseisForStudent
+                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                                              }`}
+                                              title={`${ratedEvsForRow} de ${totalEvsForRow} Senseis con nota en MongoDB`}
+                                            >
+                                              {isAllSenseisForStudent ? `${ratedEvsForRow}/${totalEvsForRow} Senseis ✓` : `Parcial ${ratedEvsForRow}/${totalEvsForRow}`}
+                                            </span>
+                                            <span
+                                              className={`text-[8.5px] font-sans font-black px-1.5 py-0.2 rounded border ${
+                                                isPersistedInDb
+                                                  ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                                  : 'bg-gray-100 text-gray-500 border-gray-200'
+                                              }`}
+                                              title={isPersistedInDb ? 'Promedio oficial grabado en MongoDB (TechnicalExamConsolidation)' : 'Aún no grabado como dictamen oficial en MongoDB'}
+                                            >
+                                              {isPersistedInDb ? '✓ Grabado BD' : 'Sin grabar'}
+                                            </span>
+                                          </div>
+                                          {cons?.martialAdjustment ? (
+                                            <span className="text-[8.5px] font-bold px-1 rounded bg-amber-100 text-amber-900 border border-amber-300 mt-0.5">
+                                              🥋 {cons.martialAdjustment > 0 ? `+${cons.martialAdjustment}%` : `${cons.martialAdjustment}%`}
+                                            </span>
+                                          ) : null}
                                         </div>
-                                        {cons?.martialAdjustment ? (
-                                          <span className="text-[8.5px] font-bold px-1 rounded bg-amber-100 text-amber-900 border border-amber-300 mt-0.5">
-                                            🥋 {cons.martialAdjustment > 0 ? `+${cons.martialAdjustment}%` : `${cons.martialAdjustment}%`}
-                                          </span>
-                                        ) : null}
-                                      </div>
-                                    ) : (
-                                      <span className="text-gray-300 font-mono text-xs">—</span>
-                                    )}
+                                      );
+                                    })()}
                                   </td>
                                 </tr>
 

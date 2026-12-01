@@ -3631,6 +3631,25 @@ export async function getTribunalProgressForCall(params) {
       const percentCompleted = totalToEvaluate > 0 ? Math.round((evaluatedCount / totalToEvaluate) * 100) : 0;
       const avgGrade = evaluatedCount > 0 ? Math.round(totalPercentage / evaluatedCount) : 0;
 
+      // Contadores exactos de sincronización confirmada en MongoDB por fase
+      let kihonSyncedCount = 0;
+      let kataSyncedCount = 0;
+      let kumiteSyncedCount = 0;
+      let allPhasesSyncedCount = 0;
+
+      Object.values(evaluationsByStudent).forEach(stEv => {
+        const ps = stEv?.phaseScores || {};
+        const hasK = typeof ps.kihon === 'number' && ps.kihon > 0;
+        const hasKa = typeof ps.kata === 'number' && ps.kata > 0;
+        const hasKu = typeof ps.kumite === 'number' && ps.kumite > 0;
+        if (hasK) kihonSyncedCount += 1;
+        if (hasKa) kataSyncedCount += 1;
+        if (hasKu) kumiteSyncedCount += 1;
+        if (hasK && hasKa && hasKu) allPhasesSyncedCount += 1;
+      });
+
+      const isFullySynced = totalToEvaluate > 0 && evaluatedCount >= totalToEvaluate && allPhasesSyncedCount >= totalToEvaluate;
+
       return {
         evaluator: ev,
         totalToEvaluate,
@@ -3643,6 +3662,11 @@ export async function getTribunalProgressForCall(params) {
         lastTechnique,
         lastEvaluatedAt,
         lastEvaluatedStudentName,
+        kihonSyncedCount,
+        kataSyncedCount,
+        kumiteSyncedCount,
+        allPhasesSyncedCount,
+        isFullySynced,
         evaluationsByStudent
       };
     });
@@ -3799,6 +3823,11 @@ export async function getTribunalProgressForCall(params) {
       }
     });
 
+    const totalEvaluatorsCount = progressByEvaluator.length;
+    const fullySyncedEvaluatorsCount = progressByEvaluator.filter(p => p.isFullySynced).length;
+    const allEvaluatorsSynced = totalEvaluatorsCount > 0 && fullySyncedEvaluatorsCount === totalEvaluatorsCount;
+    const savedConsolidationsCount = uniqueStudentIds.filter(stId => Boolean(consolidationsByStudent[stId])).length;
+
     const progressPayload = {
       success: true,
       callId: call._id.toString(),
@@ -3809,6 +3838,14 @@ export async function getTribunalProgressForCall(params) {
       dojoName,
       dojoLogo,
       totalAspirants: uniqueStudentIds.length,
+      tribunalSyncSummary: {
+        totalEvaluators: totalEvaluatorsCount,
+        fullySyncedEvaluators: fullySyncedEvaluatorsCount,
+        allEvaluatorsSynced,
+        savedConsolidationsCount,
+        totalAspirants: uniqueStudentIds.length,
+        allAveragesPersisted: uniqueStudentIds.length > 0 && savedConsolidationsCount >= uniqueStudentIds.length
+      },
       syllabusSummary: {
         kihonCount: expectedKihon,
         kataCount: expectedKata,
@@ -4102,6 +4139,216 @@ export async function getTechnicalExamCallDetails(callId) {
   } catch (error) {
     console.error('Error al obtener detalles de convocatoria técnica:', error);
     return { success: false, error: error.message || 'Error al obtener la convocatoria.' };
+  }
+}
+
+/**
+ * Calcular oficialmente y grabar en MongoDB (TechnicalExamConsolidation) los promedios colegiados
+ * de todos los alumnos (o de un bloque) a partir de las evaluaciones sincronizadas por cada Sensei.
+ */
+export async function batchConsolidateAndSaveAverages({
+  callId,
+  studentIds = null,
+  allowPartial = false
+}) {
+  try {
+    const authCheck = await getAuthenticatedActiveEvaluatorUser();
+    if (!authCheck.ok || (!authCheck.isAdmin && !authCheck.isEditor)) {
+      return { success: false, error: 'Solo administradores o editores pueden oficializar y grabar promedios finales.' };
+    }
+
+    if (!callId || !mongoose.Types.ObjectId.isValid(callId)) {
+      return { success: false, error: 'ID de convocatoria inválido.' };
+    }
+
+    await dbConnect();
+
+    const call = await TechnicalExamCall.findById(callId).lean();
+    if (!call) {
+      return { success: false, error: 'Convocatoria no encontrada.' };
+    }
+
+    // Leer progreso fresco directamente desde MongoDB (sin caché)
+    const progress = await getTribunalProgressForCall({ callId, forceRefresh: true });
+    if (!progress?.success) {
+      return { success: false, error: progress?.error || 'No se pudo consultar el estado del tribunal.' };
+    }
+
+    const evaluatorsList = progress.progressByEvaluator || [];
+    const aspirants = progress.aspirants || [];
+    const filterSet = Array.isArray(studentIds) && studentIds.length > 0
+      ? new Set(studentIds.map(id => String(id).trim()))
+      : null;
+
+    const targetAspirants = filterSet
+      ? aspirants.filter(a => filterSet.has(String(a.studentId).trim()))
+      : aspirants;
+
+    if (targetAspirants.length === 0) {
+      return { success: false, error: 'No hay aspirantes seleccionados para calcular y grabar promedios.' };
+    }
+
+    // Verificar si faltan Senseis por sincronizar para el conjunto objetivo
+    const missingEvaluators = [];
+    evaluatorsList.forEach(evItem => {
+      const missingForThisSensei = targetAspirants.filter(asp => {
+        const rec = evItem.evaluationsByStudent?.[String(asp.studentId).trim()];
+        if (!rec) return true;
+        const ps = rec.phaseScores || {};
+        return !((typeof ps.kihon === 'number' && ps.kihon > 0) || (typeof ps.kata === 'number' && ps.kata > 0) || (typeof ps.kumite === 'number' && ps.kumite > 0) || (typeof rec.percentage === 'number' && rec.percentage > 0));
+      }).length;
+      if (missingForThisSensei > 0) {
+        missingEvaluators.push({
+          name: evItem.evaluator?.name || 'Sinodal',
+          missingCount: missingForThisSensei
+        });
+      }
+    });
+
+    if (!allowPartial && missingEvaluators.length > 0) {
+      return {
+        success: false,
+        code: 'INCOMPLETE_TRIBUNAL',
+        missingEvaluators,
+        error: `Aún faltan calificaciones sincronizadas en BD de: ${missingEvaluators.map(m => `${m.name} (${m.missingCount} falt.)`).join(', ')}.`
+      };
+    }
+
+    const gradeConfigDoc = progress.gradeConfig || (await ExamGradeConfig.findOne().lean());
+    const callObjId = new mongoose.Types.ObjectId(call._id);
+    const dojoObjId = new mongoose.Types.ObjectId(call.dojoId);
+    const now = new Date();
+    let savedCount = 0;
+    let skippedCount = 0;
+
+    for (const asp of targetAspirants) {
+      const sId = String(asp.studentId).trim();
+      if (!mongoose.Types.ObjectId.isValid(sId)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const studentObjId = new mongoose.Types.ObjectId(sId);
+      const evalItems = [];
+      const kihonVals = [];
+      const kataVals = [];
+      const kumiteVals = [];
+      const percentageVals = [];
+
+      evaluatorsList.forEach(evItem => {
+        const rec = evItem.evaluationsByStudent?.[sId];
+        if (!rec) return;
+        const ps = rec.phaseScores || {};
+        const pa = rec.phaseAverages || {};
+        const k = typeof ps.kihon === 'number' && ps.kihon > 0 ? ps.kihon : (typeof pa.kihon === 'number' && pa.kihon > 0 ? pa.kihon : null);
+        const ka = typeof ps.kata === 'number' && ps.kata > 0 ? ps.kata : (typeof pa.kata === 'number' && pa.kata > 0 ? pa.kata : null);
+        const ku = typeof ps.kumite === 'number' && ps.kumite > 0 ? ps.kumite : (typeof pa.kumite === 'number' && pa.kumite > 0 ? pa.kumite : null);
+        const pct = typeof rec.percentage === 'number' && rec.percentage > 0 ? rec.percentage : null;
+
+        if (k !== null) kihonVals.push(k);
+        if (ka !== null) kataVals.push(ka);
+        if (ku !== null) kumiteVals.push(ku);
+        if (pct !== null) percentageVals.push(pct);
+
+        if (k !== null || ka !== null || ku !== null || pct !== null) {
+          evalItems.push({
+            evaluatorName: evItem.evaluator?.name || 'Sinodal',
+            evaluatorEmail: evItem.evaluator?.email || '',
+            percentage: pct || 0,
+            phaseScores: { kihon: k, kata: ka, kumite: ku }
+          });
+        }
+      });
+
+      if (evalItems.length === 0) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const avgKihon = kihonVals.length > 0 ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : null;
+      const avgKata = kataVals.length > 0 ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : null;
+      const avgKumite = kumiteVals.length > 0 ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null;
+
+      const activePhaseVals = [avgKihon, avgKata, avgKumite].filter(v => typeof v === 'number' && v > 0);
+      const baseTechnical = activePhaseVals.length > 0
+        ? Math.round(activePhaseVals.reduce((a, b) => a + b, 0) / activePhaseVals.length)
+        : (percentageVals.length > 0 ? Math.round(percentageVals.reduce((a, b) => a + b, 0) / percentageVals.length) : 0);
+
+      // Conservar ajustes manuales y observaciones correctivas previas si ya existía consolidación
+      const existingCons = await TechnicalExamConsolidation.findOne({
+        studentId: studentObjId,
+        $or: [
+          { callId: callObjId },
+          ...(asp.syllabusId ? [{ syllabusId: String(asp.syllabusId) }] : [])
+        ]
+      }).lean();
+
+      const existingAdjustment = Number(existingCons?.martialAdjustment || 0);
+      const finalGrade = Math.min(100, Math.max(0, Math.round(baseTechnical + existingAdjustment)));
+      const targetRankStr = existingCons?.promotedRank || asp.targetRank || asp.currentRank || '9° Kyu (Cinta Amarilla)';
+      const minPassingScore = getMinPassingScore(targetRankStr, gradeConfigDoc);
+      const isPassed = finalGrade >= minPassingScore;
+
+      const phaseScoresObj = {};
+      if (avgKihon !== null) phaseScoresObj.kihon = avgKihon;
+      if (avgKata !== null) phaseScoresObj.kata = avgKata;
+      if (avgKumite !== null) phaseScoresObj.kumite = avgKumite;
+
+      const updateQuery = existingCons?._id
+        ? { _id: existingCons._id }
+        : { callId: callObjId, studentId: studentObjId };
+
+      await TechnicalExamConsolidation.findOneAndUpdate(
+        updateQuery,
+        {
+          $set: {
+            callId: callObjId,
+            studentId: studentObjId,
+            studentName: asp.studentName || 'Estudiante',
+            studentRank: asp.currentRank || '10° Kyu (Cinta Blanca)',
+            targetRank: targetRankStr,
+            promotedRank: targetRankStr,
+            dojoId: dojoObjId,
+            dojoName: call.dojoName || '',
+            syllabusId: asp.syllabusId ? String(asp.syllabusId) : (existingCons?.syllabusId || ''),
+            syllabusName: asp.syllabusName || existingCons?.syllabusName || 'Temario Oficial ISKF',
+            evaluators: evalItems,
+            evaluatorCount: evalItems.length,
+            phaseScores: phaseScoresObj,
+            technicalPercentage: baseTechnical,
+            martialAdjustment: existingAdjustment,
+            martialAdjustmentReason: existingCons?.martialAdjustmentReason || '',
+            finalComments: existingCons?.finalComments || '',
+            overallPercentage: finalGrade,
+            finalGrade,
+            officialVerdict: isPassed ? 'Aprobado' : 'Reprobado',
+            isPassed,
+            consolidatedBy: authCheck.user.name || 'Comisión Técnica ISKF',
+            status: 'oficializado',
+            consolidatedAt: now
+          }
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+
+      savedCount += 1;
+    }
+
+    MEMORY_CACHE.tribunalProgress.delete(String(callId));
+    revalidatePath('/admin/examinations/technical');
+    revalidatePath(`/admin/examinations/technical/${callId}/monitor`);
+
+    return {
+      success: true,
+      savedCount,
+      skippedCount,
+      totalStudents: targetAspirants.length,
+      verifiedAt: now.toISOString(),
+      message: `Se calcularon y grabaron oficialmente ${savedCount} promedio${savedCount === 1 ? '' : 's'} colegiado${savedCount === 1 ? '' : 's'} en MongoDB.`
+    };
+  } catch (error) {
+    console.error('Error en batchConsolidateAndSaveAverages:', error);
+    return { success: false, error: error.message || 'Error al calcular y grabar promedios oficiales en BD.' };
   }
 }
 
