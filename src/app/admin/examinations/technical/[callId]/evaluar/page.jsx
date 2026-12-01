@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getTechnicalExamCallDetails } from "../../../../../../lib/actions/technicalExams";
 import { getExamSyllabi } from "../../../../../../lib/actions/syllabi";
 import { getExamGradeConfig } from "../../../../../../lib/actions/gradeConfig";
-import TechnicalExamEvaluatorCore from "../../../../../../components/examinations/TechnicalExamEvaluatorCore";
+import ConvokedSenseiSelectorGate from "../../../../../../components/examinations/ConvokedSenseiSelectorGate";
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -37,13 +37,7 @@ export default async function TechnicalExamEvaluarPage({ params }) {
     redirect('/admin/examinations/technical');
   }
 
-  const { call, students } = detailsRes;
-
-  const adminEvaluator = {
-    name: session.user.name || 'Sensei Sinodal',
-    email: session.user.email,
-    role: 'Tribunal Examinador'
-  };
+  const { call, students, pinVerifiedForSession = false, currentUser } = detailsRes;
 
   const effectiveSyllabi = (call.status === 'cerrado' && Array.isArray(call.syllabusSnapshots) && call.syllabusSnapshots.length > 0)
     ? call.syllabusSnapshots
@@ -51,13 +45,19 @@ export default async function TechnicalExamEvaluarPage({ params }) {
 
   return (
     <div className="w-full">
-      <TechnicalExamEvaluatorCore
+      <ConvokedSenseiSelectorGate
         call={call}
-        evaluator={adminEvaluator}
         students={students}
         syllabi={effectiveSyllabi}
-        isAdmin={true}
+        currentUser={currentUser || {
+          name: session.user.name || 'Sensei Sinodal',
+          email: session.user.email,
+          role: session.user.role
+        }}
+        isAdmin={session.user.role === 'admin'}
         gradeConfig={gradeRes?.config || null}
+        initialPinVerified={Boolean(pinVerifiedForSession)}
+        autoEnterSelected={false}
       />
     </div>
   );

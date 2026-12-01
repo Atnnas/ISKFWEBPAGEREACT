@@ -33,7 +33,8 @@ import {
   Zap,
   Filter,
   Download,
-  Database
+  Database,
+  ArrowRightLeft
 } from 'lucide-react';
 import { getCallSchedulesLatest, getEvaluatorGradesForCall } from '../../lib/actions/technicalExams';
 import {
@@ -100,7 +101,9 @@ export default function TechnicalExamEvaluatorCore({
   initialEvaluations = [],
   isAdmin = false,
   gradeConfig: propGradeConfig = null,
-  initialDay = 1
+  initialDay = 1,
+  onChangeEvaluator = null,
+  onPinRequired = null
 }) {
   const [gradeConfig, setGradeConfig] = useState(() => propGradeConfig || null);
 
@@ -752,7 +755,11 @@ export default function TechnicalExamEvaluatorCore({
       if (res.authRequired) {
         setSaveStatus('error');
         setOutboxLastError(res.error || 'Sesión o PIN expirado.');
-        if (typeof window !== 'undefined') {
+        if (res.code === 'PIN_REQUIRED' && typeof onPinRequired === 'function') {
+          onPinRequired(res.error);
+        } else if (res.code === 'EVALUATOR_NOT_CONVOKED' && typeof onChangeEvaluator === 'function') {
+          onChangeEvaluator();
+        } else if (typeof window !== 'undefined') {
           window.location.reload();
         }
         return res;
@@ -832,7 +839,7 @@ export default function TechnicalExamEvaluatorCore({
       isBusySyncingRef.current = false;
       setIsFlushingOutbox(false);
     }
-  }, [effectiveCallIdForOutbox, evaluatorEmail, evaluator?.name]);
+  }, [effectiveCallIdForOutbox, evaluatorEmail, evaluator?.name, onPinRequired, onChangeEvaluator]);
 
   // Hidratación inicial desde Dexie IndexedDB (recupera notas locales tras recarga/corte de red) y auto-flush si hay pendientes
   useEffect(() => {
@@ -2972,6 +2979,22 @@ export default function TechnicalExamEvaluatorCore({
               <span className="font-black text-white truncate max-w-[150px] sm:max-w-[220px]">
                 {evaluator?.name || 'Sinodal'}
               </span>
+              {typeof onChangeEvaluator === 'function' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (outboxPendingCount > 0 && isOnline && !isFlushingOutbox) {
+                      await runOutboxSync({ timeoutMs: 8000 });
+                    }
+                    onChangeEvaluator();
+                  }}
+                  className="ml-1 px-2 py-0.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/30 text-amber-300 border border-amber-400/40 text-[10px] font-black transition-all cursor-pointer flex items-center gap-1 shrink-0"
+                  title="Cambiar el Sensei convocado en nombre del cual estás registrando notas"
+                >
+                  <ArrowRightLeft className="w-3 h-3" />
+                  <span className="hidden sm:inline">Cambiar</span>
+                </button>
+              )}
               {isUserAdmin && (
                 <button
                   type="button"

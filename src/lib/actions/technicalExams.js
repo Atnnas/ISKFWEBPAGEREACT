@@ -2377,6 +2377,113 @@ export async function regenerateExamCallPin({ callId }) {
 }
 
 /**
+ * Resuelve si un correo solicitado coincide estrictamente con alguno de los Senseis
+ * convocados oficialmente en una convocatoria (call.evaluators), devolviendo su identidad canónica.
+ */
+function findConvokedEvaluator(callRecord, requestedEmail) {
+  const evaluators = Array.isArray(callRecord?.evaluators) ? callRecord.evaluators : [];
+  const normReq = String(requestedEmail || '').trim().toLowerCase();
+  if (!normReq || evaluators.length === 0) return null;
+
+  const reqCanonical = getCanonicalEvaluatorEmail(normReq, '');
+
+  for (const ev of evaluators) {
+    const evRaw = String(ev?.email || '').trim().toLowerCase();
+    const evCanonical = getCanonicalEvaluatorEmail(evRaw, ev?.name);
+    if (
+      (evRaw && evRaw === normReq) ||
+      (evCanonical && (evCanonical === normReq || evCanonical === reqCanonical))
+    ) {
+      return {
+        email: evCanonical || evRaw,
+        rawEmail: evRaw || evCanonical,
+        name: getCanonicalEvaluatorName(evCanonical || evRaw, ev?.name),
+        role: ev?.role || 'Sinodal'
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Verificar el PIN de mesa de 6 dígitos para una convocatoria por callId
+ * Requiere sesión Google autenticada y usuario ACTIVO en MongoDB (Users).
+ * Tras validar el PIN, permite registrar notas en nombre de cualquier Sensei convocado en esa convocatoria.
+ */
+export async function verifyPinForCallSession({ callId, pin }) {
+  try {
+    const authCheck = await getAuthenticatedActiveEvaluatorUser();
+    if (!authCheck.ok) {
+      return { success: false, code: authCheck.code, error: authCheck.error };
+    }
+
+    if (!callId || !mongoose.Types.ObjectId.isValid(callId)) {
+      return { success: false, code: 'INVALID_CALL', error: 'ID de convocatoria inválido.' };
+    }
+
+    const cleanPin = String(pin || '').replace(/\D/g, '').trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+      return { success: false, code: 'INVALID_PIN_FORMAT', error: 'El PIN de mesa debe tener exactamente 6 dígitos numéricos.' };
+    }
+
+    await dbConnect();
+    const call = await TechnicalExamCall.findById(callId).lean();
+    if (!call) {
+      return { success: false, code: 'CALL_NOT_FOUND', error: 'Convocatoria no encontrada.' };
+    }
+
+    if (call.status === 'cerrado') {
+      return { success: false, code: 'CALL_CLOSED', error: 'Esta convocatoria ya se encuentra cerrada.' };
+    }
+
+    const isPrivilegedStaff = authCheck.isAdmin || authCheck.isEditor;
+    const isCallUnlocked = Boolean(call.isUnlocked || call.status === 'en_tatami');
+    if (!isPrivilegedStaff && !isCallUnlocked) {
+      return { success: false, code: 'CALL_LOCKED', error: 'La mesa de evaluación aún no ha sido desbloqueada por el administrador.' };
+    }
+
+    const userEmail = authCheck.user.email;
+    const expectedPin = await ensureCallEvaluatorPin(call, TechnicalExamCall);
+    const rateKey = `${call._id.toString()}:${userEmail}`;
+    const rate = checkPinRateLimit(rateKey);
+    if (!rate.allowed) {
+      return {
+        success: false,
+        code: 'RATE_LIMITED',
+        error: `Demasiados intentos fallidos. Espera ${rate.retryAfterSec} segundos antes de volver a intentar.`
+      };
+    }
+
+    if (!verifyEvaluatorPinValue(cleanPin, expectedPin)) {
+      const left = recordPinFailure(rateKey);
+      return {
+        success: false,
+        code: 'WRONG_PIN',
+        remainingAttempts: left,
+        error: left > 0
+          ? `PIN incorrecto. Te quedan ${left} intento${left === 1 ? '' : 's'}.`
+          : 'PIN incorrecto. Acceso bloqueado temporalmente por 5 minutos.'
+      };
+    }
+
+    clearPinFailures(rateKey);
+    await setEvaluatorPinCookie({
+      callId: call._id.toString(),
+      email: userEmail,
+      pin: expectedPin
+    });
+
+    return {
+      success: true,
+      message: 'PIN de mesa verificado correctamente.'
+    };
+  } catch (error) {
+    console.error('Error al verificar PIN por callId:', error);
+    return { success: false, code: 'SERVER_ERROR', error: 'Error de servidor al validar el PIN.' };
+  }
+}
+
+/**
  * Verificar el PIN de mesa de 6 dígitos para un Sinodal autenticado y activo en BD
  */
 export async function verifyEvaluatorPinForCall({ accessToken, evaluatorToken, pin }) {
@@ -2416,17 +2523,7 @@ export async function verifyEvaluatorPinForCall({ accessToken, evaluatorToken, p
       return { success: false, code: 'INVALID_EVALUATOR_TOKEN', error: 'El enlace de evaluador no es válido para esta convocatoria.' };
     }
 
-    const evaluatorEmail = String(evaluator.email || '').trim().toLowerCase();
     const userEmail = authCheck.user.email;
-    const isAdmin = authCheck.isAdmin;
-
-    if (!isAdmin && evaluatorEmail !== userEmail) {
-      return {
-        success: false,
-        code: 'TOKEN_MISMATCH',
-        error: `Este enlace pertenece a ${evaluator.name} (${evaluatorEmail}), pero has iniciado sesión como ${userEmail}.`
-      };
-    }
 
     const expectedPin = await ensureCallEvaluatorPin(call, TechnicalExamCall);
     const rateKey = `${call._id.toString()}:${userEmail}`;
@@ -2471,7 +2568,8 @@ export async function verifyEvaluatorPinForCall({ accessToken, evaluatorToken, p
 /**
  * Obtener datos completos de convocatoria para el Sinodal mediante su enlace único
  * Requiere: 1) Enlace exacto sin fallbacks, 2) Sesión Google activa en Users,
- * 3) Pertenencia exacta al tribunal, 4) PIN de mesa de 6 dígitos validado (excepto admin).
+ * 3) PIN de mesa de 6 dígitos validado (para todos los usuarios, incluidos administradores).
+ * Una vez validado, permite evaluar en nombre del Sensei del enlace o cambiar a otro Sensei convocado de la misma convocatoria.
  */
 export async function getExamCallForEvaluator({ accessToken, evaluatorToken }) {
   try {
@@ -2537,45 +2635,31 @@ export async function getExamCallForEvaluator({ accessToken, evaluatorToken }) {
       };
     }
 
-    // 3. Verificar correspondencia exacta entre la sesión autenticada y el evaluador del enlace (salvo admin)
-    const evaluatorEmailNorm = String(evaluator.email || '').trim().toLowerCase();
+    const evaluatorCanonicalEmail = getCanonicalEvaluatorEmail(evaluator.email, evaluator.name);
+    const evaluatorCanonicalName = getCanonicalEvaluatorName(evaluatorCanonicalEmail, evaluator.name);
     const sessionEmailNorm = authCheck.user.email;
-    const isAdminUser = authCheck.isAdmin;
 
-    if (!isAdminUser && evaluatorEmailNorm !== sessionEmailNorm) {
+    // 3. Asegurar PIN de 6 dígitos en la convocatoria y verificar cookie firmada HttpOnly (obligatorio para TODOS)
+    const callPin = await ensureCallEvaluatorPin(call, TechnicalExamCall);
+    const pinValid = await hasValidEvaluatorPinCookie({
+      callId: call._id.toString(),
+      email: sessionEmailNorm,
+      pin: callPin
+    });
+
+    if (!pinValid) {
       return {
         success: false,
-        authStatus: 'TOKEN_MISMATCH',
+        authStatus: 'PIN_REQUIRED',
         userEmail: sessionEmailNorm,
-        expectedEvaluatorName: evaluator.name,
         callMeta,
-        error: `Has iniciado sesión como ${sessionEmailNorm}, pero este enlace personal pertenece a ${evaluator.name} (${evaluatorEmailNorm}). Inicia sesión con tu cuenta autorizada o solicita tu enlace personal al administrador.`
+        evaluator: {
+          name: evaluatorCanonicalName,
+          email: evaluatorCanonicalEmail,
+          role: evaluator.role || 'Sinodal'
+        },
+        error: 'Ingresa el PIN de 6 dígitos de la mesa evaluadora para acceder.'
       };
-    }
-
-    // 4. Asegurar PIN de 6 dígitos en la convocatoria y verificar cookie firmada HttpOnly (salvo admin)
-    const callPin = await ensureCallEvaluatorPin(call, TechnicalExamCall);
-    if (!isAdminUser) {
-      const pinValid = await hasValidEvaluatorPinCookie({
-        callId: call._id.toString(),
-        email: sessionEmailNorm,
-        pin: callPin
-      });
-
-      if (!pinValid) {
-        return {
-          success: false,
-          authStatus: 'PIN_REQUIRED',
-          userEmail: sessionEmailNorm,
-          callMeta,
-          evaluator: {
-            name: evaluator.name,
-            email: evaluatorEmailNorm,
-            role: evaluator.role || 'Sinodal'
-          },
-          error: 'Ingresa el PIN de 6 dígitos de la mesa evaluadora para acceder.'
-        };
-      }
     }
 
     // Recolectar todos los IDs de estudiantes de la convocatoria (aspirantes + asignados en tandas)
@@ -2606,13 +2690,18 @@ export async function getExamCallForEvaluator({ accessToken, evaluatorToken }) {
     };
     if (call._id) {
       evalQuery.$and = [
-        { $or: [{ callId: new mongoose.Types.ObjectId(call._id) }, { callId: call._id.toString() }, { dojoId: call.dojoId }] }
+        { $or: [{ callId: new mongoose.Types.ObjectId(call._id) }, { callId: call._id.toString() }] }
       ];
     }
     let evaluations = await TechnicalExamEvaluation.find(evalQuery).sort({ updatedAt: -1, createdAt: -1 }).lean();
 
     const evaluatorCallPayload = {
       success: true,
+      currentUser: {
+        name: authCheck.user.name,
+        email: authCheck.user.email,
+        role: authCheck.user.role
+      },
       call: {
         _id: call._id.toString(),
         id: call._id.toString(),
@@ -2648,17 +2737,19 @@ export async function getExamCallForEvaluator({ accessToken, evaluatorToken }) {
           promotedAt: a.promotedAt ? a.promotedAt.toISOString() : null,
         })),
         // NUNCA exponer los tokens privados de los demás sinodales al navegador
-        evaluators: evaluators.map(e => ({
-          name: e.name,
-          email: e.email,
-          role: e.role
-        }))
+        evaluators: evaluators.map(e => {
+          const cEmail = getCanonicalEvaluatorEmail(e.email, e.name);
+          return {
+            name: getCanonicalEvaluatorName(cEmail, e.name),
+            email: cEmail,
+            role: e.role || 'Sinodal'
+          };
+        })
       },
       evaluator: {
-        name: evaluator.name,
-        email: evaluatorEmailNorm,
-        role: evaluator.role || 'Sinodal',
-        token: evaluator.token
+        name: evaluatorCanonicalName,
+        email: evaluatorCanonicalEmail,
+        role: evaluator.role || 'Sinodal'
       },
       students: students.map(s => {
         const aspirantInfo = (call.aspirants || []).find(a => a.studentId.toString() === s._id.toString());
@@ -2770,11 +2861,9 @@ export async function saveEvaluatorAtomicGrade({
     }
 
     const isPrivilegedStaff = authCheck.isAdmin || authCheck.isEditor;
-    const safeEmail = isPrivilegedStaff
-      ? String(evaluatorEmail || authCheck.user.email || '').trim().toLowerCase()
-      : authCheck.user.email;
+    const requestedEmail = String(evaluatorEmail || authCheck.user.email || '').trim().toLowerCase();
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail) || safeEmail.length > 120) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail) || requestedEmail.length > 120) {
       return { success: false, error: 'Email del evaluador inválido.' };
     }
 
@@ -2783,10 +2872,14 @@ export async function saveEvaluatorAtomicGrade({
       return { success: false, error: 'Estudiante no encontrado.' };
     }
 
-    // 2. Verificar convocatoria, pertenencia al tribunal y cookie de PIN (obligatorio para sinodales)
+    // 2. Verificar convocatoria, PIN de mesa (obligatorio para TODOS) y correspondencia con Senseis convocados
     if (!isPrivilegedStaff && (!callId || !mongoose.Types.ObjectId.isValid(callId))) {
       return { success: false, error: 'Se requiere una convocatoria técnica válida para registrar calificaciones.' };
     }
+
+    let safeEmail = requestedEmail;
+    let resolvedEvaluatorName = String(evaluatorName || 'Sinodal Convocado').replace(/<[^>]*>/g, '').trim().substring(0, 100);
+    let evaluatorEmailCandidates = [safeEmail];
 
     if (callId && mongoose.Types.ObjectId.isValid(callId)) {
       const callRecord = await getCachedCallMeta(callId);
@@ -2807,29 +2900,33 @@ export async function saveEvaluatorAtomicGrade({
             error: 'La mesa de evaluación aún no ha sido desbloqueada por la administración.'
           };
         }
-        const isInTribunal = Array.isArray(callRecord.evaluators) && callRecord.evaluators.some(
-          e => String(e.email || '').toLowerCase().trim() === authCheck.user.email
-        );
-        if (!isInTribunal) {
-          return {
-            success: false,
-            error: 'Tu cuenta no está registrada ni autorizada como sinodal en esta convocatoria técnica.'
-          };
-        }
-        const expectedPin = await ensureCallEvaluatorPin(callRecord, TechnicalExamCall);
-        const pinValid = await hasValidEvaluatorPinCookie({
-          callId: String(callId),
-          email: authCheck.user.email,
-          pin: expectedPin
-        });
-        if (!pinValid) {
-          return {
-            success: false,
-            code: 'PIN_REQUIRED',
-            error: 'Sesión de PIN vencida o no verificada. Recarga e ingresa el PIN de mesa de 6 dígitos.'
-          };
-        }
       }
+
+      const expectedPin = await ensureCallEvaluatorPin(callRecord, TechnicalExamCall);
+      const pinValid = await hasValidEvaluatorPinCookie({
+        callId: String(callId),
+        email: authCheck.user.email,
+        pin: expectedPin
+      });
+      if (!pinValid) {
+        return {
+          success: false,
+          code: 'PIN_REQUIRED',
+          error: 'Sesión de PIN no verificada o vencida. Ingresa el PIN de mesa de 6 dígitos para guardar calificaciones.'
+        };
+      }
+
+      const convokedMatch = findConvokedEvaluator(callRecord, requestedEmail);
+      if (!convokedMatch) {
+        return {
+          success: false,
+          code: 'EVALUATOR_NOT_CONVOKED',
+          error: 'El Sensei seleccionado no coincide con los sinodales convocados oficialmente en esta convocatoria.'
+        };
+      }
+      safeEmail = convokedMatch.email;
+      resolvedEvaluatorName = convokedMatch.name;
+      evaluatorEmailCandidates = [...new Set([convokedMatch.email, convokedMatch.rawEmail].filter(Boolean))];
     }
 
     // 2. Sanitización defensiva contra Prototype Pollution y DoS de scores
@@ -2914,7 +3011,7 @@ export async function saveEvaluatorAtomicGrade({
       safeNotes = parts.join('\n\n');
     }
 
-    const safeEvaluatorName = String(evaluatorName || 'Sinodal Convocado').replace(/<[^>]*>/g, '').trim().substring(0, 100);
+    const safeEvaluatorName = resolvedEvaluatorName;
     const safeSyllabusId = String(syllabusId || 'general').replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 50);
     const safeSyllabusName = String(syllabusName || 'Temario Oficial ISKF').replace(/<[^>]*>/g, '').trim().substring(0, 150);
     const safeCallId = (callId && mongoose.Types.ObjectId.isValid(callId)) ? new mongoose.Types.ObjectId(callId) : null;
@@ -2930,7 +3027,11 @@ export async function saveEvaluatorAtomicGrade({
     }
 
     // FUSIÓN DEFENSIVA: Recuperar evaluación existente para no sobreescribir ni perder técnicas previas al cambiar de viñeta o paso
-    const existing = await TechnicalExamEvaluation.findOne(updateFilter).lean();
+    const existing = await TechnicalExamEvaluation.findOne({
+      studentId: student._id,
+      evaluatorEmail: { $in: evaluatorEmailCandidates },
+      ...(safeCallId ? { callId: safeCallId } : { syllabusId: safeSyllabusId })
+    }).lean();
 
     const mergedScores = {
       ...(existing?.scores || {}),
@@ -3063,6 +3164,8 @@ export async function saveEvaluatorAtomicGrade({
       isPassed: calculatedPercentage > 0 ? (calculatedPercentage >= minPassingScore) : Boolean(isPassed),
       evaluatorName: safeEvaluatorName,
       evaluatorEmail: safeEmail,
+      recordedByEmail: authCheck.user.email,
+      recordedByName: authCheck.user.name,
       finalComments: typeof finalComments === 'string' && finalComments.trim() ? finalComments.trim().substring(0, 3000) : (existing?.finalComments || ''),
       notes: effectiveNotes,
       evaluatedAt: new Date()
@@ -3133,20 +3236,20 @@ export async function saveEvaluatorBlockBatchGrades({
     const safeCallIdStr = (callId && mongoose.Types.ObjectId.isValid(callId)) ? String(callId).trim() : null;
     const safeCallObjId = safeCallIdStr ? new mongoose.Types.ObjectId(safeCallIdStr) : null;
     const isPrivilegedStaff = authCheck.isAdmin || authCheck.isEditor;
-    const safeEmail = isPrivilegedStaff
-      ? String(evaluatorEmail || authCheck.user.email || '').trim().toLowerCase()
-      : authCheck.user.email;
+    const requestedEmail = String(evaluatorEmail || authCheck.user.email || '').trim().toLowerCase();
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail) || safeEmail.length > 120) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail) || requestedEmail.length > 120) {
       return { success: false, error: 'Email del evaluador inválido.' };
     }
 
-    const safeEvaluatorName = String(evaluatorName || authCheck.user.name || 'Sinodal Convocado')
+    let safeEmail = requestedEmail;
+    let safeEvaluatorName = String(evaluatorName || authCheck.user.name || 'Sinodal Convocado')
       .replace(/<[^>]*>/g, '')
       .trim()
       .substring(0, 100);
+    let evaluatorEmailCandidates = [safeEmail];
 
-    // 2. Verificación única de convocatoria, tribunal y PIN de mesa para todo el lote
+    // 2. Verificación única de convocatoria, PIN de mesa (obligatorio para TODOS) y Sensei convocado oficial
     if (!isPrivilegedStaff && !safeCallIdStr) {
       return { success: false, error: 'Se requiere una convocatoria técnica válida para registrar calificaciones.' };
     }
@@ -3170,29 +3273,33 @@ export async function saveEvaluatorBlockBatchGrades({
             error: 'La mesa de evaluación aún no ha sido desbloqueada por la administración.'
           };
         }
-        const isInTribunal = Array.isArray(callRecord.evaluators) && callRecord.evaluators.some(
-          e => String(e.email || '').toLowerCase().trim() === authCheck.user.email
-        );
-        if (!isInTribunal) {
-          return {
-            success: false,
-            error: 'Tu cuenta no está registrada ni autorizada como sinodal en esta convocatoria técnica.'
-          };
-        }
-        const expectedPin = await ensureCallEvaluatorPin(callRecord, TechnicalExamCall);
-        const pinValid = await hasValidEvaluatorPinCookie({
-          callId: safeCallIdStr,
-          email: authCheck.user.email,
-          pin: expectedPin
-        });
-        if (!pinValid) {
-          return {
-            success: false,
-            code: 'PIN_REQUIRED',
-            error: 'Sesión de PIN vencida o no verificada. Recarga e ingresa el PIN de mesa de 6 dígitos.'
-          };
-        }
       }
+
+      const expectedPin = await ensureCallEvaluatorPin(callRecord, TechnicalExamCall);
+      const pinValid = await hasValidEvaluatorPinCookie({
+        callId: safeCallIdStr,
+        email: authCheck.user.email,
+        pin: expectedPin
+      });
+      if (!pinValid) {
+        return {
+          success: false,
+          code: 'PIN_REQUIRED',
+          error: 'Sesión de PIN no verificada o vencida. Ingresa el PIN de mesa de 6 dígitos para guardar calificaciones.'
+        };
+      }
+
+      const convokedMatch = findConvokedEvaluator(callRecord, requestedEmail);
+      if (!convokedMatch) {
+        return {
+          success: false,
+          code: 'EVALUATOR_NOT_CONVOKED',
+          error: 'El Sensei seleccionado no coincide con los sinodales convocados oficialmente en esta convocatoria.'
+        };
+      }
+      safeEmail = convokedMatch.email;
+      safeEvaluatorName = convokedMatch.name;
+      evaluatorEmailCandidates = [...new Set([convokedMatch.email, convokedMatch.rawEmail].filter(Boolean))];
     }
 
     // 3. Una sola ronda paralela de lecturas para todo el lote (Students + Evaluaciones existentes + GradeConfig)
@@ -3205,7 +3312,7 @@ export async function saveEvaluatorBlockBatchGrades({
 
     const existingQuery = {
       studentId: { $in: uniqueStudentObjIds },
-      evaluatorEmail: safeEmail,
+      evaluatorEmail: { $in: evaluatorEmailCandidates },
       ...(safeCallObjId ? { callId: safeCallObjId } : {})
     };
 
@@ -3424,6 +3531,8 @@ export async function saveEvaluatorBlockBatchGrades({
         isPassed: calculatedPercentage > 0 ? (calculatedPercentage >= minPassingScore) : Boolean(item.isPassed),
         evaluatorName: safeEvaluatorName,
         evaluatorEmail: safeEmail,
+        recordedByEmail: authCheck.user.email,
+        recordedByName: authCheck.user.name,
         finalComments: resolvedFinalComments,
         notes: effectiveNotes,
         evaluatedAt: now
@@ -3627,21 +3736,13 @@ export async function getEvaluatorGradesForCall({ callId, evaluatorEmail }) {
     }
 
     const isPrivilegedStaff = authCheck.isAdmin || authCheck.isEditor;
-    const safeEmail = isPrivilegedStaff
-      ? String(evaluatorEmail || authCheck.user.email || '').trim().toLowerCase()
-      : authCheck.user.email;
+    const requestedEmail = String(evaluatorEmail || authCheck.user.email || '').trim().toLowerCase();
+    if (!requestedEmail) return { success: false, evaluations: [] };
 
-    if (!safeEmail) return { success: false, evaluations: [] };
+    const callRecord = await getCachedCallMeta(callId);
+    if (!callRecord) return { success: false, evaluations: [] };
 
     if (!isPrivilegedStaff) {
-      const callRecord = await getCachedCallMeta(callId);
-      if (!callRecord) return { success: false, evaluations: [] };
-      const isInTribunal = Array.isArray(callRecord.evaluators) && callRecord.evaluators.some(
-        e => String(e.email || '').toLowerCase().trim() === authCheck.user.email
-      );
-      if (!isInTribunal) {
-        return { success: false, error: 'No autorizado en esta convocatoria.', evaluations: [] };
-      }
       const expectedPin = await ensureCallEvaluatorPin(callRecord, TechnicalExamCall);
       const pinValid = await hasValidEvaluatorPinCookie({
         callId: String(callId),
@@ -3653,11 +3754,15 @@ export async function getEvaluatorGradesForCall({ callId, evaluatorEmail }) {
       }
     }
 
-    const callFilter = { callId: new mongoose.Types.ObjectId(callId) };
+    const convokedMatch = findConvokedEvaluator(callRecord, requestedEmail);
+    const emailCandidates = convokedMatch
+      ? [...new Set([convokedMatch.email, convokedMatch.rawEmail].filter(Boolean))]
+      : [requestedEmail];
 
+    const callObjId = new mongoose.Types.ObjectId(callId);
     const evals = await TechnicalExamEvaluation.find({
-      ...callFilter,
-      evaluatorEmail: safeEmail
+      $or: [{ callId: callObjId }, { callId: String(callId) }],
+      evaluatorEmail: { $in: emailCandidates }
     }).lean();
 
     const evalPayload = {
@@ -3739,12 +3844,6 @@ export async function getTribunalProgressForCall(params) {
     }
 
     if (!isPrivilegedStaff) {
-      const isInTribunal = Array.isArray(callMeta.evaluators) && callMeta.evaluators.some(
-        e => String(e.email || '').toLowerCase().trim() === authCheck.user.email
-      );
-      if (!isInTribunal) {
-        return { success: false, error: 'No estás autorizado para consultar el progreso de este tribunal.' };
-      }
       const expectedPin = await ensureCallEvaluatorPin(callMeta, TechnicalExamCall);
       const pinValid = await hasValidEvaluatorPinCookie({
         callId: String(callId),
@@ -4517,7 +4616,13 @@ export async function getTechnicalExamCallDetails(callId) {
       return { success: false, error: 'Convocatoria no encontrada.' };
     }
 
-    callDoc.evaluatorPin = await ensureCallEvaluatorPin(callDoc, TechnicalExamCall);
+    const expectedPin = await ensureCallEvaluatorPin(callDoc, TechnicalExamCall);
+    callDoc.evaluatorPin = expectedPin;
+    const pinVerifiedForSession = await hasValidEvaluatorPinCookie({
+      callId: callDoc._id.toString(),
+      email: authCheck.user.email,
+      pin: expectedPin
+    });
     const call = JSON.parse(JSON.stringify(callDoc));
 
     // Identificar aspirantes convocados y alumnos en bloques
@@ -4570,7 +4675,13 @@ export async function getTechnicalExamCallDetails(callId) {
     return {
       success: true,
       call,
-      students: enrichedStudents
+      students: enrichedStudents,
+      pinVerifiedForSession,
+      currentUser: {
+        name: authCheck.user.name,
+        email: authCheck.user.email,
+        role: authCheck.user.role
+      }
     };
   } catch (error) {
     console.error('Error al obtener detalles de convocatoria técnica:', error);

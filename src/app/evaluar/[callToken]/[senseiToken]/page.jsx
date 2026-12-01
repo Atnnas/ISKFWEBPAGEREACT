@@ -4,7 +4,7 @@ import { ChevronLeft, Lock } from 'lucide-react';
 import { auth } from '../../../../auth';
 import { getExamCallForEvaluator } from '../../../../lib/actions/technicalExams';
 import { getExamGradeConfig } from '../../../../lib/actions/gradeConfig';
-import TechnicalExamEvaluatorCore from '../../../../components/examinations/TechnicalExamEvaluatorCore';
+import ConvokedSenseiSelectorGate from '../../../../components/examinations/ConvokedSenseiSelectorGate';
 import EvaluatorAccessGate from '../../../../components/examinations/EvaluatorAccessGate';
 
 export const dynamic = 'force-dynamic';
@@ -122,14 +122,17 @@ export default async function EvaluatorTatamiPage({ params }) {
 
   return (
     <div className="min-h-screen bg-slate-100 text-gray-900 py-2 sm:py-4 px-1.5 sm:px-3 examination-scope">
-      <TechnicalExamEvaluatorCore
+      <ConvokedSenseiSelectorGate
         call={result.call}
-        evaluator={result.evaluator}
         students={result.students || []}
         syllabi={result.syllabi || []}
         initialEvaluations={result.evaluations || []}
+        currentUser={result.currentUser || { name: result.evaluator?.name, email: result.evaluator?.email, role: isUserAdmin ? 'admin' : 'sensei' }}
         isAdmin={isUserAdmin}
         gradeConfig={gradeRes?.config}
+        initialPinVerified={true}
+        initialSelectedEvaluator={result.evaluator}
+        autoEnterSelected={true}
       />
     </div>
   );

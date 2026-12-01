@@ -33,7 +33,7 @@ export async function POST(request) {
       const statusCode =
         result?.code === 'UNAUTHENTICATED' || result?.code === 'PIN_REQUIRED'
           ? 401
-          : result?.code === 'USER_INACTIVE' || result?.code === 'ROLE_NOT_ALLOWED'
+          : result?.code === 'USER_INACTIVE' || result?.code === 'ROLE_NOT_ALLOWED' || result?.code === 'EVALUATOR_NOT_CONVOKED'
           ? 403
           : 400;
       return NextResponse.json(result || { success: false, error: 'Error al guardar notas.' }, {

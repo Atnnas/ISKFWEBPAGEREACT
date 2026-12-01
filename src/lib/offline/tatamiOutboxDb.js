@@ -355,7 +355,12 @@ export async function flushTatamiOutbox({
         res = await postBatchGradesViaApi(requestPayload, timeoutMs);
       }
 
-      if (res?.code === 'PIN_REQUIRED' || res?.code === 'UNAUTHENTICATED' || res?.code === 'USER_INACTIVE') {
+      if (
+        res?.code === 'PIN_REQUIRED' ||
+        res?.code === 'UNAUTHENTICATED' ||
+        res?.code === 'USER_INACTIVE' ||
+        res?.code === 'EVALUATOR_NOT_CONVOKED'
+      ) {
         await db.transaction('rw', db.gradeOutbox, async () => {
           for (const item of pendingItems) {
             await db.gradeOutbox.update(item.key, {

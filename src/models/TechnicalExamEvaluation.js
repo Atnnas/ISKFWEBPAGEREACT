@@ -90,6 +90,17 @@ const TechnicalExamEvaluationSchema = new mongoose.Schema({
     default: '',
     trim: true,
   },
+  // Auditoría de sesión real cuando un sinodal/administrador registra notas en nombre de un Sensei convocado
+  recordedByEmail: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  recordedByName: {
+    type: String,
+    default: '',
+    trim: true,
+  },
   notes: {
     type: String,
     default: '',
@@ -141,7 +152,8 @@ TechnicalExamEvaluationSchema.index({ callId: 1, studentId: 1, updatedAt: -1 });
 if (mongoose.models && mongoose.models.TechnicalExamEvaluation) {
   if (
     !mongoose.models.TechnicalExamEvaluation.schema?.paths?.callId ||
-    !mongoose.models.TechnicalExamEvaluation.schema?.paths?.phaseScores
+    !mongoose.models.TechnicalExamEvaluation.schema?.paths?.phaseScores ||
+    !mongoose.models.TechnicalExamEvaluation.schema?.paths?.recordedByEmail
   ) {
     delete mongoose.models.TechnicalExamEvaluation;
   }
