@@ -7,6 +7,11 @@ import Student from '../../models/Student';
 import Dojo from '../../models/Dojo';
 import { auth } from '../../auth';
 import { compareStudentsForExam } from '../constants/kyuRanks';
+import {
+  getAuthenticatedActiveEvaluatorUser,
+  hasValidEvaluatorPinCookie,
+  ensureCallEvaluatorPin
+} from '../security/evaluatorAuth';
 
 let DOJOS_SELECTOR_CACHE = { data: null, expiresAt: 0 };
 
@@ -273,37 +278,13 @@ export async function createStudent(data) {
  */
 export async function updateStudent(id, data) {
   try {
-    const session = await auth();
-    let isAuthorized = Boolean(session?.user);
-
-    // Si no hay sesión por cookie (ej: Sensei Roy o Sinodal evaluando en tablet/móvil mediante enlace directo)
-    if (!isAuthorized && (data.evaluatorToken || data.accessToken)) {
-      try {
-        await dbConnect();
-        const TechnicalExamCall = (await import('../../models/TechnicalExamCall')).default;
-        if (TechnicalExamCall) {
-          const callQuery = data.callId && mongoose.Types.ObjectId.isValid(data.callId)
-            ? { _id: new mongoose.Types.ObjectId(data.callId) }
-            : (data.accessToken ? { accessToken: String(data.accessToken).trim() } : {});
-
-          const call = await TechnicalExamCall.findOne(callQuery).lean();
-          if (call) {
-            const ev = (call.evaluators || []).find(e => 
-              (data.evaluatorToken && (e.token === data.evaluatorToken || e.email === data.evaluatorToken))
-            );
-            if (ev) {
-              isAuthorized = true;
-            }
-          }
-        }
-      } catch (authErr) {
-        console.warn('Error al verificar autorización de evaluador:', authErr);
-      }
+    // Autenticación estricta: exige sesión Google válida + usuario activo en colección Users
+    const authCheck = await getAuthenticatedActiveEvaluatorUser();
+    if (!authCheck.ok) {
+      return { success: false, error: authCheck.error || 'No autorizado.' };
     }
 
-    if (!isAuthorized) {
-      return { success: false, error: 'No autorizado.' };
-    }
+    const { session, user, isAdmin, isEditor } = authCheck;
 
     await dbConnect();
 
@@ -311,10 +292,42 @@ export async function updateStudent(id, data) {
       return { success: false, error: 'Identificador de estudiante inválido.' };
     }
 
-    if (session?.user?.role === 'sensei') {
+    if (!isAdmin && !isEditor) {
+      // Un Sensei autenticado y activo puede editar:
+      // 1) Estudiantes de su propio dojo, O
+      // 2) Estudiantes pertenecientes a una convocatoria activa donde él es sinodal verificado con PIN
       const authorizedDojoId = await getAuthorizedSenseiDojoId(session);
       const student = await Student.findById(id).lean();
-      if (!student || student.dojoId?.toString() !== authorizedDojoId) {
+      if (!student) {
+        return { success: false, error: 'Estudiante no encontrado.' };
+      }
+
+      const isOwnDojoStudent = Boolean(authorizedDojoId && student.dojoId?.toString() === authorizedDojoId);
+      let isAuthorizedByActiveCall = false;
+
+      if (!isOwnDojoStudent && data?.callId && mongoose.Types.ObjectId.isValid(data.callId)) {
+        const TechnicalExamCall = (await import('../../models/TechnicalExamCall')).default;
+        const call = await TechnicalExamCall.findById(data.callId).lean();
+        if (call && call.status !== 'cerrado' && (call.isUnlocked || call.status === 'en_tatami')) {
+          const isInTribunal = Array.isArray(call.evaluators) && call.evaluators.some(
+            e => String(e.email || '').trim().toLowerCase() === user.email
+          );
+          const studentInCall =
+            (call.aspirants || []).some(a => String(a.studentId) === String(id)) ||
+            (call.schedules || []).some(s => (s.studentIds || []).some(sid => String(sid) === String(id)));
+
+          if (isInTribunal && studentInCall) {
+            const expectedPin = await ensureCallEvaluatorPin(call, TechnicalExamCall);
+            isAuthorizedByActiveCall = await hasValidEvaluatorPinCookie({
+              callId: call._id.toString(),
+              email: user.email,
+              pin: expectedPin
+            });
+          }
+        }
+      }
+
+      if (!isOwnDojoStudent && !isAuthorizedByActiveCall) {
         return { success: false, error: 'No tienes autorización para modificar estudiantes de otro dojo.' };
       }
     }

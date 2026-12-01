@@ -1203,6 +1203,11 @@ export default function TechnicalExamEvaluatorCore({
           setSaveStatus('saved');
           setLastConfirmedSyncTime(new Date());
           setIsOnline(true);
+        } else if (res.code === 'PIN_REQUIRED' || res.code === 'UNAUTHENTICATED' || res.code === 'USER_INACTIVE') {
+          setSaveStatus('error');
+          if (typeof window !== 'undefined') {
+            window.location.reload();
+          }
         } else if (attempt < 3) {
           setTimeout(() => executeSaveWithRetry(attempt + 1), 600 * attempt);
         } else {

@@ -19,9 +19,10 @@ import {
   Trash2,
   Plus,
   RotateCcw,
-  EyeOff
+  EyeOff,
+  KeyRound
 } from 'lucide-react';
-import { getTribunalProgressForCall, saveConsolidatedVerdict } from '../../lib/actions/technicalExams';
+import { getTribunalProgressForCall, saveConsolidatedVerdict, regenerateExamCallPin } from '../../lib/actions/technicalExams';
 import { synthesizePhaseBulletsWithAI } from '../../lib/utils/martialAiSynthesizer';
 import { isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
@@ -1028,10 +1029,46 @@ export default function TribunalProgressMonitor({
     };
   }, [fetchProgress]);
 
-  const handleCopyLink = (token) => {
+  const [copiedPin, setCopiedPin] = useState(false);
+  const [isRegeneratingPin, setIsRegeneratingPin] = useState(false);
+  const [overridePin, setOverridePin] = useState('');
+
+  const effectivePin = overridePin || progressData?.evaluatorPin || call?.evaluatorPin || '';
+
+  const handleCopyPin = () => {
+    if (!effectivePin) return;
+    navigator.clipboard?.writeText(effectivePin);
+    setCopiedPin(true);
+    setTimeout(() => setCopiedPin(false), 2000);
+  };
+
+  const handleRegeneratePin = async () => {
+    if (!callId || isRegeneratingPin) return;
+    const ok = window.confirm(
+      '¿Regenerar el PIN de mesa de 6 dígitos?\n\nLos sinodales deberán digitar el nuevo PIN para continuar guardando calificaciones.'
+    );
+    if (!ok) return;
+    setIsRegeneratingPin(true);
+    try {
+      const res = await regenerateExamCallPin({ callId });
+      if (res?.success && res.evaluatorPin) {
+        setOverridePin(res.evaluatorPin);
+        fetchProgress(true);
+      }
+    } catch (err) {
+      console.error('Error al regenerar PIN:', err);
+    } finally {
+      setIsRegeneratingPin(false);
+    }
+  };
+
+  const handleCopyLink = (token, evaluatorName = '') => {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'https://iskf.cr';
     const link = `${origin}/evaluar/${call?.accessToken}/${token}`;
-    navigator.clipboard.writeText(link);
+    const textToCopy = effectivePin
+      ? `Mesa de Evaluación ISKF${evaluatorName ? ` — ${evaluatorName}` : ''}\nEnlace: ${link}\nPIN de Mesa: ${effectivePin}\n(Requiere iniciar sesión con tu cuenta Google autorizada)`
+      : link;
+    navigator.clipboard?.writeText(textToCopy);
     setCopiedToken(token);
     setTimeout(() => setCopiedToken(null), 2500);
   };
@@ -1150,9 +1187,35 @@ export default function TribunalProgressMonitor({
           </div>
         </div>
 
-        {/* Sinodales y Enlaces Privados (Compacto) */}
+        {/* Sinodales, PIN de Mesa y Enlaces Privados (Compacto) */}
         {!isSenseiSession && rawEvaluatorsProgress.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+            {effectivePin && (
+              <div className="inline-flex items-center gap-1.5 bg-amber-50 border border-amber-300 px-2.5 py-1 rounded-lg text-xs">
+                <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                <span className="font-bold text-amber-800">PIN Mesa:</span>
+                <span className="font-mono font-black tracking-widest text-amber-950 select-all">
+                  {effectivePin}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyPin}
+                  className="text-amber-700 hover:text-amber-950 p-0.5 cursor-pointer"
+                  title="Copiar PIN de mesa"
+                >
+                  {copiedPin ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRegeneratePin}
+                  disabled={isRegeneratingPin}
+                  className="text-amber-700 hover:text-rose-700 p-0.5 cursor-pointer disabled:opacity-40"
+                  title="Regenerar PIN de mesa (invalida sesiones anteriores)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRegeneratingPin ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            )}
             <span className="text-[11px] font-bold text-gray-500">Sinodales:</span>
             {rawEvaluatorsProgress.map((item, idx) => {
               const ev = item.evaluator;
@@ -1162,9 +1225,9 @@ export default function TribunalProgressMonitor({
                   <span className="font-bold text-gray-800">🥋 {ev.name}</span>
                   <button
                     type="button"
-                    onClick={() => handleCopyLink(ev.token)}
+                    onClick={() => handleCopyLink(ev.token, ev.name)}
                     className="text-gray-400 hover:text-[#2D2E83] p-0.5 cursor-pointer"
-                    title="Copiar enlace de evaluación"
+                    title="Copiar enlace + PIN de mesa para el sinodal"
                   >
                     {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>

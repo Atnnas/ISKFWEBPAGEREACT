@@ -58,6 +58,16 @@ const TechnicalExamCallSchema = new mongoose.Schema({
     unique: true,
     trim: true,
   },
+  // PIN de mesa de 6 dígitos generado automáticamente con la convocatoria para acceso del tribunal
+  evaluatorPin: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  evaluatorPinUpdatedAt: {
+    type: Date,
+    default: null,
+  },
   status: {
     type: String,
     enum: ['convocado', 'programado', 'en_tatami', 'cerrado'],

@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Clock, Star, Users, ArrowLeft } from 'lucide-react';
+import { Clock, Star, Users, ArrowLeft, KeyRound, Copy, Check, RefreshCw } from 'lucide-react';
+import { regenerateExamCallPin } from '../../lib/actions/technicalExams';
 
 export default function TechnicalExamTabNav({
   callId,
@@ -11,13 +12,44 @@ export default function TechnicalExamTabNav({
   dojoName,
   schedulesCount = 0,
   evaluatorsCount = 0,
-  status = 'pendiente'
+  status = 'pendiente',
+  evaluatorPin = ''
 }) {
   const pathname = usePathname() || '';
+  const [currentPin, setCurrentPin] = useState(evaluatorPin);
+  const [copiedPin, setCopiedPin] = useState(false);
+  const [isRegenerating, setIsRegenerating] = useState(false);
 
   const isBloques = pathname.includes('/bloques');
   const isEvaluar = pathname.includes('/evaluar');
   const isMonitor = pathname.includes('/monitor');
+
+  const handleCopyPin = () => {
+    if (!currentPin) return;
+    navigator.clipboard?.writeText(currentPin);
+    setCopiedPin(true);
+    setTimeout(() => setCopiedPin(false), 2000);
+  };
+
+  const handleRegeneratePin = async () => {
+    if (isRegenerating || !callId) return;
+    const confirmed = window.confirm(
+      '¿Regenerar el PIN de mesa de 6 dígitos?\n\nAl generar un nuevo PIN, los sinodales que ya habían ingresado deberán digitar el nuevo código para continuar guardando calificaciones.'
+    );
+    if (!confirmed) return;
+
+    setIsRegenerating(true);
+    try {
+      const res = await regenerateExamCallPin({ callId });
+      if (res?.success && res.evaluatorPin) {
+        setCurrentPin(res.evaluatorPin);
+      }
+    } catch (err) {
+      console.error('Error regenerando PIN de mesa:', err);
+    } finally {
+      setIsRegenerating(false);
+    }
+  };
 
   return (
     <div className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-xs w-full">
@@ -41,12 +73,44 @@ export default function TechnicalExamTabNav({
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
                 status === 'cerrado'
                   ? 'bg-red-100 text-red-800 border border-red-200'
-                  : status === 'en_evaluacion'
+                  : status === 'en_evaluacion' || status === 'en_tatami'
                   ? 'bg-amber-100 text-amber-800 border border-amber-200 animate-pulse'
                   : 'bg-blue-100 text-blue-800 border border-blue-200'
               }`}>
-                {status === 'cerrado' ? 'Cerrada' : status === 'en_evaluacion' ? 'En Curso' : 'Abierta'}
+                {status === 'cerrado' ? 'Cerrada' : (status === 'en_evaluacion' || status === 'en_tatami') ? 'En Curso' : 'Abierta'}
               </span>
+
+              {currentPin && (
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold shadow-2xs"
+                  title="PIN de 6 dígitos requerido para que los sinodales ingresen a evaluar"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span className="text-[10px] uppercase tracking-wider text-amber-700 font-black">PIN Mesa:</span>
+                  <span className="font-mono font-black tracking-widest text-sm text-amber-950 select-all">
+                    {currentPin}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyPin}
+                    className="p-0.5 text-amber-700 hover:text-amber-950 cursor-pointer transition-colors"
+                    title="Copiar PIN de mesa"
+                  >
+                    {copiedPin ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                  {status !== 'cerrado' && (
+                    <button
+                      type="button"
+                      onClick={handleRegeneratePin}
+                      disabled={isRegenerating}
+                      className="p-0.5 text-amber-700 hover:text-rose-700 cursor-pointer transition-colors disabled:opacity-40"
+                      title="Regenerar nuevo PIN de mesa (invalida sesiones anteriores)"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRegenerating ? 'animate-spin' : ''}`} />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             {dojoName && (
               <p className="text-xs text-gray-500 font-medium truncate">

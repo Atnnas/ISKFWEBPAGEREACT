@@ -58,6 +58,7 @@ import {
   ArrowDown,
   GripVertical,
   UserMinus,
+  KeyRound,
   ShieldAlert,
   Lock,
   Unlock,
@@ -92,7 +93,8 @@ import {
   updateExamCallSchedulesAndEvaluators,
   updateExamCallMaxPerBloque,
   transferStudentExamDay,
-  getTechnicalExamCallDetails
+  getTechnicalExamCallDetails,
+  getActiveEvaluatorUsers
 } from '../../lib/actions/technicalExams';
 import { getExamCostConfig } from '../../lib/actions/examCosts';
 import { getExamGradeConfig } from '../../lib/actions/gradeConfig';
@@ -901,20 +903,55 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       .replace(/^sensei\s+/, '')
       .trim();
 
-  // Senseis disponibles registrados en la base de datos de los Dojos + Sensei Roy Gatjens como Director Nacional
+  // Usuarios activos registrados en MongoDB (Users) elegibles para iniciar sesión con Google y evaluar
+  const [activeEvaluatorUsers, setActiveEvaluatorUsers] = useState([]);
+  const [copiedCallPinId, setCopiedCallPinId] = useState(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    getActiveEvaluatorUsers()
+      .then(res => {
+        if (isMounted && res?.success && Array.isArray(res.users)) {
+          setActiveEvaluatorUsers(res.users);
+        }
+      })
+      .catch(err => console.debug('Error cargando usuarios evaluadores activos:', err));
+    return () => { isMounted = false; };
+  }, []);
+
+  // Senseis disponibles: prioriza usuarios activos en MongoDB (Users) + Dojos + Director Nacional
   const availableSenseis = useMemo(() => {
     const map = new Map();
+    const activeByEmail = new Map();
+    const activeByName = new Map();
+
+    (activeEvaluatorUsers || []).forEach(u => {
+      const em = String(u.email || '').trim().toLowerCase();
+      if (em) activeByEmail.set(em, u);
+      const nk = cleanNormName(u.name || '');
+      if (nk) activeByName.set(nk, u);
+    });
+
+    const resolveActiveAccount = (name, email) => {
+      const em = String(email || '').trim().toLowerCase();
+      if (em && activeByEmail.has(em)) return activeByEmail.get(em);
+      const nk = cleanNormName(name || '');
+      if (nk && activeByName.has(nk)) return activeByName.get(nk);
+      return null;
+    };
 
     // 1. Sensei Roy Gatjens (padre) como Director Nacional de la ISKF (convocado permanente)
+    const royActive = resolveActiveAccount('Sensei Roy Gatjens', 'roygatjens@iskf.cr');
     map.set('roy gatjens', {
-      id: 'sensei-roy-gatjens',
+      id: royActive?.id || 'sensei-roy-gatjens',
       name: 'Sensei Roy Gatjens',
-      email: 'roygatjens@iskf.cr',
+      email: royActive?.email || 'roygatjens@iskf.cr',
       rank: 'Director Nacional ISKF / 7° Dan',
       role: 'Director Nacional / Sinodal Principal',
       dojoName: 'Honbu Dojo ISKF Costa Rica',
       province: 'San José',
-      isPermanent: true
+      isPermanent: true,
+      hasActiveAccount: Boolean(royActive)
     });
 
     dojos.forEach(d => {
@@ -927,17 +964,44 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       if (key.includes('gatjens') && !key.includes('lee')) return;
 
       if (!map.has(key)) {
-        const email = (d.email && d.email.includes('@'))
+        const dojoEmail = (d.email && d.email.includes('@'))
           ? d.email.trim().toLowerCase()
           : `sensei.${key.replace(/[^a-z0-9]+/g, '.')}@iskf.cr`;
+        const matchedActive = resolveActiveAccount(cleanName, dojoEmail);
         map.set(key, {
-          id: d._id || d.id,
+          id: matchedActive?.id || d._id || d.id,
           dojoId: (d._id || d.id)?.toString(),
           name: cleanName,
-          email,
+          email: matchedActive?.email || dojoEmail,
           rank: d.rank || 'Sensei ISKF',
           dojoName: d.name,
-          province: d.province
+          province: d.province,
+          hasActiveAccount: Boolean(matchedActive)
+        });
+      }
+    });
+
+    // Incorporar todos los usuarios activos de MongoDB (admin, editor, sensei) que no estén aún en la lista
+    (activeEvaluatorUsers || []).forEach(u => {
+      const em = String(u.email || '').trim().toLowerCase();
+      if (!em) return;
+      const alreadyPresent = Array.from(map.values()).some(
+        s => String(s.email || '').trim().toLowerCase() === em
+      );
+      if (alreadyPresent) return;
+
+      const rawName = String(u.name || em.split('@')[0]).trim();
+      const key = cleanNormName(rawName) || em;
+      if (!map.has(key)) {
+        map.set(key, {
+          id: u.id,
+          dojoId: u.dojoId || null,
+          name: rawName,
+          email: em,
+          rank: u.role === 'admin' ? 'Administrador ISKF' : u.role === 'editor' ? 'Editor / Comisión Técnica' : 'Sensei ISKF',
+          dojoName: u.dojoName || 'Usuario Registrado ISKF',
+          province: 'Costa Rica',
+          hasActiveAccount: true
         });
       }
     });
@@ -950,14 +1014,16 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
     if (!hasLuisRoman) {
       const sekDojo = dojos.find(d => (d.name || '').toLowerCase().includes('sek') || (d.idName || '').toLowerCase() === 'sek');
+      const luisActive = resolveActiveAccount('Sensei Luis Román Navarro', 'luis.roman@sekcostarica.com');
       map.set('luis roman navarro', {
-        id: sekDojo ? `${sekDojo._id || sekDojo.id}-roman` : 'sensei-luis-roman-sek',
+        id: luisActive?.id || (sekDojo ? `${sekDojo._id || sekDojo.id}-roman` : 'sensei-luis-roman-sek'),
         dojoId: (sekDojo?._id || sekDojo?.id)?.toString(),
         name: 'Sensei Luis Román Navarro',
-        email: 'luis.roman@sekcostarica.com',
+        email: luisActive?.email || 'luis.roman@sekcostarica.com',
         rank: 'Sensei ISKF / Dojo SEK',
         dojoName: sekDojo?.name || 'Dojo SEK',
-        province: sekDojo?.province || 'San José'
+        province: sekDojo?.province || 'San José',
+        hasActiveAccount: Boolean(luisActive)
       });
     }
 
@@ -969,23 +1035,32 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
 
     if (!hasAndreaMaroto) {
       const sekDojo = dojos.find(d => (d.name || '').toLowerCase().includes('sek') || (d.idName || '').toLowerCase() === 'sek');
+      const andreaActive = resolveActiveAccount('Sensei Andrea Maroto', 'andrea.maroto@sekcostarica.com');
       map.set('andrea maroto', {
-        id: sekDojo ? `${sekDojo._id || sekDojo.id}-maroto` : 'sensei-andrea-maroto-sek',
+        id: andreaActive?.id || (sekDojo ? `${sekDojo._id || sekDojo.id}-maroto` : 'sensei-andrea-maroto-sek'),
         dojoId: (sekDojo?._id || sekDojo?.id)?.toString(),
         name: 'Sensei Andrea Maroto',
-        email: 'andrea.maroto@sekcostarica.com',
+        email: andreaActive?.email || 'andrea.maroto@sekcostarica.com',
         rank: 'Sensei ISKF / Dojo SEK',
         dojoName: sekDojo?.name || 'Dojo SEK',
-        province: sekDojo?.province || 'San José'
+        province: sekDojo?.province || 'San José',
+        hasActiveAccount: Boolean(andreaActive)
       });
     }
 
-    // Colocar a Sensei Roy Gatjens (Director Nacional) de primero y el resto alfabéticamente (incluyendo a Sensei Roy Lee Gatjens)
+    // Colocar a Sensei Roy Gatjens (Director Nacional) de primero, luego los usuarios con cuenta activa en BD y el resto alfabéticamente
     const all = Array.from(map.values());
     const royDirector = all.find(s => s.isPermanent || (s.name.toLowerCase().includes('gatjens') && !s.name.toLowerCase().includes('lee')));
-    const others = all.filter(s => s !== royDirector).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    const others = all
+      .filter(s => s !== royDirector)
+      .sort((a, b) => {
+        if (Boolean(a.hasActiveAccount) !== Boolean(b.hasActiveAccount)) {
+          return a.hasActiveAccount ? -1 : 1;
+        }
+        return a.name.localeCompare(b.name, 'es');
+      });
     return royDirector ? [royDirector, ...others] : others;
-  }, [dojos]);
+  }, [dojos, activeEvaluatorUsers]);
 
   // Helper para verificar si un Sensei es el titular o dueño del dojo que se está evaluando.
   // Por reglamento técnico de la ISKF, el Sensei titular no puede evaluar a sus propios alumnos
@@ -4203,6 +4278,27 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                       <Edit3 className="w-3 h-3" />
                                       <span>Editar Senseis ({call.evaluators?.length || call.evaluatorCount || 0})</span>
                                     </button>
+                                    {call.evaluatorPin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard?.writeText(call.evaluatorPin);
+                                          setCopiedCallPinId(call._id || call.id);
+                                          setTimeout(() => setCopiedCallPinId(null), 2000);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold transition-colors cursor-pointer"
+                                        title="Clic para copiar el PIN de mesa de 6 dígitos"
+                                      >
+                                        <KeyRound className="w-3 h-3 text-amber-600" />
+                                        <span>PIN:</span>
+                                        <span className="font-mono font-black tracking-wider">{call.evaluatorPin}</span>
+                                        {copiedCallPinId === (call._id || call.id) ? (
+                                          <Check className="w-3 h-3 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="w-2.5 h-2.5 text-amber-700" />
+                                        )}
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
 
@@ -8749,6 +8845,17 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                               <div className="min-w-0 truncate">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className={`font-bold ${isDojoOwner ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{sensei.name}</span>
+                                  {!isDojoOwner && (
+                                    sensei.hasActiveAccount ? (
+                                      <span className="text-[9px] bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold px-1.5 py-0.2 rounded" title={`Cuenta Google activa en BD: ${sensei.email}`}>
+                                        ✓ Cuenta Activa
+                                      </span>
+                                    ) : (
+                                      <span className="text-[9px] bg-amber-100 text-amber-800 border border-amber-300 font-bold px-1.5 py-0.2 rounded" title={`Registra y activa ${sensei.email} en Panel de Usuarios para que pueda iniciar sesión`}>
+                                        Sin cuenta activa
+                                      </span>
+                                    )
+                                  )}
                                   {isDojoOwner && (
                                     <span className="text-[9px] bg-rose-100 text-rose-700 border border-rose-300 font-bold px-1.5 py-0.2 rounded">
                                       Titular del Dojo
@@ -9079,9 +9186,20 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                                 Titular del Dojo
                               </span>
                             )}
+                            {!isDojoOwner && (
+                              sensei.hasActiveAccount ? (
+                                <span className="text-[9px] bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold px-1.5 py-0.2 rounded" title={`Cuenta Google activa en BD: ${sensei.email}`}>
+                                  ✓ Cuenta Activa
+                                </span>
+                              ) : (
+                                <span className="text-[9px] bg-amber-100 text-amber-800 border border-amber-300 font-bold px-1.5 py-0.2 rounded" title={`Activa ${sensei.email} en Panel de Usuarios para habilitar acceso`}>
+                                  Sin cuenta activa
+                                </span>
+                              )
+                            )}
                           </div>
                           <div className="text-[10px] text-gray-500 font-medium truncate">
-                            {isDojoOwner ? 'Inhabilitado por reglamento (conflicto de interés)' : (sensei.isCustom ? `Sinodal Adicional • ${sensei.email}` : `${sensei.dojoName} • ${sensei.province}`)}
+                            {isDojoOwner ? 'Inhabilitado por reglamento (conflicto de interés)' : `${sensei.email} • ${sensei.dojoName || 'Sinodal ISKF'}`}
                           </div>
                         </div>
                       </div>

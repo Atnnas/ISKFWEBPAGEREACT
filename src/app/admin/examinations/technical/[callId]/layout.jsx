@@ -36,6 +36,7 @@ export default async function TechnicalExamCallLayout({ children, params }) {
         schedulesCount={(call.schedules || []).length}
         evaluatorsCount={(call.evaluators || []).length}
         status={call.status}
+        evaluatorPin={call.evaluatorPin || ''}
       />
       <main className="flex-1 w-full px-2 sm:px-3 md:px-4 py-2">
         {children}

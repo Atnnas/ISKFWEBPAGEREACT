@@ -270,7 +270,8 @@ export default function ConvocatoriaPublicPage({ params }) {
       const res = await updateExamCallSchedulesAndEvaluators({
         callId: callData._id,
         schedules: schedulesList,
-        evaluators: evaluatorsList
+        evaluators: evaluatorsList,
+        accessToken: token
       });
 
       if (res.success) {
