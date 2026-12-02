@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { updateUserRole, updateUserStatus } from '../../app/admin/actions';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 import AlertModal from '../ui/AlertModal';
 import UserEditModal from './UserEditModal';
 import { UserPlus, Shield, UserCheck, UserX } from 'lucide-react';
@@ -16,8 +17,23 @@ export default function UsersTable({ initialUsers }) {
   const handleRoleChange = async (userId, newRole) => {
     try {
       setLoadingId(userId);
-      await updateUserRole(userId, newRole);
-      setUsers(users.map(u => u.id === userId ? { ...u, role: newRole } : u));
+      const res = await executeResilientWrite({
+        opKey: `users:updateRole:${userId}`,
+        module: 'users',
+        actionName: 'users:updateRole',
+        label: 'Cambiar rol de usuario',
+        payload: { userId, newRole },
+        executor: (p) => updateUserRole(p.userId, p.newRole)
+      });
+      if (res?.success === false) {
+        setAlertModal({ isOpen: true, message: res.error || "Error al cambiar el rol." });
+        return;
+      }
+      setUsers(prev => {
+        const next = prev.map(u => u.id === userId ? { ...u, role: newRole } : u);
+        writeDexieCache('admin_users', 'users', next);
+        return next;
+      });
     } catch {
       setAlertModal({ isOpen: true, message: "Error al cambiar el rol. Por favor intenta de nuevo." });
     } finally {
@@ -29,8 +45,23 @@ export default function UsersTable({ initialUsers }) {
     try {
       setLoadingId(userId);
       const newStatus = !currentStatus;
-      await updateUserStatus(userId, newStatus);
-      setUsers(users.map(u => u.id === userId ? { ...u, isActive: newStatus } : u));
+      const res = await executeResilientWrite({
+        opKey: `users:updateStatus:${userId}`,
+        module: 'users',
+        actionName: 'users:updateStatus',
+        label: 'Cambiar estado de usuario',
+        payload: { userId, isActive: newStatus },
+        executor: (p) => updateUserStatus(p.userId, p.isActive)
+      });
+      if (res?.success === false) {
+        setAlertModal({ isOpen: true, message: res.error || "Error al cambiar el estado." });
+        return;
+      }
+      setUsers(prev => {
+        const next = prev.map(u => u.id === userId ? { ...u, isActive: newStatus } : u);
+        writeDexieCache('admin_users', 'users', next);
+        return next;
+      });
     } catch {
       setAlertModal({ isOpen: true, message: "Error al cambiar el estado. Por favor intenta de nuevo." });
     } finally {

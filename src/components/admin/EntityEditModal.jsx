@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef } from 'react';
 import { createEntity, updateEntity } from '../../lib/actions/entities';
+import { executeResilientWrite } from '../../lib/offline/iskfUniversalDb';
 import AlertModal from '../ui/AlertModal';
 import { X, Upload, Image as ImageIcon, Trash2, Check, FolderOpen, RefreshCw, Link as LinkIcon } from 'lucide-react';
 
@@ -144,13 +145,28 @@ export default function EntityEditModal({ isOpen, onClose, entity, onSaveSuccess
     try {
       let res;
       if (entity) {
-        res = await updateEntity(entity._id, formData);
+        res = await executeResilientWrite({
+          opKey: `entities:update:${entity._id}`,
+          module: 'entities',
+          actionName: 'entities:update',
+          label: `Actualizar entidad ${formData.name || ''}`,
+          payload: { id: entity._id, data: formData },
+          executor: (p) => updateEntity(p.id, p.data)
+        });
       } else {
-        res = await createEntity(formData);
+        res = await executeResilientWrite({
+          opKey: `entities:create:${Date.now()}`,
+          module: 'entities',
+          actionName: 'entities:create',
+          label: `Crear entidad ${formData.name || ''}`,
+          payload: formData,
+          executor: createEntity
+        });
       }
 
       if (res.success) {
-        onSaveSuccess(res.entity, !entity);
+        const savedEntity = res.entity || { ...formData, _id: entity?._id || `local_ent_${Date.now()}` };
+        onSaveSuccess(savedEntity, !entity);
         onClose();
       } else {
         setAlert({ isOpen: true, message: res.error || 'Error al guardar la entidad.', isError: true });

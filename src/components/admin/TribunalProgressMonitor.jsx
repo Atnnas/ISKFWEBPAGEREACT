@@ -42,6 +42,7 @@ import {
   getTribunalSnapshotFromDexie,
   flushAllPendingOutboxForCall
 } from '../../lib/offline/tatamiOutboxDb';
+import { executeResilientWrite } from '../../lib/offline/iskfUniversalDb';
 import {
   synthesizePhaseBulletsWithAI,
   extractAspectScoresFromEvaluations
@@ -529,7 +530,7 @@ function StudentMonitorDrawer({
         isPassed: (e.evalRecord?.percentage || 0) >= minPassingGrade
       }));
 
-      const res = await saveConsolidatedVerdict({
+      const verdictPayload = {
         callId: call?._id || call?.id,
         studentId: sId,
         studentName: student.name,
@@ -568,11 +569,25 @@ function StudentMonitorDrawer({
         ].join('\n') || consolidation?.aiAnalysis || consolidation?.observations || 'Dictamen colegiado oficializado por el tribunal.',
         aiSourceHash: lastAiSourceHash || consolidation?.aiSourceHash || null,
         consolidatedBy: 'Comisión Técnica ISKF'
+      };
+
+      const res = await executeResilientWrite({
+        opKey: `verdict:${call?._id || call?.id}:${sId}`,
+        module: 'technicalExams',
+        actionName: 'technicalExams:saveConsolidatedVerdict',
+        label: `Dictamen de ${student.name}`,
+        payload: verdictPayload,
+        executor: saveConsolidatedVerdict
       });
 
       if (res?.success) {
-        setSaveFeedback({ type: 'success', message: '¡Dictamen guardado exitosamente!' });
-        if (typeof onRefresh === 'function') onRefresh();
+        setSaveFeedback({
+          type: 'success',
+          message: res.queuedOffline
+            ? '⚡ Sin conexión: dictamen guardado en Dexie, se subirá a MongoDB automáticamente.'
+            : '¡Dictamen guardado exitosamente!'
+        });
+        if (!res.queuedOffline && typeof onRefresh === 'function') onRefresh();
       } else {
         setSaveFeedback({ type: 'error', message: res?.error || 'Error al persistir dictamen.' });
       }
@@ -660,20 +675,20 @@ function StudentMonitorDrawer({
               type="button"
               onClick={() => setActiveDrawerTab(evItem.key)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${isSelected
-                  ? 'bg-slate-900 text-white shadow-2xs font-black'
-                  : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 border border-gray-200/70'
+                ? 'bg-slate-900 text-white shadow-2xs font-black'
+                : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 border border-gray-200/70'
                 }`}
             >
               <span>🥋 {evItem.evaluator.name}</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${isSelected
-                  ? 'bg-white/20 text-white'
-                  : sTotal !== null
-                    ? (sVerdict.status === 'aprobado'
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : sVerdict.status === 'aplazado'
-                          ? 'bg-amber-50 text-amber-800 border border-amber-300'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200')
-                    : 'bg-gray-100 text-gray-400'
+                ? 'bg-white/20 text-white'
+                : sTotal !== null
+                  ? (sVerdict.status === 'aprobado'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : sVerdict.status === 'aplazado'
+                      ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                      : 'bg-rose-50 text-rose-700 border border-rose-200')
+                  : 'bg-gray-100 text-gray-400'
                 }`}>
                 {sTotal !== null ? `${sTotal}%` : 'Pend.'}
               </span>
@@ -687,19 +702,19 @@ function StudentMonitorDrawer({
           type="button"
           onClick={() => setActiveDrawerTab('colegiado')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ml-auto ${activeDrawerTab === 'colegiado'
-              ? 'bg-[#2D2E83] text-white shadow-2xs'
-              : 'bg-indigo-50/70 text-[#2D2E83] hover:bg-indigo-100 border border-indigo-200'
+            ? 'bg-[#2D2E83] text-white shadow-2xs'
+            : 'bg-indigo-50/70 text-[#2D2E83] hover:bg-indigo-100 border border-indigo-200'
             }`}
         >
           <span>🏛️ Promedio Colegiado</span>
           {calculatedFinalScore !== null && (
             <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${activeDrawerTab === 'colegiado'
-                ? 'bg-white/20 text-white'
-                : drawerVerdict.status === 'aprobado'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : drawerVerdict.status === 'aplazado'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-rose-100 text-rose-800'
+              ? 'bg-white/20 text-white'
+              : drawerVerdict.status === 'aprobado'
+                ? 'bg-emerald-100 text-emerald-800'
+                : drawerVerdict.status === 'aplazado'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-rose-100 text-rose-800'
               }`}>
               {calculatedFinalScore}%
             </span>
@@ -760,10 +775,10 @@ function StudentMonitorDrawer({
               <div className="flex items-center gap-2">
                 {sTotal !== null ? (
                   <span className={`px-3 py-1 rounded-xl font-mono text-sm font-black border ${senseiVerdict.status === 'aprobado'
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                      : senseiVerdict.status === 'aplazado'
-                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                        : 'bg-rose-50 text-rose-800 border-rose-300'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : senseiVerdict.status === 'aplazado'
+                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                      : 'bg-rose-50 text-rose-800 border-rose-300'
                     }`}>
                     Nota Sensei: {sTotal}% ({senseiVerdict.label})
                   </span>
@@ -784,45 +799,45 @@ function StudentMonitorDrawer({
               ].map(ph => {
                 const isBelowMin = typeof ph.score === 'number' && ph.score < minPassingGrade;
                 return (
-                <div key={ph.key} className={`rounded-xl border p-3 space-y-2 ${isBelowMin ? 'border-rose-300 bg-rose-50/60' : ph.box}`}>
-                  <div className="flex items-center justify-between">
-                    <span className={`font-black uppercase text-xs ${isBelowMin ? 'text-rose-800' : ph.title}`}>{ph.label}</span>
-                    <div className="flex items-center gap-1.5 font-mono">
-                      <span className={`text-base font-black ${isBelowMin ? 'text-rose-600' : 'text-gray-900'}`}>
-                        {ph.score !== null ? `${ph.score}%` : '—'}
-                      </span>
-                      {isBelowMin && (
-                        <span className="text-[9px] font-sans font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
-                          Bajo mín. {minPassingGrade}%
+                  <div key={ph.key} className={`rounded-xl border p-3 space-y-2 ${isBelowMin ? 'border-rose-300 bg-rose-50/60' : ph.box}`}>
+                    <div className="flex items-center justify-between">
+                      <span className={`font-black uppercase text-xs ${isBelowMin ? 'text-rose-800' : ph.title}`}>{ph.label}</span>
+                      <div className="flex items-center gap-1.5 font-mono">
+                        <span className={`text-base font-black ${isBelowMin ? 'text-rose-600' : 'text-gray-900'}`}>
+                          {ph.score !== null ? `${ph.score}%` : '—'}
                         </span>
-                      )}
-                      {Number(ph.adj) !== 0 && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white border border-gray-300 text-gray-700">
-                          {Number(ph.adj) > 0 ? `+${ph.adj}%` : `${ph.adj}%`}
-                        </span>
-                      )}
+                        {isBelowMin && (
+                          <span className="text-[9px] font-sans font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                            Bajo mín. {minPassingGrade}%
+                          </span>
+                        )}
+                        {Number(ph.adj) !== 0 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white border border-gray-300 text-gray-700">
+                            {Number(ph.adj) > 0 ? `+${ph.adj}%` : `${ph.adj}%`}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {ph.key === 'kata' && Array.isArray(ph.katas) && ph.katas.length > 1 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {ph.katas.map((kt) => {
-                        const ktBelow = typeof kt.score === 'number' && kt.score < minPassingGrade;
-                        return (
-                        <span key={kt.id || kt.index} className={`px-2 py-0.5 rounded-md bg-white border text-[10px] font-bold font-mono ${ktBelow ? 'border-rose-300 text-rose-700' : 'border-purple-200 text-purple-900'}`}>
-                          K{kt.index + 1} ({kt.name}): <strong>{kt.score !== null ? `${kt.score}%` : '—'}</strong>
-                        </span>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <div className="bg-white rounded-lg border border-gray-200/80 p-2.5 text-[11px] text-gray-800 min-h-[60px]">
-                    {ph.note && ph.note.trim() ? (
-                      <p className="whitespace-pre-line leading-snug">{ph.note.trim()}</p>
-                    ) : (
-                      <span className="text-gray-400 italic">Sin observaciones técnicas escritas en {ph.label}.</span>
+                    {ph.key === 'kata' && Array.isArray(ph.katas) && ph.katas.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {ph.katas.map((kt) => {
+                          const ktBelow = typeof kt.score === 'number' && kt.score < minPassingGrade;
+                          return (
+                            <span key={kt.id || kt.index} className={`px-2 py-0.5 rounded-md bg-white border text-[10px] font-bold font-mono ${ktBelow ? 'border-rose-300 text-rose-700' : 'border-purple-200 text-purple-900'}`}>
+                              K{kt.index + 1} ({kt.name}): <strong>{kt.score !== null ? `${kt.score}%` : '—'}</strong>
+                            </span>
+                          );
+                        })}
+                      </div>
                     )}
+                    <div className="bg-white rounded-lg border border-gray-200/80 p-2.5 text-[11px] text-gray-800 min-h-[60px]">
+                      {ph.note && ph.note.trim() ? (
+                        <p className="whitespace-pre-line leading-snug">{ph.note.trim()}</p>
+                      ) : (
+                        <span className="text-gray-400 italic">Sin observaciones técnicas escritas en {ph.label}.</span>
+                      )}
+                    </div>
                   </div>
-                </div>
                 );
               })}
             </div>
@@ -935,15 +950,14 @@ function StudentMonitorDrawer({
                       <td className="py-2 px-3 text-center font-mono text-gray-300">
                         —
                       </td>
-                      <td className={`py-2 px-3 text-center font-mono font-black ${
-                        totalPct === null
-                          ? 'text-gray-400'
-                          : rowVerdict.status === 'reprobado'
-                            ? 'text-rose-600'
-                            : rowVerdict.status === 'aplazado'
-                              ? 'text-amber-700'
-                              : 'text-gray-900'
-                      }`}>
+                      <td className={`py-2 px-3 text-center font-mono font-black ${totalPct === null
+                        ? 'text-gray-400'
+                        : rowVerdict.status === 'reprobado'
+                          ? 'text-rose-600'
+                          : rowVerdict.status === 'aplazado'
+                            ? 'text-amber-700'
+                            : 'text-gray-900'
+                        }`}>
                         {totalPct !== null ? `${totalPct}%` : '—'}
                       </td>
                     </tr>
@@ -1072,13 +1086,12 @@ function StudentMonitorDrawer({
                         }}
                         placeholder="—"
                         title={`Opcional • Vacío = tachón (no afecta promedio). Con nota, se evalúa contra la misma nota mínima (${minPassingGrade}%)`}
-                        className={`w-16 px-2 py-1 text-center rounded-lg border text-xs font-mono font-black outline-hidden transition-all ${
-                          parsedWrittenScore === null
-                            ? 'bg-white border-gray-300 text-gray-500 placeholder:text-gray-400 focus:border-indigo-500'
-                            : drawerVerdict.writtenFailed
-                              ? 'bg-rose-50 border-rose-400 text-rose-700 focus:border-rose-600'
-                              : 'bg-white border-indigo-300 text-indigo-950 focus:border-indigo-600'
-                        }`}
+                        className={`w-16 px-2 py-1 text-center rounded-lg border text-xs font-mono font-black outline-hidden transition-all ${parsedWrittenScore === null
+                          ? 'bg-white border-gray-300 text-gray-500 placeholder:text-gray-400 focus:border-indigo-500'
+                          : drawerVerdict.writtenFailed
+                            ? 'bg-rose-50 border-rose-400 text-rose-700 focus:border-rose-600'
+                            : 'bg-white border-indigo-300 text-indigo-950 focus:border-indigo-600'
+                          }`}
                       />
                       {parsedWrittenScore !== null && (
                         <button
@@ -1097,10 +1110,10 @@ function StudentMonitorDrawer({
                   <td className="py-2.5 px-3 text-center font-mono">
                     {calculatedFinalScore !== null ? (
                       <span className={`px-2.5 py-1 rounded-lg text-xs font-black ${drawerVerdict.status === 'aprobado'
-                          ? 'bg-emerald-600 text-white'
-                          : drawerVerdict.status === 'aplazado'
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-rose-600 text-white'
+                        ? 'bg-emerald-600 text-white'
+                        : drawerVerdict.status === 'aplazado'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-rose-600 text-white'
                         }`}>
                         {calculatedFinalScore}% ({drawerVerdict.label})
                       </span>
@@ -1238,10 +1251,10 @@ function StudentMonitorDrawer({
                           {meta?.sourceLabel && (
                             <span
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${meta.sourceType === 'stars'
-                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : meta.sourceType === 'ai'
-                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : meta.sourceType === 'ai'
+                                  ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
                                 }`}
                             >
                               <span>{meta.sourceIcon || '•'}</span>
@@ -1317,10 +1330,10 @@ function StudentMonitorDrawer({
                           {meta?.sourceLabel && (
                             <span
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${meta.sourceType === 'stars'
-                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : meta.sourceType === 'ai'
-                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : meta.sourceType === 'ai'
+                                  ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
                                 }`}
                             >
                               <span>{meta.sourceIcon || '•'}</span>
@@ -1396,10 +1409,10 @@ function StudentMonitorDrawer({
                           {meta?.sourceLabel && (
                             <span
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${meta.sourceType === 'stars'
-                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : meta.sourceType === 'ai'
-                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : meta.sourceType === 'ai'
+                                  ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
                                 }`}
                             >
                               <span>{meta.sourceIcon || '•'}</span>
@@ -1499,222 +1512,222 @@ export default function TribunalProgressMonitor({
 
     const kScore = cons?.phaseScores?.kihon !== undefined && cons?.phaseScores?.kihon !== null
       ? Number(cons.phaseScores.kihon)
-        : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : null);
-      const kaScore = cons?.phaseScores?.kata !== undefined && cons?.phaseScores?.kata !== null
-        ? Number(cons.phaseScores.kata)
-        : (kataVals.length ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : null);
-      const kuScore = cons?.phaseScores?.kumite !== undefined && cons?.phaseScores?.kumite !== null
-        ? Number(cons.phaseScores.kumite)
-        : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null);
+      : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : null);
+    const kaScore = cons?.phaseScores?.kata !== undefined && cons?.phaseScores?.kata !== null
+      ? Number(cons.phaseScores.kata)
+      : (kataVals.length ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : null);
+    const kuScore = cons?.phaseScores?.kumite !== undefined && cons?.phaseScores?.kumite !== null
+      ? Number(cons.phaseScores.kumite)
+      : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null);
 
-      const writtenScore =
-        typeof cons?.writtenScore === 'number' && Number.isFinite(cons.writtenScore)
-          ? Math.min(100, Math.max(0, Math.round(cons.writtenScore)))
-          : null;
+    const writtenScore =
+      typeof cons?.writtenScore === 'number' && Number.isFinite(cons.writtenScore)
+        ? Math.min(100, Math.max(0, Math.round(cons.writtenScore)))
+        : null;
 
-      const phaseScoresList = [kScore, kaScore, kuScore].filter(v => typeof v === 'number' && v > 0);
-      if (writtenScore !== null) phaseScoresList.push(writtenScore);
-      const finalScore = cons?.finalGrade !== undefined && cons?.finalGrade !== null
-        ? Number(cons.finalGrade)
-        : (phaseScoresList.length > 0
-          ? Math.round(phaseScoresList.reduce((a, b) => a + b, 0) / phaseScoresList.length)
-          : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : null));
+    const phaseScoresList = [kScore, kaScore, kuScore].filter(v => typeof v === 'number' && v > 0);
+    if (writtenScore !== null) phaseScoresList.push(writtenScore);
+    const finalScore = cons?.finalGrade !== undefined && cons?.finalGrade !== null
+      ? Number(cons.finalGrade)
+      : (phaseScoresList.length > 0
+        ? Math.round(phaseScoresList.reduce((a, b) => a + b, 0) / phaseScoresList.length)
+        : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : null));
 
-      const allSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
-      const studentSyllabus = findSyllabusForStudent(allSyllabi, st);
-      const studentTechs = studentSyllabus?.techniques || progressData?.syllabusTechniques || [];
-      const studentAspects = studentSyllabus?.technicalAspects || [];
-      const studentKatas = getKatasFromSyllabus(studentSyllabus);
+    const allSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
+    const studentSyllabus = findSyllabusForStudent(allSyllabi, st);
+    const studentTechs = studentSyllabus?.techniques || progressData?.syllabusTechniques || [];
+    const studentAspects = studentSyllabus?.technicalAspects || [];
+    const studentKatas = getKatasFromSyllabus(studentSyllabus);
 
-      const pdfKihonAspectScores = extractAspectScoresFromEvaluations({
-        evaluations: evalItems,
-        phase: 'kihon',
-        techniques: studentTechs,
-        technicalAspects: studentAspects,
-        starThreshold: 9
-      });
-      const pdfKataAspectScores = extractAspectScoresFromEvaluations({
-        evaluations: evalItems,
-        phase: 'kata',
-        techniques: studentTechs,
-        technicalAspects: studentAspects,
-        starThreshold: 9
-      });
-      const pdfKumiteAspectScores = extractAspectScoresFromEvaluations({
-        evaluations: evalItems,
-        phase: 'kumite',
-        techniques: studentTechs,
-        technicalAspects: studentAspects,
-        starThreshold: 9
-      });
+    const pdfKihonAspectScores = extractAspectScoresFromEvaluations({
+      evaluations: evalItems,
+      phase: 'kihon',
+      techniques: studentTechs,
+      technicalAspects: studentAspects,
+      starThreshold: 9
+    });
+    const pdfKataAspectScores = extractAspectScoresFromEvaluations({
+      evaluations: evalItems,
+      phase: 'kata',
+      techniques: studentTechs,
+      technicalAspects: studentAspects,
+      starThreshold: 9
+    });
+    const pdfKumiteAspectScores = extractAspectScoresFromEvaluations({
+      evaluations: evalItems,
+      phase: 'kumite',
+      techniques: studentTechs,
+      technicalAspects: studentAspects,
+      starThreshold: 9
+    });
 
-      const kihonTechScores = studentTechs
-        .filter(t => (t.group || t.phase || 'kihon').toLowerCase() === 'kihon')
-        .map(t => {
-          const vals = evalItems.map(e => getTechScoreFromEvalRecord(e.evalRecord, t.id)).filter(v => typeof v === 'number');
-          const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
-          return { id: t.id, name: t.name, score: avg };
-        });
-
-      const kataTechScores = studentKatas.map((k, kIdx) => {
-        const vals = evalItems
-          .map(e => {
-            const perKatas = getIndividualKataScoresFromEvalRecord(e.evalRecord, studentKatas);
-            return perKatas[kIdx]?.score ?? getTechScoreFromEvalRecord(e.evalRecord, k.id);
-          })
-          .filter(v => typeof v === 'number');
+    const kihonTechScores = studentTechs
+      .filter(t => (t.group || t.phase || 'kihon').toLowerCase() === 'kihon')
+      .map(t => {
+        const vals = evalItems.map(e => getTechScoreFromEvalRecord(e.evalRecord, t.id)).filter(v => typeof v === 'number');
         const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
-        return { id: k.id, name: k.name, score: avg };
+        return { id: t.id, name: t.name, score: avg };
       });
 
-      const kumiteTechScores = studentTechs
-        .filter(t => (t.group || t.phase || '').toLowerCase() === 'kumite')
-        .map(t => {
-          const vals = evalItems.map(e => getTechScoreFromEvalRecord(e.evalRecord, t.id)).filter(v => typeof v === 'number');
-          const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
-          return { id: t.id, name: t.name, score: avg };
-        });
+    const kataTechScores = studentKatas.map((k, kIdx) => {
+      const vals = evalItems
+        .map(e => {
+          const perKatas = getIndividualKataScoresFromEvalRecord(e.evalRecord, studentKatas);
+          return perKatas[kIdx]?.score ?? getTechScoreFromEvalRecord(e.evalRecord, k.id);
+        })
+        .filter(v => typeof v === 'number');
+      const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+      return { id: k.id, name: k.name, score: avg };
+    });
 
-      const kihonRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kihon })).filter(i => i.note);
-      const kumiteRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kumite })).filter(i => i.note);
+    const kumiteTechScores = studentTechs
+      .filter(t => (t.group || t.phase || '').toLowerCase() === 'kumite')
+      .map(t => {
+        const vals = evalItems.map(e => getTechScoreFromEvalRecord(e.evalRecord, t.id)).filter(v => typeof v === 'number');
+        const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+        return { id: t.id, name: t.name, score: avg };
+      });
 
-      const customKihon = cons?.customPhaseBullets?.kihon;
-      const customKata = cons?.customPhaseBullets?.kata;
-      const customKumite = cons?.customPhaseBullets?.kumite;
+    const kihonRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kihon })).filter(i => i.note);
+    const kumiteRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kumite })).filter(i => i.note);
 
-      const resolvedKihonNotes = (customKihon && customKihon.length > 0)
-        ? customKihon.map(b => extractBulletText(b)).filter(Boolean).join('\n')
-        : synthesizePhaseBulletsWithAI({
-          phase: 'kihon',
-          notesList: kihonRawList,
-          techniqueScores: kihonTechScores,
-          aspectScores: pdfKihonAspectScores,
-          phaseAverage: kScore,
-          targetRank
-        }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+    const customKihon = cons?.customPhaseBullets?.kihon;
+    const customKata = cons?.customPhaseBullets?.kata;
+    const customKumite = cons?.customPhaseBullets?.kumite;
 
-      let resolvedKataNotes = '';
-      let katasPayload = [];
+    const resolvedKihonNotes = (customKihon && customKihon.length > 0)
+      ? customKihon.map(b => extractBulletText(b)).filter(Boolean).join('\n')
+      : synthesizePhaseBulletsWithAI({
+        phase: 'kihon',
+        notesList: kihonRawList,
+        techniqueScores: kihonTechScores,
+        aspectScores: pdfKihonAspectScores,
+        phaseAverage: kScore,
+        targetRank
+      }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
 
-      if (customKata && customKata.length > 0) {
-        resolvedKataNotes = customKata.map(b => extractBulletText(b)).filter(Boolean).join('\n');
-        if (studentKatas.length > 1) {
-          katasPayload = studentKatas.map((kt, idx) => ({
-            name: kt.name || `Kata ${idx + 1}`,
-            score: kataTechScores[idx]?.score ?? kaScore,
-            text: idx === 0 ? resolvedKataNotes : ''
-          }));
-        } else {
-          katasPayload = [
-            { name: kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial', score: kaScore, text: resolvedKataNotes }
-          ];
-        }
-      } else if (studentKatas.length > 1) {
-        katasPayload = studentKatas.map((kt, idx) => {
-          const noteKey = idx === 0 ? 'kata' : `kata_${idx + 1}`;
-          const kataRaw = evalItems
-            .map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.[noteKey] }))
-            .filter(i => i.note);
-          const prefix = idx === 0 ? 'kata' : `kata${idx + 1}`;
-          const kataSpecificAspects = pdfKataAspectScores.filter((a) => {
-            const lk = String(a.key || '').toLowerCase();
-            return idx === 0 ? (lk.startsWith('kata_kata_') || lk.startsWith('kata_rubric_')) : lk.startsWith(`${prefix}_`);
-          });
-          const ktScore = kataTechScores[idx]?.score ?? kaScore;
-          const ktNotes = synthesizePhaseBulletsWithAI({
-            phase: 'kata',
-            notesList: kataRaw,
-            techniqueScores: kataTechScores[idx] ? [kataTechScores[idx]] : [],
-            aspectScores: kataSpecificAspects,
-            phaseAverage: ktScore,
-            targetRank,
-            specificKataName: kt.name
-          }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+    let resolvedKataNotes = '';
+    let katasPayload = [];
 
-          return {
-            name: kt.name || `Kata ${idx + 1}`,
-            score: ktScore,
-            text: ktNotes
-          };
-        });
-        resolvedKataNotes = katasPayload.map(k => k.text).filter(Boolean).join('\n');
+    if (customKata && customKata.length > 0) {
+      resolvedKataNotes = customKata.map(b => extractBulletText(b)).filter(Boolean).join('\n');
+      if (studentKatas.length > 1) {
+        katasPayload = studentKatas.map((kt, idx) => ({
+          name: kt.name || `Kata ${idx + 1}`,
+          score: kataTechScores[idx]?.score ?? kaScore,
+          text: idx === 0 ? resolvedKataNotes : ''
+        }));
       } else {
-        const k1Name = kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial';
-        const kataRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kata })).filter(i => i.note);
-        resolvedKataNotes = synthesizePhaseBulletsWithAI({
-          phase: 'kata',
-          notesList: kataRawList,
-          techniqueScores: kataTechScores,
-          aspectScores: pdfKataAspectScores,
-          phaseAverage: kaScore,
-          targetRank,
-          specificKataName: k1Name
-        }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
         katasPayload = [
-          { name: k1Name, score: kaScore, text: resolvedKataNotes }
+          { name: kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial', score: kaScore, text: resolvedKataNotes }
         ];
       }
-
-      const resolvedKumiteNotes = (customKumite && customKumite.length > 0)
-        ? customKumite.map(b => extractBulletText(b)).filter(Boolean).join('\n')
-        : synthesizePhaseBulletsWithAI({
-          phase: 'kumite',
-          notesList: kumiteRawList,
-          techniqueScores: kumiteTechScores,
-          aspectScores: pdfKumiteAspectScores,
-          phaseAverage: kuScore,
-          targetRank
+    } else if (studentKatas.length > 1) {
+      katasPayload = studentKatas.map((kt, idx) => {
+        const noteKey = idx === 0 ? 'kata' : `kata_${idx + 1}`;
+        const kataRaw = evalItems
+          .map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.[noteKey] }))
+          .filter(i => i.note);
+        const prefix = idx === 0 ? 'kata' : `kata${idx + 1}`;
+        const kataSpecificAspects = pdfKataAspectScores.filter((a) => {
+          const lk = String(a.key || '').toLowerCase();
+          return idx === 0 ? (lk.startsWith('kata_kata_') || lk.startsWith('kata_rubric_')) : lk.startsWith(`${prefix}_`);
+        });
+        const ktScore = kataTechScores[idx]?.score ?? kaScore;
+        const ktNotes = synthesizePhaseBulletsWithAI({
+          phase: 'kata',
+          notesList: kataRaw,
+          techniqueScores: kataTechScores[idx] ? [kataTechScores[idx]] : [],
+          aspectScores: kataSpecificAspects,
+          phaseAverage: ktScore,
+          targetRank,
+          specificKataName: kt.name
         }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
 
-      const positiveText = (st?.positiveAspects || '').trim();
-      const adj = Number(cons?.martialAdjustment) || 0;
-      const baseTechnical = (typeof cons?.technicalPercentage === 'number' && cons.technicalPercentage > 0)
-        ? Number(cons.technicalPercentage)
-        : finalScore;
-      const adjustedFinalScore = (cons?.finalGrade !== undefined && cons?.finalGrade !== null)
-        ? Math.min(100, Math.max(0, Math.round(Number(cons.finalGrade))))
-        : Math.min(100, Math.max(0, Math.round((baseTechnical || 75) + adj)));
-      const minPassingGrade = getMinPassingScore(targetRank, gradeConfig);
-      const pdfVerdict = evaluateTechnicalExamVerdict({
-        kihonScore: kScore,
-        kataScore: kaScore,
-        kumiteScore: kuScore,
-        writtenScore,
-        finalScore: adjustedFinalScore,
-        targetRank,
-        minPassingScore: minPassingGrade
+        return {
+          name: kt.name || `Kata ${idx + 1}`,
+          score: ktScore,
+          text: ktNotes
+        };
       });
-
-      return {
-        studentName,
-        currentRank,
-        dojoName,
-        dojoSensei,
+      resolvedKataNotes = katasPayload.map(k => k.text).filter(Boolean).join('\n');
+    } else {
+      const k1Name = kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial';
+      const kataRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kata })).filter(i => i.note);
+      resolvedKataNotes = synthesizePhaseBulletsWithAI({
+        phase: 'kata',
+        notesList: kataRawList,
+        techniqueScores: kataTechScores,
+        aspectScores: pdfKataAspectScores,
+        phaseAverage: kaScore,
         targetRank,
-        examDate,
-        kihonScore: kScore,
-        kataScore: kaScore,
-        kumiteScore: kuScore,
-        writtenScore,
-        technicalScore: baseTechnical,
-        finalScore: adjustedFinalScore,
-        martialAdjustment: adj,
-        martialAdjustmentReason: cons?.martialAdjustmentReason || '',
-        isPassed: pdfVerdict.isPassed,
-        verdictLabel: pdfVerdict.label,
-        minPassingScore: minPassingGrade,
-        kihonText: resolvedKihonNotes,
-        kataText: resolvedKataNotes,
-        kumiteText: resolvedKumiteNotes,
-        katas: katasPayload,
-        kata1Name: katasPayload[0]?.name,
-        kata1Score: katasPayload[0]?.score,
-        kata1Text: katasPayload[0]?.text,
-        positiveText,
-        finalComments: (cons?.finalComments || '').trim(),
-        _generalComment: cons?.observations || 'Seguir las observaciones para pulir su técnica hacia su siguiente grado.',
-        evaluators: evalItems.map(e => ({ name: e.evaluator.name, role: e.evaluator.role }))
-      };
+        specificKataName: k1Name
+      }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+      katasPayload = [
+        { name: k1Name, score: kaScore, text: resolvedKataNotes }
+      ];
+    }
+
+    const resolvedKumiteNotes = (customKumite && customKumite.length > 0)
+      ? customKumite.map(b => extractBulletText(b)).filter(Boolean).join('\n')
+      : synthesizePhaseBulletsWithAI({
+        phase: 'kumite',
+        notesList: kumiteRawList,
+        techniqueScores: kumiteTechScores,
+        aspectScores: pdfKumiteAspectScores,
+        phaseAverage: kuScore,
+        targetRank
+      }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+
+    const positiveText = (st?.positiveAspects || '').trim();
+    const adj = Number(cons?.martialAdjustment) || 0;
+    const baseTechnical = (typeof cons?.technicalPercentage === 'number' && cons.technicalPercentage > 0)
+      ? Number(cons.technicalPercentage)
+      : finalScore;
+    const adjustedFinalScore = (cons?.finalGrade !== undefined && cons?.finalGrade !== null)
+      ? Math.min(100, Math.max(0, Math.round(Number(cons.finalGrade))))
+      : Math.min(100, Math.max(0, Math.round((baseTechnical || 75) + adj)));
+    const minPassingGrade = getMinPassingScore(targetRank, gradeConfig);
+    const pdfVerdict = evaluateTechnicalExamVerdict({
+      kihonScore: kScore,
+      kataScore: kaScore,
+      kumiteScore: kuScore,
+      writtenScore,
+      finalScore: adjustedFinalScore,
+      targetRank,
+      minPassingScore: minPassingGrade
+    });
+
+    return {
+      studentName,
+      currentRank,
+      dojoName,
+      dojoSensei,
+      targetRank,
+      examDate,
+      kihonScore: kScore,
+      kataScore: kaScore,
+      kumiteScore: kuScore,
+      writtenScore,
+      technicalScore: baseTechnical,
+      finalScore: adjustedFinalScore,
+      martialAdjustment: adj,
+      martialAdjustmentReason: cons?.martialAdjustmentReason || '',
+      isPassed: pdfVerdict.isPassed,
+      verdictLabel: pdfVerdict.label,
+      minPassingScore: minPassingGrade,
+      kihonText: resolvedKihonNotes,
+      kataText: resolvedKataNotes,
+      kumiteText: resolvedKumiteNotes,
+      katas: katasPayload,
+      kata1Name: katasPayload[0]?.name,
+      kata1Score: katasPayload[0]?.score,
+      kata1Text: katasPayload[0]?.text,
+      positiveText,
+      finalComments: (cons?.finalComments || '').trim(),
+      _generalComment: cons?.observations || 'Seguir las observaciones para pulir su técnica hacia su siguiente grado.',
+      evaluators: evalItems.map(e => ({ name: e.evaluator.name, role: e.evaluator.role }))
+    };
   };
 
   // Descarga directa del Certificado Oficial en PDF para un estudiante
@@ -1984,10 +1997,10 @@ export default function TribunalProgressMonitor({
       const targetIds = Array.isArray(studentIds) && studentIds.length > 0
         ? Array.from(new Set(studentIds.map(id => String(id).trim()).filter(Boolean)))
         : Array.from(new Set(
-            (progressData?.aspirants || call?.aspirants || [])
-              .map(a => String(a.studentId || '').trim())
-              .filter(Boolean)
-          ));
+          (progressData?.aspirants || call?.aspirants || [])
+            .map(a => String(a.studentId || '').trim())
+            .filter(Boolean)
+        ));
 
       if (targetIds.length === 0) {
         setBatchSaveFeedback({
@@ -2616,13 +2629,13 @@ export default function TribunalProgressMonitor({
 
             {/* Banner Global de Estado del Tribunal + Botón Oficial de Cálculo y Grabado */}
             <div className={`rounded-xl border p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${allEvsSynced
-                ? 'bg-emerald-50/90 border-emerald-300'
-                : 'bg-amber-50/70 border-amber-200'
+              ? 'bg-emerald-50/90 border-emerald-300'
+              : 'bg-amber-50/70 border-amber-200'
               }`}>
               <div className="flex items-start gap-2.5">
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${allEvsSynced
-                    ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
-                    : 'bg-amber-100 border-amber-300 text-amber-700'
+                  ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
+                  : 'bg-amber-100 border-amber-300 text-amber-700'
                   }`}>
                   {allEvsSynced ? <CheckCircle2 className="w-5 h-5" /> : <Database className="w-5 h-5" />}
                 </div>
@@ -2634,8 +2647,8 @@ export default function TribunalProgressMonitor({
                         : `Sincronización en Progreso (${syncedEvsCount} de ${totalEvs} Senseis al 100% en BD)`}
                     </h4>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono border ${allPersisted
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                        : 'bg-white text-gray-700 border-gray-300'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-white text-gray-700 border-gray-300'
                       }`}>
                       {savedConsCount}/{totalAsp} promedios grabados en BD
                     </span>
@@ -2646,8 +2659,8 @@ export default function TribunalProgressMonitor({
                       return (
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${pendingAi > 0
-                              ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
-                              : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
+                            : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                             }`}
                           title="Estado de síntesis IA respecto a notas y estrellas actuales en MongoDB"
                         >
@@ -2729,8 +2742,8 @@ export default function TribunalProgressMonitor({
                       onClick={() => handleBatchConsolidateAverages({ allowPartial: false })}
                       disabled={isBatchSavingAverages || isBatchSynthesizingAi}
                       className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 ${allEvsSynced
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                          : 'bg-[#2D2E83] hover:bg-[#222368] text-white'
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-[#2D2E83] hover:bg-[#222368] text-white'
                         }`}
                     >
                       {isBatchSavingAverages ? (
@@ -2804,10 +2817,10 @@ export default function TribunalProgressMonitor({
             {/* Confirmación irrefutable del grabado oficial en MongoDB */}
             {batchSaveFeedback && (
               <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-start justify-between gap-2 ${batchSaveFeedback.type === 'success'
-                  ? 'bg-emerald-600 text-white border-emerald-500 shadow-md'
-                  : batchSaveFeedback.type === 'warning'
-                    ? 'bg-amber-50 text-amber-950 border-amber-300'
-                    : 'bg-rose-50 text-rose-900 border-rose-300'
+                ? 'bg-emerald-600 text-white border-emerald-500 shadow-md'
+                : batchSaveFeedback.type === 'warning'
+                  ? 'bg-amber-50 text-amber-950 border-amber-300'
+                  : 'bg-rose-50 text-rose-900 border-rose-300'
                 }`}>
                 <div className="flex items-start gap-2">
                   {batchSaveFeedback.type === 'success' ? (
@@ -2849,10 +2862,10 @@ export default function TribunalProgressMonitor({
                   <div
                     key={item.evaluator?.email || idx}
                     className={`rounded-xl border p-3 space-y-2 transition-all ${isDone
-                        ? 'bg-emerald-50/70 border-emerald-300'
-                        : hasStarted
-                          ? 'bg-blue-50/40 border-blue-200'
-                          : 'bg-gray-50 border-gray-200'
+                      ? 'bg-emerald-50/70 border-emerald-300'
+                      : hasStarted
+                        ? 'bg-blue-50/40 border-blue-200'
+                        : 'bg-gray-50 border-gray-200'
                       }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -2865,10 +2878,10 @@ export default function TribunalProgressMonitor({
                         </div>
                       </div>
                       <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase shrink-0 border ${isDone
-                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          : hasStarted
-                            ? 'bg-blue-100 text-blue-800 border-blue-200'
-                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : hasStarted
+                          ? 'bg-blue-100 text-blue-800 border-blue-200'
+                          : 'bg-gray-100 text-gray-500 border-gray-200'
                         }`}>
                         {isDone ? '✓ 100% BD' : hasStarted ? `${pct}% BD` : 'Esperando'}
                       </span>
@@ -2925,8 +2938,8 @@ export default function TribunalProgressMonitor({
                 type="button"
                 onClick={() => setSelectedBloqueIndex('all')}
                 className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedBloqueIndex === 'all'
-                    ? 'bg-[#2D2E83] text-white shadow-2xs'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  ? 'bg-[#2D2E83] text-white shadow-2xs'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                   }`}
               >
                 Todos ({schedules.length})
@@ -2937,8 +2950,8 @@ export default function TribunalProgressMonitor({
                   type="button"
                   onClick={() => setSelectedBloqueIndex(sIdx)}
                   className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${selectedBloqueIndex === sIdx
-                      ? 'bg-[#2D2E83] text-white shadow-2xs'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    ? 'bg-[#2D2E83] text-white shadow-2xs'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     }`}
                 >
                   {sch.blockName || `Bloque ${sIdx + 1}`} ({sch.studentIds?.length || 0})
@@ -3216,10 +3229,10 @@ export default function TribunalProgressMonitor({
                                         {isRated && senseiTotal !== null ? (
                                           <div className="inline-flex flex-col items-center gap-0.5">
                                             <span className={`px-2 py-0.5 rounded-md text-xs font-mono font-black border ${senseiVerdictRow.status === 'aprobado'
-                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                                : senseiVerdictRow.status === 'aplazado'
-                                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                                  : 'bg-rose-50 text-rose-800 border-rose-300'
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                              : senseiVerdictRow.status === 'aplazado'
+                                                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                : 'bg-rose-50 text-rose-800 border-rose-300'
                                               }`}>
                                               {senseiTotal}%
                                             </span>
@@ -3266,10 +3279,10 @@ export default function TribunalProgressMonitor({
                                       return (
                                         <div className="inline-flex flex-col items-center gap-0.5">
                                           <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${stVerdict.status === 'aprobado'
-                                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                              : stVerdict.status === 'aplazado'
-                                                ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                                : 'bg-rose-100 text-rose-900 border-rose-300'
+                                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                            : stVerdict.status === 'aplazado'
+                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                              : 'bg-rose-100 text-rose-900 border-rose-300'
                                             }`}>
                                             {finalVal}% {stVerdict.status === 'aprobado' ? '✓' : stVerdict.status === 'aplazado' ? 'Aplazado' : '✗'}
                                           </span>
@@ -3297,8 +3310,8 @@ export default function TribunalProgressMonitor({
                                           <div className="flex items-center gap-1 flex-wrap justify-center mt-0.5">
                                             <span
                                               className={`text-[8.5px] font-sans font-bold px-1.5 py-0.2 rounded border ${isAllSenseisForStudent
-                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : 'bg-amber-50 text-amber-800 border-amber-200'
                                                 }`}
                                               title={`${ratedEvsForRow} de ${totalEvsForRow} Senseis con nota en MongoDB`}
                                             >
@@ -3306,8 +3319,8 @@ export default function TribunalProgressMonitor({
                                             </span>
                                             <span
                                               className={`text-[8.5px] font-sans font-black px-1.5 py-0.2 rounded border ${isPersistedInDb
-                                                  ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                                                  : 'bg-gray-100 text-gray-500 border-gray-200'
+                                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                                : 'bg-gray-100 text-gray-500 border-gray-200'
                                                 }`}
                                               title={isPersistedInDb ? 'Promedio oficial grabado en MongoDB (TechnicalExamConsolidation)' : 'Aún no grabado como dictamen oficial en MongoDB'}
                                             >
@@ -3319,8 +3332,8 @@ export default function TribunalProgressMonitor({
                                               return (
                                                 <span
                                                   className={`text-[8.5px] font-sans font-black px-1.5 py-0.2 rounded border ${aiStat.hasPendingChanges
-                                                      ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                                     }`}
                                                   title={aiStat.hasPendingChanges
                                                     ? 'Tiene notas o estrellas nuevas pendientes de resumir con Gemini IA'

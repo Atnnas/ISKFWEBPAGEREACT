@@ -22,9 +22,18 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
-  Building2
+  Building2,
+  Database,
+  RefreshCw,
+  WifiOff,
+  CheckCircle2
 } from 'lucide-react';
 import fondoInicioNuevo from '../../assets/images/Fondo-inicio-nuevo.jpg';
+import {
+  getPendingUniversalCount,
+  subscribeUniversalOutbox
+} from '../../lib/offline/iskfUniversalDb';
+import { flushAllUniversalOutboxes } from '../../lib/offline/universalOutboxRegistry';
 
 const subscribeSidebar = (onStoreChange) => {
   if (typeof window === 'undefined') return () => {};
@@ -96,6 +105,97 @@ export default function AdminLayoutShell({ children, user }) {
   const isWrittenOpen = writtenOverride !== null ? writtenOverride : isWrittenRoute;
   const toggleWrittenMenu = () => {
     setWrittenOverride(prev => (prev === null ? !isWrittenRoute : !prev));
+  };
+
+  // Estado global de sincronización Dexie (garantiza 0 pérdida de escrituras en toda la plataforma)
+  const [dexiePendingCount, setDexiePendingCount] = useState(0);
+  const [isOffline, setIsOffline] = useState(false);
+  const [isFlushingDexie, setIsFlushingDexie] = useState(false);
+  const [dexieSyncToast, setDexieSyncToast] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+
+    const refreshCount = async () => {
+      const count = await getPendingUniversalCount();
+      if (active) setDexiePendingCount(count);
+    };
+
+    const runAutoFlush = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (active) setIsOffline(true);
+        await refreshCount();
+        return;
+      }
+      if (active) setIsOffline(false);
+      const countBefore = await getPendingUniversalCount();
+      if (countBefore === 0) {
+        if (active) setDexiePendingCount(0);
+        return;
+      }
+      if (active) setIsFlushingDexie(true);
+      try {
+        const res = await flushAllUniversalOutboxes();
+        if (!active) return;
+        setDexiePendingCount(res.remainingCount || 0);
+        if (res.flushedCount > 0) {
+          setDexieSyncToast(`✓ ${res.flushedCount} cambio${res.flushedCount === 1 ? '' : 's'} sincronizado${res.flushedCount === 1 ? '' : 's'} con MongoDB`);
+          setTimeout(() => {
+            if (active) setDexieSyncToast(null);
+          }, 4000);
+        }
+      } finally {
+        if (active) setIsFlushingDexie(false);
+      }
+    };
+
+    setIsOffline(typeof navigator !== 'undefined' && navigator.onLine === false);
+    runAutoFlush();
+
+    const unsub = subscribeUniversalOutbox(() => {
+      refreshCount();
+    });
+    const onOnline = () => {
+      setIsOffline(false);
+      runAutoFlush();
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+      refreshCount();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runAutoFlush();
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      active = false;
+      unsub();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const handleManualDexieFlush = async () => {
+    if (isFlushingDexie) return;
+    setIsFlushingDexie(true);
+    try {
+      const res = await flushAllUniversalOutboxes();
+      setDexiePendingCount(res.remainingCount || 0);
+      if (res.flushedCount > 0) {
+        setDexieSyncToast(`✓ ${res.flushedCount} cambio${res.flushedCount === 1 ? '' : 's'} sincronizado${res.flushedCount === 1 ? '' : 's'} con MongoDB`);
+        setTimeout(() => setDexieSyncToast(null), 4000);
+      }
+    } finally {
+      setIsFlushingDexie(false);
+    }
   };
 
   // Activar escalamiento tipográfico del +10% de forma scoped en el documento
@@ -678,6 +778,45 @@ export default function AdminLayoutShell({ children, user }) {
       >
         {children}
       </main>
+
+      {/* Píldora flotante de Respaldo y Sincronización Dexie (solo visible cuando hay cambios locales, sin conexión o recién sincronizado) */}
+      {(isOffline || dexiePendingCount > 0 || dexieSyncToast) && (
+        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-200">
+          {dexieSyncToast ? (
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-emerald-600 text-white text-xs font-bold shadow-lg border border-emerald-500">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{dexieSyncToast}</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleManualDexieFlush}
+              disabled={isFlushingDexie || isOffline}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-black shadow-lg border transition-all cursor-pointer disabled:cursor-default ${
+                isOffline
+                  ? 'bg-amber-950 text-amber-100 border-amber-700'
+                  : 'bg-[#2D2E83] hover:bg-[#222368] text-white border-indigo-400'
+              }`}
+              title="Respaldo local Dexie activo: tus cambios están seguros y se sincronizan automáticamente con MongoDB"
+            >
+              {isFlushingDexie ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : isOffline ? (
+                <WifiOff className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <Database className="w-3.5 h-3.5 text-indigo-200" />
+              )}
+              <span>
+                {isOffline
+                  ? `Modo Local Dexie${dexiePendingCount > 0 ? ` • ${dexiePendingCount} pendiente${dexiePendingCount === 1 ? '' : 's'}` : ''}`
+                  : isFlushingDexie
+                    ? 'Sincronizando con MongoDB...'
+                    : `${dexiePendingCount} cambio${dexiePendingCount === 1 ? '' : 's'} en Dexie • Sincronizar`}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

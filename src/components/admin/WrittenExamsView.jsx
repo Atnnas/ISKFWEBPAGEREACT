@@ -32,6 +32,7 @@ import {
 } from '../../lib/actions/examinations';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 
 export default function WrittenExamsView({ initialExams = [] }) {
   const [exams, setExams] = useState(initialExams);
@@ -192,42 +193,62 @@ export default function WrittenExamsView({ initialExams = [] }) {
     setIsSaving(true);
     try {
       if (examModalMode === 'create') {
-        const res = await createWrittenExam({
+        const createPayload = {
           name: examNameInput.trim(),
           description: examDescInput.trim(),
           passingPercentage: Number(examPassingPercentageInput) || 70,
           weightPercentage: Number(examWeightPercentageInput) || 15,
           questions: []
+        };
+        const res = await executeResilientWrite({
+          opKey: `writtenExams:create:${Date.now()}`,
+          module: 'writtenExams',
+          actionName: 'examinations:createWrittenExam',
+          label: `Crear examen escrito ${createPayload.name}`,
+          payload: createPayload,
+          executor: createWrittenExam
         });
 
-        if (res.success && res.exam) {
-          setExams([res.exam, ...exams]);
-          setSelectedExamId(res.exam.id || res.exam._id);
+        if (res.success && (res.exam || res.queuedOffline)) {
+          const tempId = `local_we_${Date.now()}`;
+          const newEx = res.exam || { ...createPayload, id: tempId, _id: tempId };
+          setExams(prev => {
+            const next = [newEx, ...prev];
+            writeDexieCache('written_exams_bank', 'writtenExams', next);
+            return next;
+          });
+          setSelectedExamId(newEx.id || newEx._id);
           setIsExamModalOpen(false);
           setCurrentView('builder'); // Abre directamente para agregar preguntas
         } else {
           showAlert("Error al crear el examen en la base de datos: " + (res.error || ""), "Error", true);
         }
       } else {
-        const res = await updateWrittenExam(selectedExamId, {
+        const updatePayload = {
           name: examNameInput.trim(),
           description: examDescInput.trim(),
           passingPercentage: Number(examPassingPercentageInput) || 70,
           weightPercentage: Number(examWeightPercentageInput) || 15
+        };
+        const res = await executeResilientWrite({
+          opKey: `writtenExams:update:${selectedExamId}`,
+          module: 'writtenExams',
+          actionName: 'examinations:updateWrittenExam',
+          label: `Actualizar examen escrito ${updatePayload.name}`,
+          payload: { id: selectedExamId, data: updatePayload },
+          executor: (p) => updateWrittenExam(p.id, p.data)
         });
 
         if (res.success) {
-          setExams(exams.map(ex => 
-            (ex.id === selectedExamId || ex._id === selectedExamId)
-              ? { 
-                  ...ex, 
-                  name: examNameInput.trim(), 
-                  description: examDescInput.trim(),
-                  passingPercentage: Number(examPassingPercentageInput) || 70,
-                  weightPercentage: Number(examWeightPercentageInput) || 15
-                }
-              : ex
-          ));
+          setExams(prev => {
+            const next = prev.map(ex => 
+              (ex.id === selectedExamId || ex._id === selectedExamId)
+                ? { ...ex, ...updatePayload }
+                : ex
+            );
+            writeDexieCache('written_exams_bank', 'writtenExams', next);
+            return next;
+          });
           setIsExamModalOpen(false);
         } else {
           showAlert("Error al actualizar el examen: " + (res.error || ""), "Error", true);
@@ -252,9 +273,20 @@ export default function WrittenExamsView({ initialExams = [] }) {
       onConfirm: async () => {
         setIsSaving(true);
         try {
-          const res = await deleteWrittenExam(examId);
+          const res = await executeResilientWrite({
+            opKey: `writtenExams:delete:${examId}`,
+            module: 'writtenExams',
+            actionName: 'examinations:deleteWrittenExam',
+            label: 'Eliminar examen escrito',
+            payload: { id: examId },
+            executor: (p) => deleteWrittenExam(p.id)
+          });
           if (res.success) {
-            setExams(prev => prev.filter(ex => ex.id !== examId && ex._id !== examId));
+            setExams(prev => {
+              const next = prev.filter(ex => ex.id !== examId && ex._id !== examId);
+              writeDexieCache('written_exams_bank', 'writtenExams', next);
+              return next;
+            });
             if (selectedExamId === examId) {
               setCurrentView('list');
               setSelectedExamId(null);
@@ -404,15 +436,26 @@ export default function WrittenExamsView({ initialExams = [] }) {
     setIsSaving(true);
     try {
       const realId = targetExam.id || targetExam._id;
-      const res = await saveExamQuestions(realId, updatedQuestions);
+      const res = await executeResilientWrite({
+        opKey: `writtenExams:questions:${realId}`,
+        module: 'writtenExams',
+        actionName: 'examinations:saveExamQuestions',
+        label: `Guardar preguntas de ${targetExam.name || 'examen'}`,
+        payload: { examId: realId, questions: updatedQuestions },
+        executor: (p) => saveExamQuestions(p.examId, p.questions)
+      });
 
       if (res.success) {
-        setExams(exams.map(ex => {
-          if (ex.id === realId || ex._id === realId) {
-            return { ...ex, questions: updatedQuestions };
-          }
-          return ex;
-        }));
+        setExams(prev => {
+          const next = prev.map(ex => {
+            if (ex.id === realId || ex._id === realId) {
+              return { ...ex, questions: updatedQuestions };
+            }
+            return ex;
+          });
+          writeDexieCache('written_exams_bank', 'writtenExams', next);
+          return next;
+        });
         setIsQuestionModalOpen(false);
       } else {
         showAlert("Error al guardar en la base de datos: " + (res.error || ""), "Error", true);
@@ -441,14 +484,25 @@ export default function WrittenExamsView({ initialExams = [] }) {
 
         setIsSaving(true);
         try {
-          const res = await saveExamQuestions(realId, updatedQuestions);
+          const res = await executeResilientWrite({
+            opKey: `writtenExams:questions:${realId}`,
+            module: 'writtenExams',
+            actionName: 'examinations:saveExamQuestions',
+            label: 'Eliminar pregunta de examen',
+            payload: { examId: realId, questions: updatedQuestions },
+            executor: (p) => saveExamQuestions(p.examId, p.questions)
+          });
           if (res.success) {
-            setExams(prev => prev.map(ex => {
-              if (ex.id === realId || ex._id === realId) {
-                return { ...ex, questions: updatedQuestions };
-              }
-              return ex;
-            }));
+            setExams(prev => {
+              const next = prev.map(ex => {
+                if (ex.id === realId || ex._id === realId) {
+                  return { ...ex, questions: updatedQuestions };
+                }
+                return ex;
+              });
+              writeDexieCache('written_exams_bank', 'writtenExams', next);
+              return next;
+            });
           } else {
             showAlert("Error al eliminar la pregunta: " + (res.error || ""), "Error", true);
           }

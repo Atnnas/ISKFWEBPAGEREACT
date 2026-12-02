@@ -102,6 +102,11 @@ import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConf
 import { synthesizePhaseBulletsWithAI, extractAspectScoresFromEvaluations } from '../../lib/utils/martialAiSynthesizer';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
+import {
+  readDexieCache,
+  writeDexieCache,
+  executeResilientWrite
+} from '../../lib/offline/iskfUniversalDb';
 import TimePickerField from '../ui/TimePickerField';
 import DatePickerField from '../ui/DatePickerField';
 import dynamic from 'next/dynamic';
@@ -1399,31 +1404,44 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     if (!callId) return;
 
     try {
-      const res = await saveCallSchedules({
+      const schedulePayload = {
         callId,
         schedules: newBloques,
         maxPerBloque: detailMaxPerBloque
+      };
+      const res = await executeResilientWrite({
+        opKey: `technicalExams:schedules:${callId}`,
+        module: 'technicalExams',
+        actionName: 'technicalExams:saveCallSchedules',
+        label: `Bloques de ${selectedCallForDetail.title || 'convocatoria'}`,
+        payload: schedulePayload,
+        executor: saveCallSchedules
       });
       if (res.success) {
+        const nextSchedules = res.schedules || newBloques;
         setSelectedCallForDetail(prev => prev ? ({
           ...prev,
           schedulesCount: newBloques.length,
-          schedules: res.schedules,
+          schedules: nextSchedules,
           status: res.status || prev.status,
-          isUnlocked: Boolean(res.isUnlocked)
+          isUnlocked: res.isUnlocked !== undefined ? Boolean(res.isUnlocked) : prev.isUnlocked
         }) : null);
-        setExamCalls(prev => prev.map(c => {
-          if ((c._id || c.id) === callId) {
-            return {
-              ...c,
-              schedulesCount: newBloques.length,
-              schedules: res.schedules,
-              status: res.status || c.status,
-              isUnlocked: Boolean(res.isUnlocked)
-            };
-          }
-          return c;
-        }));
+        setExamCalls(prev => {
+          const nextCalls = prev.map(c => {
+            if ((c._id || c.id) === callId) {
+              return {
+                ...c,
+                schedulesCount: newBloques.length,
+                schedules: nextSchedules,
+                status: res.status || c.status,
+                isUnlocked: res.isUnlocked !== undefined ? Boolean(res.isUnlocked) : c.isUnlocked
+              };
+            }
+            return c;
+          });
+          writeDexieCache('technical_calls_all', 'technical_calls', nextCalls);
+          return nextCalls;
+        });
       }
     } catch (err) {
       console.error('Error al persistir bloques por evento:', err);
@@ -1460,13 +1478,22 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
     );
   }, [unpromotedDojoStudents, studentSearchQuery]);
 
-  // Cargar todas las convocatorias vigentes en el sistema
+  // Cargar todas las convocatorias vigentes (Dexie instantáneo 0ms + sincronización silenciosa con MongoDB)
   useEffect(() => {
     let isMounted = true;
-    setIsLoadingExamCalls(true);
+    readDexieCache('technical_calls_all').then((cachedCalls) => {
+      if (isMounted && Array.isArray(cachedCalls) && cachedCalls.length > 0) {
+        setExamCalls(cachedCalls);
+        setIsLoadingExamCalls(false);
+      } else if (isMounted) {
+        setIsLoadingExamCalls(true);
+      }
+    });
+
     getExamCallsByDojo('all').then(calls => {
-      if (isMounted) {
-        setExamCalls(calls || []);
+      if (isMounted && Array.isArray(calls)) {
+        setExamCalls(calls);
+        writeDexieCache('technical_calls_all', 'technical_calls', calls);
       }
     }).catch(err => console.error("Error al cargar convocatorias:", err))
       .finally(() => {

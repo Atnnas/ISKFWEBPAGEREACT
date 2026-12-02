@@ -18,6 +18,7 @@ import {
   Check
 } from 'lucide-react';
 import { saveExamGradeConfig } from '../../lib/actions/gradeConfig';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 import { ALL_RANKS_DEFINITIONS, KYU_DEFINITIONS, DAN_DEFINITIONS } from '../../lib/constants/kyuRanks';
 import { DEFAULT_MIN_PASSING_SCORE } from '../../lib/utils/gradeConfigHelper';
 
@@ -118,12 +119,22 @@ export default function BeltGradeConfigView({ initialConfig, _currentUser }) {
         }))
       };
 
-      const res = await saveExamGradeConfig(payload);
+      const res = await executeResilientWrite({
+        opKey: 'gradeConfig:save',
+        module: 'gradeConfig',
+        actionName: 'gradeConfig:save',
+        label: 'Notas mínimas por cinturón',
+        payload,
+        executor: saveExamGradeConfig
+      });
 
       if (res?.success) {
+        writeDexieCache('grade_config', 'gradeConfig', payload);
         setStatusMessage({
           type: 'success',
-          text: 'Notas mínimas de aprobación guardadas correctamente. Se aplicarán de inmediato en los tribunales, actas y certificados.'
+          text: res.queuedOffline
+            ? '⚡ Sin conexión: notas mínimas guardadas en Dexie y se sincronizarán con MongoDB al reconectar.'
+            : 'Notas mínimas de aprobación guardadas correctamente. Se aplicarán de inmediato en los tribunales, actas y certificados.'
         });
       } else {
         setStatusMessage({

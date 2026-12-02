@@ -17,6 +17,7 @@ import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getBeltBadge } from '../../lib/utils/evaluatorHelpers';
 import { downloadBloquesScheduleXLS } from '../../lib/excel/tandasScheduleExcelGenerator';
 import { getBloquesLiveUpdateByToken } from '../../lib/actions/technicalExams';
+import { readDexieCache, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 
 export default function PublicTandasLiveView({
   initialCall,
@@ -42,6 +43,27 @@ export default function PublicTandasLiveView({
   const [isExportingPDF, setIsExportingPDF] = useState(false);
   const [isExportingXLS, setIsExportingXLS] = useState(false);
 
+  // Respaldo inicial e instantáneo en Dexie para espectadores en móvil
+  useEffect(() => {
+    if (!call?.accessToken) return;
+    const cacheKey = `public_tandas_${call.accessToken}`;
+    if (initialCall) {
+      writeDexieCache(cacheKey, 'public_tandas', {
+        call: initialCall,
+        students: initialStudents,
+        updatedAt: initialCall?.updatedAt || null
+      });
+    } else {
+      readDexieCache(cacheKey).then((cached) => {
+        if (cached?.call) {
+          setCall(cached.call);
+          if (Array.isArray(cached.students)) setStudents(cached.students);
+          if (cached.updatedAt) setLastUpdatedAt(cached.updatedAt);
+        }
+      });
+    }
+  }, [call?.accessToken, initialCall, initialStudents]);
+
   // Polling reactivo en tiempo real (cada 4.5 segundos)
   useEffect(() => {
     if (!call?.accessToken) return;
@@ -49,8 +71,9 @@ export default function PublicTandasLiveView({
     let isMounted = true;
 
     const syncLiveBloques = async () => {
-      // Si la pestaña está oculta, evitar consumo de recursos
+      // Si la pestaña está oculta o sin conexión, evitar consumo de recursos
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
       try {
         setIsLiveSyncing(true);
@@ -66,6 +89,11 @@ export default function PublicTandasLiveView({
             if (res.updatedAt) {
               setLastUpdatedAt(res.updatedAt);
             }
+            writeDexieCache(`public_tandas_${call.accessToken}`, 'public_tandas', {
+              call: res.call,
+              students: Array.isArray(res.students) ? res.students : students,
+              updatedAt: res.updatedAt || lastUpdatedAt
+            });
           }
         }
       } catch (err) {
@@ -82,7 +110,7 @@ export default function PublicTandasLiveView({
       isMounted = false;
       clearInterval(intervalId);
     };
-  }, [call?.accessToken, lastUpdatedAt]);
+  }, [call?.accessToken, lastUpdatedAt, students]);
 
   // Sincronizar cambio de día en la URL del navegador sin recargar
   const handleDayChange = (newDay) => {

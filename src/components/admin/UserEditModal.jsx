@@ -1,6 +1,7 @@
 "use client";
 import React, { useState } from 'react';
 import { createUser } from '../../app/admin/actions';
+import { executeResilientWrite } from '../../lib/offline/iskfUniversalDb';
 import AlertModal from '../ui/AlertModal';
 import { X, UserPlus, Shield, Mail, User } from 'lucide-react';
 
@@ -35,7 +36,18 @@ export default function UserEditModal({ isOpen, onClose, onSaveSuccess }) {
         return;
       }
 
-      await createUser(formData);
+      const res = await executeResilientWrite({
+        opKey: `users:create:${formData.email || Date.now()}`,
+        module: 'users',
+        actionName: 'users:create',
+        label: `Crear usuario ${formData.name || formData.email}`,
+        payload: formData,
+        executor: createUser
+      });
+      if (res?.success === false) {
+        setAlertModal({ isOpen: true, message: res.error || 'Error al guardar el usuario.' });
+        return;
+      }
       onSaveSuccess();
       onClose();
     } catch (error) {

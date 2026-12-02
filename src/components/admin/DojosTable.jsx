@@ -4,6 +4,7 @@ import DojoEditModal from './DojoEditModal';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
 import { deleteDojo } from '../../app/admin/actions';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 import { Plus, Edit2, Trash2, MapPin } from 'lucide-react';
 
 export default function DojosTable({ initialDojos }) {
@@ -35,8 +36,23 @@ export default function DojosTable({ initialDojos }) {
     
     setLoading(true);
     try {
-      await deleteDojo(id);
-      setDojos(dojos.filter(d => d._id !== id));
+      const res = await executeResilientWrite({
+        opKey: `dojos:delete:${id}`,
+        module: 'dojos',
+        actionName: 'dojos:delete',
+        label: 'Eliminar Dojo',
+        payload: { id },
+        executor: (p) => deleteDojo(p.id)
+      });
+      if (res?.success === false) {
+        setAlertModal({ isOpen: true, message: res.error || "Error al eliminar el Dojo. Por favor intenta de nuevo." });
+        return;
+      }
+      setDojos(prev => {
+        const next = prev.filter(d => d._id !== id);
+        writeDexieCache('admin_dojos', 'dojos', next);
+        return next;
+      });
     } catch (error) {
       console.error(error);
       setAlertModal({ isOpen: true, message: "Error al eliminar el Dojo. Por favor intenta de nuevo." });

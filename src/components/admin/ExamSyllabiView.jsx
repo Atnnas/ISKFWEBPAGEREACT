@@ -40,6 +40,7 @@ import {
   deleteExamSyllabus,
   updateSyllabusTechnicalAspects
 } from '../../lib/actions/syllabi';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 import { DEFAULT_TECHNICAL_ASPECTS, DEFAULT_KATA_WKF_POINTS, DEFAULT_KUMITE_POINTS } from '../../lib/constants/technicalAspects';
 import {
   ASPECT_ICONS,
@@ -533,17 +534,28 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     setIsSavingAspects(true);
 
     try {
-      const res = await updateSyllabusTechnicalAspects(syllabusId, newAspects);
+      const res = await executeResilientWrite({
+        opKey: `syllabi:updateAspects:${syllabusId}`,
+        module: 'syllabi',
+        actionName: 'syllabi:updateAspects',
+        label: 'Aspectos técnicos de temario',
+        payload: { syllabusId, technicalAspects: newAspects },
+        executor: (p) => updateSyllabusTechnicalAspects(p.syllabusId, p.technicalAspects)
+      });
       if (res.success) {
-        setSyllabi(prev => prev.map(s => {
-          if ((s.id || s._id) === syllabusId) {
-            return {
-              ...s,
-              technicalAspects: newAspects
-            };
-          }
-          return s;
-        }));
+        setSyllabi(prev => {
+          const next = prev.map(s => {
+            if ((s.id || s._id) === syllabusId) {
+              return {
+                ...s,
+                technicalAspects: newAspects
+              };
+            }
+            return s;
+          });
+          writeDexieCache('syllabi_all', 'syllabi', next);
+          return next;
+        });
       } else {
         showAlert(res.error || 'Error al guardar aspectos técnicos en la base de datos.', 'Error', true);
       }
@@ -840,11 +852,27 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
 
     const syllabusId = syllabus.id || syllabus._id;
     try {
-      const res = await updateExamSyllabus(syllabusId, payload);
+      const res = await executeResilientWrite({
+        opKey: `syllabi:update:${syllabusId}`,
+        module: 'syllabi',
+        actionName: 'syllabi:update',
+        label: isNew ? 'Agregar técnica al temario' : 'Modificar técnica del temario',
+        payload: { id: syllabusId, data: payload },
+        executor: (p) => updateExamSyllabus(p.id, p.data)
+      });
       if (res.success) {
-        setSyllabi(prev => prev.map(s => (s.id === syllabusId || s._id === syllabusId) ? { ...s, ...payload } : s));
+        setSyllabi(prev => {
+          const next = prev.map(s => (s.id === syllabusId || s._id === syllabusId) ? { ...s, ...payload } : s);
+          writeDexieCache('syllabi_all', 'syllabi', next);
+          return next;
+        });
         setEditingTechModal(prev => ({ ...prev, isOpen: false }));
-        showAlert(isNew ? 'Nueva técnica agregada al temario exitosamente.' : 'Técnica modificada y guardada correctamente.', '¡Actualizado!');
+        showAlert(
+          res.queuedOffline
+            ? '⚡ Sin conexión: cambio en técnica respaldado en Dexie; se sincronizará con MongoDB automáticamente.'
+            : (isNew ? 'Nueva técnica agregada al temario exitosamente.' : 'Técnica modificada y guardada correctamente.'),
+          res.queuedOffline ? 'Guardado en Dexie' : '¡Actualizado!'
+        );
       } else {
         showAlert(res.error || 'No se pudo guardar la modificación.', 'Error', true);
       }
@@ -872,10 +900,26 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
         };
         const syllabusId = syllabus.id || syllabus._id;
         try {
-          const res = await updateExamSyllabus(syllabusId, payload);
+          const res = await executeResilientWrite({
+            opKey: `syllabi:update:${syllabusId}`,
+            module: 'syllabi',
+            actionName: 'syllabi:update',
+            label: 'Eliminar técnica del temario',
+            payload: { id: syllabusId, data: payload },
+            executor: (p) => updateExamSyllabus(p.id, p.data)
+          });
           if (res.success) {
-            setSyllabi(prev => prev.map(s => (s.id === syllabusId || s._id === syllabusId) ? { ...s, ...payload } : s));
-            showAlert('Técnica eliminada del temario correctamente.', 'Eliminada');
+            setSyllabi(prev => {
+              const next = prev.map(s => (s.id === syllabusId || s._id === syllabusId) ? { ...s, ...payload } : s);
+              writeDexieCache('syllabi_all', 'syllabi', next);
+              return next;
+            });
+            showAlert(
+              res.queuedOffline
+                ? '⚡ Sin conexión: cambio respaldado en Dexie; se sincronizará con MongoDB al reconectar.'
+                : 'Técnica eliminada del temario correctamente.',
+              res.queuedOffline ? 'Guardado en Dexie' : 'Eliminada'
+            );
           } else {
             showAlert(res.error || 'No se pudo eliminar la técnica.', 'Error', true);
           }
@@ -908,8 +952,19 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
     };
 
     const syllabusId = syllabus.id || syllabus._id;
-    setSyllabi(prev => prev.map(s => (s.id === syllabusId || s._id === syllabusId) ? { ...s, ...payload } : s));
-    await updateExamSyllabus(syllabusId, payload);
+    setSyllabi(prev => {
+      const next = prev.map(s => (s.id === syllabusId || s._id === syllabusId) ? { ...s, ...payload } : s);
+      writeDexieCache('syllabi_all', 'syllabi', next);
+      return next;
+    });
+    await executeResilientWrite({
+      opKey: `syllabi:update:${syllabusId}`,
+      module: 'syllabi',
+      actionName: 'syllabi:update',
+      label: 'Reordenar técnicas del temario',
+      payload: { id: syllabusId, data: payload },
+      executor: (p) => updateExamSyllabus(p.id, p.data)
+    });
   };
 
   // Modales declarados al inicio del componente
@@ -1094,20 +1149,54 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
       };
 
       if (modalMode === 'create') {
-        const res = await createExamSyllabus(payload);
+        const res = await executeResilientWrite({
+          opKey: `syllabi:create:${Date.now()}`,
+          module: 'syllabi',
+          actionName: 'syllabi:create',
+          label: `Crear temario ${payload.name}`,
+          payload,
+          executor: createExamSyllabus
+        });
         if (res.success) {
-          setSyllabi(prev => [res.syllabus, ...prev]);
+          const tempId = `local_syl_${Date.now()}`;
+          const newSyl = res.syllabus || { ...payload, id: tempId, _id: tempId };
+          setSyllabi(prev => {
+            const next = [newSyl, ...prev];
+            writeDexieCache('syllabi_all', 'syllabi', next);
+            return next;
+          });
           setIsModalOpen(false);
-          showAlert('El temario de examen ha sido creado exitosamente.', '¡Guardado!');
+          showAlert(
+            res.queuedOffline
+              ? '⚡ Sin conexión: temario guardado en Dexie y se sincronizará al volver la señal.'
+              : 'El temario de examen ha sido creado exitosamente.',
+            res.queuedOffline ? 'Guardado en Dexie' : '¡Guardado!'
+          );
         } else {
           showAlert(res.error || 'No se pudo crear el temario.', 'Error', true);
         }
       } else {
-        const res = await updateExamSyllabus(editingId, payload);
+        const res = await executeResilientWrite({
+          opKey: `syllabi:update:${editingId}`,
+          module: 'syllabi',
+          actionName: 'syllabi:update',
+          label: `Actualizar temario ${payload.name}`,
+          payload: { id: editingId, data: payload },
+          executor: (p) => updateExamSyllabus(p.id, p.data)
+        });
         if (res.success) {
-          setSyllabi(prev => prev.map(s => (s.id === editingId || s._id === editingId) ? { ...s, ...payload } : s));
+          setSyllabi(prev => {
+            const next = prev.map(s => (s.id === editingId || s._id === editingId) ? { ...s, ...payload } : s);
+            writeDexieCache('syllabi_all', 'syllabi', next);
+            return next;
+          });
           setIsModalOpen(false);
-          showAlert('El temario ha sido actualizado correctamente.', '¡Actualizado!');
+          showAlert(
+            res.queuedOffline
+              ? '⚡ Sin conexión: cambios del temario guardados en Dexie para sincronización automática.'
+              : 'El temario ha sido actualizado correctamente.',
+            res.queuedOffline ? 'Guardado en Dexie' : '¡Actualizado!'
+          );
         } else {
           showAlert(res.error || 'No se pudo actualizar el temario.', 'Error', true);
         }
@@ -1129,10 +1218,26 @@ export default function ExamSyllabiView({ initialSyllabi = [], currentUser = nul
       onConfirm: async () => {
         const syllabusId = syllabus.id || syllabus._id;
         try {
-          const res = await deleteExamSyllabus(syllabusId);
+          const res = await executeResilientWrite({
+            opKey: `syllabi:delete:${syllabusId}`,
+            module: 'syllabi',
+            actionName: 'syllabi:delete',
+            label: `Eliminar temario ${syllabus.name}`,
+            payload: { id: syllabusId },
+            executor: (p) => deleteExamSyllabus(p.id)
+          });
           if (res.success) {
-            setSyllabi(prev => prev.filter(s => (s.id !== syllabusId && s._id !== syllabusId)));
-            showAlert('El temario ha sido eliminado.', 'Eliminado');
+            setSyllabi(prev => {
+              const next = prev.filter(s => (s.id !== syllabusId && s._id !== syllabusId));
+              writeDexieCache('syllabi_all', 'syllabi', next);
+              return next;
+            });
+            showAlert(
+              res.queuedOffline
+                ? '⚡ Sin conexión: eliminación guardada en Dexie; se aplicará en MongoDB al reconectar.'
+                : 'El temario ha sido eliminado.',
+              res.queuedOffline ? 'Guardado en Dexie' : 'Eliminado'
+            );
           } else {
             showAlert(res.error || 'No se pudo eliminar el temario.', 'Error', true);
           }

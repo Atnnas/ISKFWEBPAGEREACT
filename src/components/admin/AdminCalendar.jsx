@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Edit2, Trash2, Calendar as CalendarIcon, MapPin, Search, ChevronDown, Check, Globe } from 'lucide-react';
 import { createEvent, updateEvent, deleteEvent } from '../../lib/actions/events';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 import CustomSelect from '../ui/CustomSelect';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
@@ -58,16 +59,42 @@ export default function AdminCalendar({ initialEvents, organizers = [], isAdmin 
         e.preventDefault();
         setIsSubmitting(true);
         const formData = new FormData(e.target);
-        
+        const formFields = Object.fromEntries(formData.entries());
+
         let res;
         if (selectedEvent) {
-            res = await updateEvent(selectedEvent.id, formData);
+            res = await executeResilientWrite({
+                opKey: `events:update:${selectedEvent.id}`,
+                module: 'events',
+                actionName: 'events:update',
+                label: `Actualizar evento ${formFields.title || ''}`,
+                payload: { id: selectedEvent.id, formFields },
+                executor: () => updateEvent(selectedEvent.id, formData)
+            });
         } else {
-            res = await createEvent(formData);
+            res = await executeResilientWrite({
+                opKey: `events:create:${Date.now()}`,
+                module: 'events',
+                actionName: 'events:create',
+                label: `Crear evento ${formFields.title || ''}`,
+                payload: { formFields },
+                executor: () => createEvent(formData)
+            });
         }
 
         if (res?.success) {
-            window.location.reload();
+            writeDexieCache('admin_events_last_sync', 'events', { ts: Date.now() });
+            if (res.queuedOffline) {
+                setIsModalOpen(false);
+                setIsSubmitting(false);
+                setAlertModal({
+                    isOpen: true,
+                    message: '⚡ Sin conexión: el evento quedó respaldado en Dexie y se guardará en MongoDB automáticamente al reconectar.',
+                    isError: false
+                });
+            } else {
+                window.location.reload();
+            }
         } else {
             setAlertModal({ 
                 isOpen: true, 
@@ -86,9 +113,26 @@ export default function AdminCalendar({ initialEvents, organizers = [], isAdmin 
         const id = confirmModal.eventId;
         if (!id) return;
         setIsSubmitting(true);
-        const res = await deleteEvent(id);
+        const res = await executeResilientWrite({
+            opKey: `events:delete:${id}`,
+            module: 'events',
+            actionName: 'events:delete',
+            label: 'Eliminar evento del calendario',
+            payload: { id },
+            executor: (p) => deleteEvent(p.id)
+        });
         if (res?.success) {
-            window.location.reload();
+            if (res.queuedOffline) {
+                setConfirmModal({ isOpen: false, eventId: null });
+                setIsSubmitting(false);
+                setAlertModal({
+                    isOpen: true,
+                    message: '⚡ Sin conexión: la eliminación del evento quedó respaldada en Dexie y se aplicará al reconectar.',
+                    isError: false
+                });
+            } else {
+                window.location.reload();
+            }
         } else {
             setAlertModal({ isOpen: true, message: 'Error al eliminar el evento.', isError: true });
             setIsSubmitting(false);

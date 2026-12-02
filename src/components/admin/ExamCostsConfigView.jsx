@@ -4,6 +4,7 @@ import React, { useState, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Save, RefreshCw, CheckCircle2, AlertCircle, Info, ShieldCheck } from 'lucide-react';
 import { saveExamCostConfig } from '../../lib/actions/examCosts';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 
 export default function ExamCostsConfigView({ initialConfig, currentUser }) {
   const [config, setConfig] = useState(() => ({
@@ -53,12 +54,23 @@ export default function ExamCostsConfigView({ initialConfig, currentUser }) {
         notes: config.notes || '',
       };
 
-      const res = await saveExamCostConfig(payload, currentUser?.email || 'Administración');
+      const userEmail = currentUser?.email || 'Administración';
+      const res = await executeResilientWrite({
+        opKey: 'examCosts:saveGlobal',
+        module: 'examCosts',
+        actionName: 'examCosts:saveGlobal',
+        label: 'Aranceles federativos ISKF',
+        payload: { payload, userEmail },
+        executor: (p) => saveExamCostConfig(p.payload, p.userEmail)
+      });
 
       if (res.success) {
+        writeDexieCache('exam_costs_global', 'examCosts', payload);
         setSaveStatus({
           type: 'success',
-          message: 'Aranceles federativos ISKF guardados correctamente.'
+          message: res.queuedOffline
+            ? '⚡ Sin conexión: aranceles respaldados en Dexie; se sincronizarán con MongoDB al reconectar.'
+            : 'Aranceles federativos ISKF guardados correctamente.'
         });
       } else {
         setSaveStatus({

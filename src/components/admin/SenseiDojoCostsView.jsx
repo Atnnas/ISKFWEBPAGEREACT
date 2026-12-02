@@ -18,6 +18,7 @@ import {
   Users
 } from 'lucide-react';
 import { saveSenseiDojoExamCost } from '../../lib/actions/examCosts';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 
 export default function SenseiDojoCostsView({ initialConfig, dojo, currentUser, allDojos = [] }) {
   const [selectedDojoId, setSelectedDojoId] = useState(() => dojo?._id || dojo?.id || '');
@@ -67,16 +68,27 @@ export default function SenseiDojoCostsView({ initialConfig, dojo, currentUser, 
 
     try {
       const feeNumber = Math.max(0, Number(senseiDojo) || 0);
-      const res = await saveSenseiDojoExamCost({
+      const costPayload = {
         dojoId: selectedDojoId || null,
         senseiDojo: feeNumber,
         userEmail: currentUser?.email || 'Sensei'
+      };
+      const res = await executeResilientWrite({
+        opKey: `examCosts:saveSenseiDojo:${selectedDojoId || 'default'}`,
+        module: 'examCosts',
+        actionName: 'examCosts:saveSenseiDojo',
+        label: 'Ganancia Sensei Dojo',
+        payload: costPayload,
+        executor: saveSenseiDojoExamCost
       });
 
       if (res.success) {
+        writeDexieCache(`exam_costs_dojo_${selectedDojoId || 'default'}`, 'examCosts', costPayload);
         setSaveStatus({
           type: 'success',
-          message: 'Ganancia de Sensei Dojo guardada exitosamente.'
+          message: res.queuedOffline
+            ? '⚡ Sin conexión: monto guardado en Dexie y se sincronizará con MongoDB automáticamente.'
+            : 'Ganancia de Sensei Dojo guardada exitosamente.'
         });
       } else {
         setSaveStatus({

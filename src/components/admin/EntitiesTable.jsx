@@ -4,6 +4,7 @@ import EntityEditModal from './EntityEditModal';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
 import { deleteEntity } from '../../lib/actions/entities';
+import { executeResilientWrite, writeDexieCache } from '../../lib/offline/iskfUniversalDb';
 import { Plus, Globe, Edit2, Trash2 } from 'lucide-react';
 
 export default function EntitiesTable({ initialEntities }) {
@@ -35,8 +36,23 @@ export default function EntitiesTable({ initialEntities }) {
     
     setLoading(true);
     try {
-      await deleteEntity(id);
-      setEntities(entities.filter(d => d._id !== id));
+      const res = await executeResilientWrite({
+        opKey: `entities:delete:${id}`,
+        module: 'entities',
+        actionName: 'entities:delete',
+        label: 'Eliminar Entidad',
+        payload: { id },
+        executor: (p) => deleteEntity(p.id)
+      });
+      if (res?.success === false) {
+        setAlertModal({ isOpen: true, message: res.error || "Error al eliminar la entidad." });
+        return;
+      }
+      setEntities(prev => {
+        const next = prev.filter(d => d._id !== id);
+        writeDexieCache('admin_entities', 'entities', next);
+        return next;
+      });
     } catch (error) {
       console.error(error);
       setAlertModal({ isOpen: true, message: "Error al eliminar la entidad. Por favor intenta de nuevo." });

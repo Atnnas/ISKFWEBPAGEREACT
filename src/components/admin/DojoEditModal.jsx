@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { createDojo, updateDojo } from '../../app/admin/actions';
+import { executeResilientWrite } from '../../lib/offline/iskfUniversalDb';
 import AlertModal from '../ui/AlertModal';
 import { X, Upload, Trash2, Check, MapPin, User, Building2 } from 'lucide-react';
 
@@ -72,11 +73,33 @@ export default function DojoEditModal({ isOpen, onClose, dojo, onSaveSuccess }) 
 
     try {
       if (dojo) {
-        await updateDojo(dojo._id, formData);
+        const res = await executeResilientWrite({
+          opKey: `dojos:update:${dojo._id}`,
+          module: 'dojos',
+          actionName: 'dojos:update',
+          label: `Actualizar Dojo ${formData.name || ''}`,
+          payload: { id: dojo._id, data: formData },
+          executor: (p) => updateDojo(p.id, p.data)
+        });
+        if (res?.success === false) {
+          setAlertModal({ isOpen: true, message: res.error || "Error al guardar los datos del Dojo." });
+          return;
+        }
         onSaveSuccess(formData, false);
       } else {
-        const res = await createDojo(formData);
-        onSaveSuccess({ ...formData, _id: res.id }, true);
+        const res = await executeResilientWrite({
+          opKey: `dojos:create:${Date.now()}`,
+          module: 'dojos',
+          actionName: 'dojos:create',
+          label: `Crear Dojo ${formData.name || ''}`,
+          payload: formData,
+          executor: createDojo
+        });
+        if (res?.success === false) {
+          setAlertModal({ isOpen: true, message: res.error || "Error al crear el Dojo." });
+          return;
+        }
+        onSaveSuccess({ ...formData, _id: res?.id || `local_dojo_${Date.now()}` }, true);
       }
       onClose();
     } catch (error) {

@@ -33,6 +33,7 @@ import {
   saveCachedPhotosToDexie,
   deleteCachedPhotoFromDexie
 } from '../../lib/offline/studentsRosterDb';
+import { executeResilientWrite } from '../../lib/offline/iskfUniversalDb';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
@@ -433,12 +434,21 @@ export default function StudentsRosterView({
     setIsSavingStudent(true);
     try {
       if (editingStudent) {
-        const res = await updateStudent(editingStudent._id || editingStudent.id, payload);
+        const editId = String(editingStudent._id || editingStudent.id);
+        const res = await executeResilientWrite({
+          opKey: `students:update:${editId}`,
+          module: 'students',
+          actionName: 'students:update',
+          label: `Actualizar alumno ${payload.name}`,
+          payload: { id: editId, data: payload },
+          executor: (p) => updateStudent(p.id, p.data)
+        });
         if (res.success) {
+          const baseStudent = res.student || { ...editingStudent, ...payload, _id: editId, id: editId, updatedAt: new Date().toISOString() };
           const updatedStudent = {
-            ...res.student,
-            photo: photoDirty ? (res.student.photo || '') : (res.student.photo || editingStudent.photo || ''),
-            hasPhoto: Boolean(res.student.photo || (!photoDirty && (editingStudent.hasPhoto || editingStudent.photo)))
+            ...baseStudent,
+            photo: photoDirty ? (baseStudent.photo || '') : (baseStudent.photo || editingStudent.photo || ''),
+            hasPhoto: Boolean(baseStudent.photo || (!photoDirty && (editingStudent.hasPhoto || editingStudent.photo)))
           };
           const sid = String(updatedStudent._id || updatedStudent.id);
           setStudents(prev => {
@@ -458,20 +468,30 @@ export default function StudentsRosterView({
             }
           }
           setIsStudentModalOpen(false);
-          showAlert(`Estudiante "${res.student.name}" actualizado con éxito.`, 'Actualizado');
+          showAlert(
+            res.queuedOffline
+              ? `"${updatedStudent.name}" guardado localmente en Dexie; se sincronizará con MongoDB automáticamente.`
+              : `Estudiante "${updatedStudent.name}" actualizado con éxito.`,
+            res.queuedOffline ? 'Guardado en Dexie' : 'Actualizado'
+          );
         } else {
           showAlert(res.error || 'Error al actualizar el estudiante.', 'Error', true);
         }
       } else {
-        const res = await createStudent({
-          ...payload,
-          dojoId: selectedDojoId
+        const createPayload = { ...payload, dojoId: selectedDojoId };
+        const res = await executeResilientWrite({
+          opKey: `students:create:${selectedDojoId}:${Date.now()}`,
+          module: 'students',
+          actionName: 'students:create',
+          label: `Registrar alumno ${payload.name}`,
+          payload: createPayload,
+          executor: createStudent
         });
         if (res.success) {
-          const createdStudent = {
-            ...res.student,
-            hasPhoto: Boolean(res.student.photo)
-          };
+          const tempId = `local_${Date.now()}`;
+          const createdStudent = res.student
+            ? { ...res.student, hasPhoto: Boolean(res.student.photo) }
+            : { ...createPayload, _id: tempId, id: tempId, dojoName: selectedDojo?.name || '', hasPhoto: Boolean(createPayload.photo), status: 'active', isPromotedForExam: false, updatedAt: new Date().toISOString() };
           const sid = String(createdStudent._id || createdStudent.id);
           setStudents(prev => {
             const next = [createdStudent, ...prev];
@@ -486,7 +506,12 @@ export default function StudentsRosterView({
             }]);
           }
           setIsStudentModalOpen(false);
-          showAlert(`Estudiante "${res.student.name}" incorporado al padrón de ${selectedDojo?.name}.`, 'Registrado');
+          showAlert(
+            res.queuedOffline
+              ? `"${createdStudent.name}" guardado localmente en Dexie; se sincronizará automáticamente al volver la señal.`
+              : `Estudiante "${createdStudent.name}" incorporado al padrón de ${selectedDojo?.name}.`,
+            res.queuedOffline ? 'Guardado en Dexie' : 'Registrado'
+          );
         } else {
           showAlert(res.error || 'Error al registrar el estudiante.', 'Error', true);
         }
@@ -507,7 +532,14 @@ export default function StudentsRosterView({
       onConfirm: async () => {
         try {
           const sid = String(student._id || student.id);
-          const res = await deleteStudent(sid);
+          const res = await executeResilientWrite({
+            opKey: `students:delete:${sid}`,
+            module: 'students',
+            actionName: 'students:delete',
+            label: `Eliminar alumno ${student.name}`,
+            payload: { id: sid },
+            executor: (p) => deleteStudent(p.id)
+          });
           if (res.success) {
             setStudents(prev => {
               const next = prev.filter(s => String(s._id || s.id) !== sid);
@@ -515,7 +547,12 @@ export default function StudentsRosterView({
               return next;
             });
             deleteCachedPhotoFromDexie(sid);
-            showAlert(`El estudiante "${student.name}" fue eliminado del padrón.`, 'Eliminado');
+            showAlert(
+              res.queuedOffline
+                ? `"${student.name}" eliminado localmente; la baja se sincronizará con MongoDB al reconectar.`
+                : `El estudiante "${student.name}" fue eliminado del padrón.`,
+              res.queuedOffline ? 'Guardado en Dexie' : 'Eliminado'
+            );
           } else {
             showAlert(res.error || 'Error al eliminar estudiante.', 'Error', true);
           }
@@ -533,10 +570,18 @@ export default function StudentsRosterView({
     setTogglingPromotionId(studentId);
     try {
       const nextState = !student.isPromotedForExam;
-      const res = await toggleStudentExamPromotion(studentId, nextState);
+      const res = await executeResilientWrite({
+        opKey: `students:togglePromotion:${studentId}`,
+        module: 'students',
+        actionName: 'students:togglePromotion',
+        label: `Promoción examen de ${student.name}`,
+        payload: { studentId, isPromoted: nextState },
+        executor: (p) => toggleStudentExamPromotion(p.studentId, p.isPromoted)
+      });
       if (res.success) {
+        const finalPromoted = res.queuedOffline ? nextState : res.isPromotedForExam;
         setStudents(prev => {
-          const next = prev.map(s => (s._id === studentId || s.id === studentId) ? { ...s, isPromotedForExam: res.isPromotedForExam } : s);
+          const next = prev.map(s => (s._id === studentId || s.id === studentId) ? { ...s, isPromotedForExam: finalPromoted } : s);
           saveCachedRosterToDexie(selectedDojoId, next);
           return next;
         });
@@ -608,17 +653,26 @@ export default function StudentsRosterView({
         }));
 
         try {
-          const res = await toggleAllStudentsExamPromotion(selectedDojoId, shouldPromote, targetIds);
+          const res = await executeResilientWrite({
+            opKey: `students:toggleAllPromotion:${selectedDojoId}:${Date.now()}`,
+            module: 'students',
+            actionName: 'students:toggleAllPromotion',
+            label: `Cambio masivo de promoción (${count})`,
+            payload: { dojoId: selectedDojoId, isPromoted: shouldPromote, studentIds: targetIds },
+            executor: (p) => toggleAllStudentsExamPromotion(p.dojoId, p.isPromoted, p.studentIds)
+          });
           if (res.success) {
             setStudents(prev => {
               saveCachedRosterToDexie(selectedDojoId, prev);
               return prev;
             });
             showAlert(
-              shouldPromote 
-                ? `Se han marcado ${res.modifiedCount || count} estudiante(s) listos para la examinación.` 
-                : `Se han desmarcado ${res.modifiedCount || count} estudiante(s) de la examinación.`,
-              'Actualización Exitosa'
+              res.queuedOffline
+                ? `Cambio aplicado localmente en Dexie para ${count} estudiante(s); se sincronizará al recuperar señal.`
+                : shouldPromote 
+                  ? `Se han marcado ${res.modifiedCount || count} estudiante(s) listos para la examinación.` 
+                  : `Se han desmarcado ${res.modifiedCount || count} estudiante(s) de la examinación.`,
+              res.queuedOffline ? 'Guardado en Dexie' : 'Actualización Exitosa'
             );
           } else {
             setStudents(previousStudents);

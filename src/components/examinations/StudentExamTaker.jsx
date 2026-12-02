@@ -26,6 +26,13 @@ import {
   pingExamDeviceHeartbeat,
   verifyAndSyncStudentIdentity
 } from '../../lib/actions/examinations';
+import {
+  readDexieCache,
+  writeDexieCache,
+  deleteDexieCache,
+  executeResilientWrite,
+  flushUniversalOutbox
+} from '../../lib/offline/iskfUniversalDb';
 import { getHardwareFingerprint } from '../../lib/deviceFingerprint';
 import { detectIncognito } from 'detectincognitojs';
 import ConfirmModal from '../ui/ConfirmModal';
@@ -74,6 +81,51 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
 
   // Respuestas: { [qId]: { selectedOptionIndex, writtenAnswer, matchingMatches: [{ leftIndex, rightIndex }] } }
   const [answers, setAnswers] = useState({});
+  const [queuedExamDelivery, setQueuedExamDelivery] = useState(false);
+
+  // Respaldo persistente en Dexie IndexedDB para respuestas en curso y reenvío automático si falla la red al entregar
+  useEffect(() => {
+    const sessId = session?.id || session?._id;
+    if (!sessId || typeof window === 'undefined') return;
+    let mounted = true;
+    const draftKey = `student_exam_draft_${sessId}`;
+
+    readDexieCache(draftKey).then((saved) => {
+      if (!mounted || !saved) return;
+      if (saved.answers && typeof saved.answers === 'object' && Object.keys(saved.answers).length > 0) {
+        setAnswers(prev => (Object.keys(prev).length === 0 ? saved.answers : prev));
+      }
+    });
+
+    const tryFlushPendingExam = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const res = await flushUniversalOutbox({
+        'examinations:submitStudentExam': submitStudentExam
+      });
+      if (mounted && res.flushedCount > 0) {
+        setQueuedExamDelivery(false);
+        deleteDexieCache(draftKey);
+      }
+    };
+
+    tryFlushPendingExam();
+    window.addEventListener('online', tryFlushPendingExam);
+    const retryTimer = setInterval(tryFlushPendingExam, 6000);
+    return () => {
+      mounted = false;
+      window.removeEventListener('online', tryFlushPendingExam);
+      clearInterval(retryTimer);
+    };
+  }, [session?.id, session?._id]);
+
+  useEffect(() => {
+    const sessId = session?.id || session?._id;
+    if (!sessId || !answers || Object.keys(answers).length === 0) return;
+    writeDexieCache(`student_exam_draft_${sessId}`, 'exam_draft', {
+      answers,
+      updatedAt: Date.now()
+    });
+  }, [answers, session?.id, session?._id]);
 
   // Preguntas barajadas aleatoriamente (Anti-Colusión)
   const [shuffledQuestions, setShuffledQuestions] = useState([]);
@@ -467,8 +519,9 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
           : 'Sin incidencias de salida de ventana detectadas.'
       );
 
-      const res = await submitStudentExam({
-        sessionId: session.id || session._id,
+      const sessId = session.id || session._id;
+      const submissionPayload = {
+        sessionId: sessId,
         studentName: finalStudentName,
         studentDojo: finalStudentDojo,
         studentRank: finalStudentRank,
@@ -480,19 +533,32 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
         securityReport: finalSecurityReport,
         deviceToken: deviceTokenRef.current,
         fingerprint: fingerprintRef.current
+      };
+
+      const res = await executeResilientWrite({
+        opKey: `submit_exam:${sessId}:${deviceTokenRef.current || finalStudentName}`,
+        module: 'examinations',
+        actionName: 'examinations:submitStudentExam',
+        label: `Examen escrito de ${finalStudentName}`,
+        payload: submissionPayload,
+        executor: submitStudentExam
       });
 
       if (res.success) {
         if (typeof window !== 'undefined') {
-          const sessId = session.id || session._id;
           localStorage.setItem(`iskf_exam_submitted_${sessId}`, 'true');
           if (isSecurityClosed) {
             localStorage.setItem(`iskf_exam_security_locked_${sessId}`, 'true');
           }
-          // Limpieza de datos temporales del examen al enviar con éxito
+          // Limpieza de datos temporales del examen al enviar o respaldar en Dexie
           localStorage.removeItem(`iskf_shuffled_exam_${sessId}`);
           localStorage.removeItem(`iskf_exam_answers_${sessId}`);
           localStorage.removeItem(`iskf_exam_student_${sessId}`);
+        }
+        if (res.queuedOffline) {
+          setQueuedExamDelivery(true);
+        } else {
+          await deleteDexieCache(`student_exam_draft_${sessId}`);
         }
         setIsSubmitted(true);
         setIsAutoSubmittedSuccess(isAuto && !isSecurityClosed);
@@ -1364,6 +1430,11 @@ export default function StudentExamTaker({ session, exam, initialDeviceToken = '
           </div>
 
           <div className="space-y-2">
+            {queuedExamDelivery && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold mb-2">
+                ⚡ Conexión inestable detectada: tus respuestas quedaron respaldadas en Dexie y se están enviando automáticamente en cuanto vuelva la señal. No cierres esta pestaña unos segundos.
+              </div>
+            )}
             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase tracking-widest font-mono">
               Examen Entregado
             </span>
