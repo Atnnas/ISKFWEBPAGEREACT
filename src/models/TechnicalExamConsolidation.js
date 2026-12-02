@@ -137,6 +137,23 @@ const TechnicalExamConsolidationSchema = new mongoose.Schema({
     default: '',
     trim: true,
   },
+  aiAnalysis: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  observations: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  // Huella SHA-256 de las notas escritas y estrellas usadas en la última síntesis IA
+  // Evita resincronizar si no hay comentarios ni estrellas nuevas
+  aiSourceHash: {
+    type: String,
+    default: '',
+    trim: true,
+  },
   // Comentarios exclusivos del Sensei Roy Gatjens sobre el promedio final
   finalComments: {
     type: String,

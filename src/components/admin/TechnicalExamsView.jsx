@@ -771,7 +771,7 @@ const DOJO_STUDENTS_MEMORY_CACHE = new Map(); // dojoId -> { students: [], times
 export default function TechnicalExamsView({ initialDojos = [], initialSyllabi = [], currentUser = null, initialExamCosts = null, initialGradeConfig = null, initialSelectedCallId = null }) {
   const router = useRouter();
   const isInstructor = currentUser?.role === 'editor';
-  const _isAdmin = currentUser?.role === 'admin' || !currentUser;
+  const isAdmin = currentUser?.role === 'admin';
 
   // Configuración oficial de notas mínimas de aprobación por cinturón
   const [gradeConfig, setGradeConfig] = useState(() => initialGradeConfig);
@@ -2101,59 +2101,69 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
   };
   handleOpenConsolidationRef.current = handleOpenConsolidation;
 
-  // Generar con IA el dictamen unificado para un aspirante
-  const handleGenerateStudentAISynthesis = async (studentId) => {
+  // Generar con IA el dictamen unificado para un aspirante (solo Administrador; evita resincronizar si no hay cambios nuevos)
+  const handleGenerateStudentAISynthesis = async (studentId, { force = false } = {}) => {
+    if (!isAdmin) return { skipped: true };
     const item = consolidationDataByStudent[studentId];
-    if (!item) return;
+    if (!item) return { skipped: true };
+
+    const notesList = [];
+    Object.entries(item.rawObservations || {}).forEach(([techId, list]) => {
+      let techName = techId;
+      if (techId === 'fase_kihon') techName = 'Kihon';
+      else if (techId === 'fase_kata') techName = 'Kata';
+      else if (techId === 'fase_kumite') techName = 'Kumite';
+      else if (techId === 'fase_aspectos') techName = 'Aspectos Técnicos';
+      else {
+        const techObj = examTechniques.find(t => t.id === techId);
+        techName = techObj?.name || techId;
+      }
+      list.forEach(obs => {
+        notesList.push({
+          evaluatorName: obs.evaluatorName,
+          techniqueName: techName,
+          observation: obs.observation
+        });
+      });
+    });
+
+    const aggregatedTechAvgs = {};
+    const techCounts = {};
+    const aggregatedScores = {};
+    const scoreCounts = {};
+
+    (item.evaluations || []).forEach(ev => {
+      Object.entries(ev.techniqueAverages || {}).forEach(([tId, avg]) => {
+        if (typeof avg === 'number') {
+          aggregatedTechAvgs[tId] = (aggregatedTechAvgs[tId] || 0) + avg;
+          techCounts[tId] = (techCounts[tId] || 0) + 1;
+        }
+      });
+      Object.entries(ev.scores || {}).forEach(([sKey, val]) => {
+        if (typeof val === 'number') {
+          aggregatedScores[sKey] = (aggregatedScores[sKey] || 0) + val;
+          scoreCounts[sKey] = (scoreCounts[sKey] || 0) + 1;
+        }
+      });
+    });
+    Object.keys(aggregatedTechAvgs).forEach(tId => {
+      aggregatedTechAvgs[tId] = Math.round(aggregatedTechAvgs[tId] / techCounts[tId]);
+    });
+    Object.keys(aggregatedScores).forEach(sKey => {
+      aggregatedScores[sKey] = Math.round(aggregatedScores[sKey] / scoreCounts[sKey]);
+    });
+
+    const currentSignature = JSON.stringify({
+      notes: notesList.map(n => `${n.evaluatorName}|${n.techniqueName}|${String(n.observation || '').trim()}`).sort(),
+      scores: Object.entries(aggregatedScores).sort(([a], [b]) => a.localeCompare(b))
+    });
+
+    if (!force && item.aiSummary && item.aiSourceSignature === currentSignature) {
+      return { skipped: true, unchanged: true };
+    }
 
     setAiSynthesizingId(studentId);
     try {
-      const notesList = [];
-      Object.entries(item.rawObservations || {}).forEach(([techId, list]) => {
-        let techName = techId;
-        if (techId === 'fase_kihon') techName = 'Kihon';
-        else if (techId === 'fase_kata') techName = 'Kata';
-        else if (techId === 'fase_kumite') techName = 'Kumite';
-        else if (techId === 'fase_aspectos') techName = 'Aspectos Técnicos';
-        else {
-          const techObj = examTechniques.find(t => t.id === techId);
-          techName = techObj?.name || techId;
-        }
-        list.forEach(obs => {
-          notesList.push({
-            evaluatorName: obs.evaluatorName,
-            techniqueName: techName,
-            observation: obs.observation
-          });
-        });
-      });
-
-      const aggregatedTechAvgs = {};
-      const techCounts = {};
-      const aggregatedScores = {};
-      const scoreCounts = {};
-
-      (item.evaluations || []).forEach(ev => {
-        Object.entries(ev.techniqueAverages || {}).forEach(([tId, avg]) => {
-          if (typeof avg === 'number') {
-            aggregatedTechAvgs[tId] = (aggregatedTechAvgs[tId] || 0) + avg;
-            techCounts[tId] = (techCounts[tId] || 0) + 1;
-          }
-        });
-        Object.entries(ev.scores || {}).forEach(([sKey, val]) => {
-          if (typeof val === 'number') {
-            aggregatedScores[sKey] = (aggregatedScores[sKey] || 0) + val;
-            scoreCounts[sKey] = (scoreCounts[sKey] || 0) + 1;
-          }
-        });
-      });
-      Object.keys(aggregatedTechAvgs).forEach(tId => {
-        aggregatedTechAvgs[tId] = Math.round(aggregatedTechAvgs[tId] / techCounts[tId]);
-      });
-      Object.keys(aggregatedScores).forEach(sKey => {
-        aggregatedScores[sKey] = Math.round(aggregatedScores[sKey] / scoreCounts[sKey]);
-      });
-
       const res = await synthesizeSenseiObservationsWithAI({
         studentName: item.student.name,
         targetRank: item.consolidation?.promotedRank || item.student?.targetRank || item.student?.currentRank || activeSyllabus?.targetRank || '8° Kyu (Cinta Naranja)',
@@ -2172,27 +2182,32 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
           ...prev,
           [studentId]: {
             ...prev[studentId],
-            aiSummary: res.summary
+            aiSummary: res.summary,
+            aiSourceSignature: currentSignature
           }
         }));
+        return { skipped: false, updated: true };
       } else {
         showAlert(res.error || 'No se pudo generar la síntesis con IA', 'Atención', true);
+        return { skipped: false, error: true };
       }
     } catch (err) {
       console.error("Error generando dictamen con IA:", err);
       showAlert("Error de conexión al generar la síntesis con IA.", "Error", true);
+      return { skipped: false, error: true };
     } finally {
       setAiSynthesizingId(null);
     }
   };
 
-  // Generar con IA para todos los aspirantes convocados
+  // Generar con IA para todos los aspirantes convocados (solo Administrador; omite los que no tienen cambios nuevos)
   const handleGenerateAllAISyntheses = async () => {
+    if (!isAdmin) return;
     setIsSynthesizingAll(true);
     try {
       for (const st of candidateStudents) {
         const sId = st._id || st.id;
-        await handleGenerateStudentAISynthesis(sId);
+        await handleGenerateStudentAISynthesis(sId, { force: false });
       }
     } finally {
       setIsSynthesizingAll(false);
@@ -5928,6 +5943,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                   schedules: callBloques.length > 0 ? callBloques : selectedCallForDetail?.schedules
                 }}
                 students={callEvaluationStudents}
+                isAdmin={isAdmin}
                 gradeConfig={gradeConfig}
                 onEditTribunal={() => handleOpenEditTribunal(selectedCallForDetail)}
               />
@@ -7396,15 +7412,18 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                   <span>Refrescar Notas de Tatami</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleGenerateAllAISyntheses}
-                  disabled={isSynthesizingAll || isLoadingConsolidation}
-                  className="px-5 py-2.5 bg-linear-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-amber-950 font-black rounded-xl text-xs transition-all shadow-lg shadow-amber-400/20 flex items-center justify-center gap-2 cursor-pointer active:scale-95 border border-amber-300"
-                >
-                  {isSynthesizingAll ? <Loader2 className="w-4 h-4 animate-spin text-amber-950" /> : <Bot className="w-4 h-4" />}
-                  <span>Sintetizar Observaciones con IA (Todos)</span>
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleGenerateAllAISyntheses}
+                    disabled={isSynthesizingAll || isLoadingConsolidation}
+                    className="px-5 py-2.5 bg-linear-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-amber-950 font-black rounded-xl text-xs transition-all shadow-lg shadow-amber-400/20 flex items-center justify-center gap-2 cursor-pointer active:scale-95 border border-amber-300"
+                    title="Solo Administrador • Sintetiza con Gemini IA solo los aspirantes con notas o estrellas nuevas"
+                  >
+                    {isSynthesizingAll ? <Loader2 className="w-4 h-4 animate-spin text-amber-950" /> : <Bot className="w-4 h-4" />}
+                    <span>Resumir Observaciones con IA (Todos)</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -7471,7 +7490,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                       <StudentEvaluationBreakdown
                         item={item}
                         examTechniques={examTechniques}
-                        onGenerateAI={() => handleGenerateStudentAISynthesis(sId)}
+                        onGenerateAI={isAdmin ? () => handleGenerateStudentAISynthesis(sId) : null}
                         isSynthesizing={isSynthesizing}
                       />
                     </div>
@@ -8071,25 +8090,27 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-auto">
-                <button
-                  type="button"
-                  disabled={isSynthesizingAll || isLoadingConsolidation}
-                  onClick={handleGenerateAllAISyntheses}
-                  className="px-3.5 py-2 rounded-xl text-xs font-black bg-amber-400 hover:bg-amber-300 text-amber-950 transition-all flex items-center gap-1.5 shadow-md shadow-amber-400/20 cursor-pointer disabled:opacity-50"
-                  title="Generar la síntesis con Inteligencia Artificial para todos los aspirantes"
-                >
-                  {isSynthesizingAll ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Sintetizando Todos...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Bot className="w-3.5 h-3.5" />
-                      <span>Sintetizar Todo con IA</span>
-                    </>
-                  )}
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={isSynthesizingAll || isLoadingConsolidation}
+                    onClick={handleGenerateAllAISyntheses}
+                    className="px-3.5 py-2 rounded-xl text-xs font-black bg-amber-400 hover:bg-amber-300 text-amber-950 transition-all flex items-center gap-1.5 shadow-md shadow-amber-400/20 cursor-pointer disabled:opacity-50"
+                    title="Solo Administrador • Generar resumen con Gemini IA (omite los que no tienen cambios nuevos)"
+                  >
+                    {isSynthesizingAll ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Resumiendo Todos...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bot className="w-3.5 h-3.5" />
+                        <span>Resumir Todo con IA</span>
+                      </>
+                    )}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -8287,24 +8308,27 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
                           </div>
 
                           <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={aiSynthesizingId === studentId}
-                              onClick={() => handleGenerateStudentAISynthesis(studentId)}
-                              className="px-3 py-1 rounded-lg text-xs font-bold bg-white text-[#2D2E83] hover:bg-indigo-50 border border-indigo-200 transition-all shadow-2xs flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              {aiSynthesizingId === studentId ? (
-                                <>
-                                  <Loader2 className="w-3 h-3 animate-spin text-[#2D2E83]" />
-                                  <span>Sintetizando...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Bot className="w-3 h-3 text-[#2D2E83]" />
-                                  <span>{item.aiSummary ? 'Regenerar con IA' : 'Generar con IA'}</span>
-                                </>
-                              )}
-                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                disabled={aiSynthesizingId === studentId}
+                                onClick={() => handleGenerateStudentAISynthesis(studentId)}
+                                className="px-3 py-1 rounded-lg text-xs font-bold bg-white text-[#2D2E83] hover:bg-indigo-50 border border-indigo-200 transition-all shadow-2xs flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Solo Administrador • Resume comentarios y estrellas nuevas con Gemini IA; si no hay cambios nuevos, conserva el texto actual"
+                              >
+                                {aiSynthesizingId === studentId ? (
+                                  <>
+                                    <Loader2 className="w-3 h-3 animate-spin text-[#2D2E83]" />
+                                    <span>Resumiendo...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Bot className="w-3 h-3 text-[#2D2E83]" />
+                                    <span>{item.aiSummary ? 'Actualizar con IA' : 'Resumir con IA'}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
 
                             <button
                               type="button"

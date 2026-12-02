@@ -43,6 +43,7 @@ export default async function TechnicalExamMonitorPage({ params }) {
       <TribunalProgressMonitor
         call={call}
         students={students}
+        isAdmin={session.user.role === 'admin'}
         gradeConfig={gradeRes?.config || null}
         initialProgressData={initialProgressRes?.success ? initialProgressRes : null}
       />

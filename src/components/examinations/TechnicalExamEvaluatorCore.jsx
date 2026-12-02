@@ -4353,6 +4353,7 @@ export default function TechnicalExamEvaluatorCore({
               <TribunalProgressMonitor
                 call={call}
                 students={liveStudents}
+                isAdmin={Boolean(isAdmin)}
                 currentEvaluatorEmail={evaluatorEmail}
                 currentEvaluatorToken={evaluator?.token}
               />
