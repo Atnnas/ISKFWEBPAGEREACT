@@ -15,6 +15,7 @@ import {
 import { getKataForRank, getKumiteForRank } from '../utils/shotokanCriteriaFeedback.js';
 import { isKyuExemptFromWrittenExam } from '../constants/kyuRanks.js';
 import { formatDateDDMMAAAA } from '../utils/dateFormatter.js';
+import { evaluateTechnicalExamVerdict } from '../utils/gradeConfigHelper.js';
 
 export async function generateTechnicalExamCertificatePDF({
   studentName = 'Estudiante',
@@ -25,12 +26,12 @@ export async function generateTechnicalExamCertificatePDF({
   kihonScore = 80,
   kataScore = 80,
   kumiteScore = 80,
-  writtenScore = 95,
+  writtenScore = null,
   finalScore = 80,
   technicalScore = null,
   martialAdjustment = 0,
   martialAdjustmentReason = '',
-  isPassed = true,
+  isPassed: _isPassed = null,
   kihonText = '',
   kataText = '',
   kumiteText = '',
@@ -59,7 +60,19 @@ export async function generateTechnicalExamCertificatePDF({
   const adj = Number(martialAdjustment) || 0;
   const resolvedFinalScore = Math.min(100, Math.max(0, Math.round(baseTechnicalScore + adj)));
   const resolvedMinPassingScore = Number(minPassingScore) || 70;
-  const resolvedIsPassed = isPassed !== null ? Boolean(isPassed) : (resolvedFinalScore >= resolvedMinPassingScore);
+
+  // Veredicto oficial según la Tabla de Notas Mínimas por Cinturón:
+  // - 0 fases bajo la nota mínima: APROBADO
+  // - 1 fase bajo la nota mínima: APLAZADO (esa nota en rojo)
+  // - 2 o más fases bajo la nota mínima: REPROBADO (notas reprobadas en rojo)
+  const verdict = evaluateTechnicalExamVerdict({
+    kihonScore: Math.round(kihonScore || 0),
+    kataScore: Math.round(kataScore || 0),
+    kumiteScore: Math.round(kumiteScore || 0),
+    finalScore: resolvedFinalScore,
+    targetRank,
+    minPassingScore: resolvedMinPassingScore
+  });
 
   const jsPdfModule = await import('jspdf');
   const JsPDF = jsPdfModule.jsPDF || jsPdfModule.default?.jsPDF || jsPdfModule.default;
@@ -76,7 +89,8 @@ export async function generateTechnicalExamCertificatePDF({
   const COLOR_ORANGE_TITLE = COLOR_ISKF_RED;
   const COLOR_ORANGE_FOOTER = COLOR_ISKF_RED;
   const COLOR_GREEN_PASS = [0, 150, 70];    // Verde formal de aprobación
-  const COLOR_RED_FAIL = [200, 30, 30];     // Rojo formal de pendiente
+  const COLOR_AMBER_DEFER = [217, 100, 0];  // Ámbar/naranja formal de aplazado (1 fase bajo mínima)
+  const COLOR_RED_FAIL = [200, 30, 30];     // Rojo formal de reprobado / fase bajo mínima
   const COLOR_GRAY_BORDER = [200, 205, 212]; // Borde sutil
   const COLOR_GRAY_HEADER = [238, 240, 244]; // Fondo de cabeceras
   const COLOR_DARK = [30, 41, 59];          // Gris oscuro para lectura óptima
@@ -226,33 +240,78 @@ export async function generateTechnicalExamCertificatePDF({
   doc.text('Puntaje', cols[0].x + cols[0].w / 2, dataRowY + 5.0, { align: 'center' });
 
   const isWrittenExempt = isKyuExemptFromWrittenExam(targetRank);
-  const writtenDisplay = isWrittenExempt ? '-' : (writtenScore !== null && writtenScore !== undefined ? String(Math.round(writtenScore)) : '-');
+  const hasRealWrittenScore = !isWrittenExempt && typeof writtenScore === 'number' && Number.isFinite(writtenScore) && writtenScore > 0;
+
+  const kihonRounded = Math.round(kihonScore || 0);
+  const kataRounded = Math.round(kataScore || 0);
+  const kumiteRounded = Math.round(kumiteScore || 0);
 
   doc.setFontSize(10.5);
-  doc.setTextColor(...COLOR_DARK);
-  doc.text(String(Math.round(kihonScore || 80)), cols[1].x + cols[1].w / 2, dataRowY + 5.2, { align: 'center' });
-  doc.text(String(Math.round(kataScore || 80)), cols[2].x + cols[2].w / 2, dataRowY + 5.2, { align: 'center' });
-  doc.text(String(Math.round(kumiteScore || 80)), cols[3].x + cols[3].w / 2, dataRowY + 5.2, { align: 'center' });
-  doc.text(writtenDisplay, cols[4].x + cols[4].w / 2, dataRowY + 5.2, { align: 'center' });
+  // Kihon (en rojo si está por debajo de la nota mínima configurada para el cinturón)
+  doc.setTextColor(...(verdict.kihonFailed ? COLOR_RED_FAIL : COLOR_DARK));
+  doc.text(kihonRounded > 0 ? String(kihonRounded) : '-', cols[1].x + cols[1].w / 2, dataRowY + 5.2, { align: 'center' });
 
+  // Kata (en rojo si está por debajo de la nota mínima)
+  doc.setTextColor(...(verdict.kataFailed ? COLOR_RED_FAIL : COLOR_DARK));
+  doc.text(kataRounded > 0 ? String(kataRounded) : '-', cols[2].x + cols[2].w / 2, dataRowY + 5.2, { align: 'center' });
+
+  // Kumite (en rojo si está por debajo de la nota mínima)
+  doc.setTextColor(...(verdict.kumiteFailed ? COLOR_RED_FAIL : COLOR_DARK));
+  doc.text(kumiteRounded > 0 ? String(kumiteRounded) : '-', cols[3].x + cols[3].w / 2, dataRowY + 5.2, { align: 'center' });
+
+  // Examen Escrito: tachón oficial cuando está exento o sin calificación escrita
+  if (hasRealWrittenScore) {
+    const writtenFailed = Math.round(writtenScore) < resolvedMinPassingScore;
+    doc.setTextColor(...(writtenFailed ? COLOR_RED_FAIL : COLOR_DARK));
+    doc.text(String(Math.round(writtenScore)), cols[4].x + cols[4].w / 2, dataRowY + 5.2, { align: 'center' });
+  } else {
+    // Tachón limpio centrado dentro de la celda de Examen Escrito
+    const wCenterX = cols[4].x + cols[4].w / 2;
+    const wCenterY = dataRowY + rowH / 2;
+    doc.setDrawColor(...COLOR_DARK);
+    doc.setLineWidth(0.55);
+    doc.line(wCenterX - 5.5, wCenterY, wCenterX + 5.5, wCenterY);
+    doc.setLineWidth(0.3);
+  }
+
+  // Nota Final (en rojo si es menor a la nota mínima del nivel)
   doc.setFontSize(11.5);
+  doc.setTextColor(...(verdict.finalFailed ? COLOR_RED_FAIL : COLOR_DARK));
   doc.text(String(Math.round(resolvedFinalScore)), cols[5].x + cols[5].w / 2, dataRowY + 5.3, { align: 'center' });
 
-  // Resultado (Con espacio generoso de 26mm - cero colisiones)
+  // Resultado Oficial: APROBADO (0 fallos), APLAZADO (1 fase abajo), REPROBADO (2+ fases abajo)
   doc.setFontSize(8.5);
-  doc.setTextColor(...(resolvedIsPassed ? COLOR_GREEN_PASS : COLOR_RED_FAIL));
-  doc.text(resolvedIsPassed ? 'APROBADO' : 'REPROBADO', cols[6].x + cols[6].w / 2, dataRowY + 5.1, { align: 'center' });
+  const verdictColor =
+    verdict.status === 'aprobado'
+      ? COLOR_GREEN_PASS
+      : verdict.status === 'aplazado'
+      ? COLOR_AMBER_DEFER
+      : COLOR_RED_FAIL;
+  doc.setTextColor(...verdictColor);
+  doc.text(verdict.pdfLabel, cols[6].x + cols[6].w / 2, dataRowY + 5.1, { align: 'center' });
 
   // Nuevo Grado (Con espacio generoso de 26mm - cero colisiones)
   doc.setFontSize(8.0);
-  doc.setTextColor(...COLOR_DARK);
-  // Extraer únicamente el número y el kyu obtenido (ej: "6° KYU"), sin color de cinta
   const rawRankStr = String(targetRank || '9° KYU');
   const rankMatch = rawRankStr.match(/(\d+[\s°º]*(?:kyu|dan))/i);
   const cleanRank = rankMatch
     ? rankMatch[1].replace(/\s+/g, ' ').toUpperCase()
     : rawRankStr.split(/[()\-:]/)[0].trim().toUpperCase();
-  doc.text(cleanRank, cols[7].x + cols[7].w / 2, dataRowY + 5.1, { align: 'center' });
+
+  if (verdict.status === 'aprobado') {
+    doc.setTextColor(...COLOR_DARK);
+    doc.text(cleanRank, cols[7].x + cols[7].w / 2, dataRowY + 5.1, { align: 'center' });
+  } else if (verdict.status === 'aplazado') {
+    doc.setTextColor(...COLOR_AMBER_DEFER);
+    doc.text('PENDIENTE', cols[7].x + cols[7].w / 2, dataRowY + 5.1, { align: 'center' });
+  } else {
+    const gCenterX = cols[7].x + cols[7].w / 2;
+    const gCenterY = dataRowY + rowH / 2;
+    doc.setDrawColor(...COLOR_RED_FAIL);
+    doc.setLineWidth(0.5);
+    doc.line(gCenterX - 5.5, gCenterY, gCenterX + 5.5, gCenterY);
+    doc.setLineWidth(0.3);
+  }
 
   // Nota de Ajuste Marcial (si aplica)
   if (adj !== 0) {
@@ -344,8 +403,14 @@ export async function generateTechnicalExamCertificatePDF({
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
-    doc.setTextColor(...COLOR_ORANGE_TITLE);
-    doc.text(`Nota de Fase: ${badgeScore}%`, 192, yPos + 4.0, { align: 'right' });
+    const isCardBelowMin = Number(badgeScore) < resolvedMinPassingScore;
+    doc.setTextColor(...(isCardBelowMin ? COLOR_RED_FAIL : COLOR_DARK));
+    doc.text(
+      isCardBelowMin ? `Nota de Fase: ${badgeScore}% (Bajo mínima ${resolvedMinPassingScore}%)` : `Nota de Fase: ${badgeScore}%`,
+      192,
+      yPos + 4.0,
+      { align: 'right' }
+    );
 
     // Contenedor de contenido blanco ajustable al contenido exacto
     doc.setFillColor(255, 255, 255);

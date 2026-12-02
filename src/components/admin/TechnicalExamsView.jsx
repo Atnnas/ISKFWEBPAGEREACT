@@ -134,7 +134,7 @@ const TribunalProgressMonitor = dynamic(
 import { DEFAULT_TECHNICAL_ASPECTS } from '../../lib/constants/technicalAspects';
 import { doesCriterionApplyToTechnique, sortCriteriaMartialOrder } from '../../lib/utils/evaluatorHelpers';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
-import { getNextRank, compareStudentsForExam, getRankSortOrder, isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
+import { getNextRank, compareStudentsForExam, getRankSortOrder, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { 
   parseCustomDate, 
   calculateAge, 
@@ -3533,8 +3533,7 @@ export default function TechnicalExamsView({ initialDojos = [], initialSyllabi =
       const studentSyllabus = findSyllabusForStudent(syllabi, item.student);
       const studentTechs = studentSyllabus?.techniques || examTechniques;
       const targetRankForCert = item.consolidation?.promotedRank || item.student?.targetRank || item.student?.currentRank || studentSyllabus?.targetRank || '8° Kyu (Cinta Naranja)';
-      const isWrittenExempt = isKyuExemptFromWrittenExam(targetRankForCert);
-      const writtenScore = isWrittenExempt ? null : 95;
+      const writtenScore = null;
 
       const calcTechScore = (techId) => {
         let total = 0;

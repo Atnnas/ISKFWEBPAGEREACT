@@ -37,7 +37,7 @@ import {
 } from '../utils/martialAiSynthesizer';
 import { getNextRank, compareStudentsForExam, isSameRank, findSyllabusForStudent, getKatasFromSyllabus } from '../constants/kyuRanks';
 import { getExamCostConfig } from './examCosts';
-import { getMinPassingScore, extractBulletText } from '../utils/gradeConfigHelper';
+import { getMinPassingScore, evaluateTechnicalExamVerdict, extractBulletText } from '../utils/gradeConfigHelper';
 
 // =========================================================================
 // ⚡ CACHÉ EN MEMORIA DE ALTO RENDIMIENTO (TTL) PARA TATAMI EN VIVO
@@ -1057,7 +1057,20 @@ export async function saveConsolidatedVerdict({
       minPassingScore = 70;
     }
 
-    const passed = isPassed !== undefined ? Boolean(isPassed) : (finalOverall >= minPassingScore);
+    const verdict = evaluateTechnicalExamVerdict({
+      kihonScore: phaseScores?.kihon,
+      kataScore: phaseScores?.kata,
+      kumiteScore: phaseScores?.kumite,
+      finalScore: finalOverall,
+      targetRank,
+      minPassingScore
+    });
+    const passed = isPassed !== undefined && verdict.failedPhasesCount === 0
+      ? Boolean(isPassed)
+      : verdict.isPassed;
+    const resolvedOfficialVerdict = verdict.failedPhasesCount > 0
+      ? verdict.label
+      : (passed ? 'Aprobado' : 'Reprobado');
 
     const sanitizedCustomPhaseBullets = customPhaseBullets && typeof customPhaseBullets === 'object'
       ? {
@@ -1096,7 +1109,7 @@ export async function saveConsolidatedVerdict({
       ...(sanitizedCustomPhaseBullets ? { customPhaseBullets: sanitizedCustomPhaseBullets } : {}),
       overallPercentage: finalOverall,
       finalGrade: finalOverall,
-      officialVerdict: passed ? 'Aprobado' : 'Reprobado',
+      officialVerdict: resolvedOfficialVerdict,
       isPassed: passed,
       rawObservationsByTechnique: rawObservationsByTechnique || {},
       aiConsolidatedSummary: String(aiConsolidatedSummary || '').trim(),
@@ -5174,7 +5187,15 @@ export async function batchConsolidateAndSaveAverages({
       const finalGrade = Math.min(100, Math.max(0, Math.round(baseTechnical + existingAdjustment)));
       const targetRankStr = existingCons?.promotedRank || asp.targetRank || asp.currentRank || '9° Kyu (Cinta Amarilla)';
       const minPassingScore = getMinPassingScore(targetRankStr, gradeConfigDoc);
-      const isPassed = finalGrade >= minPassingScore;
+      const batchVerdict = evaluateTechnicalExamVerdict({
+        kihonScore: avgKihon,
+        kataScore: avgKata,
+        kumiteScore: avgKumite,
+        finalScore: finalGrade,
+        targetRank: targetRankStr,
+        minPassingScore
+      });
+      const isPassed = batchVerdict.isPassed;
 
       const phaseScoresObj = {};
       if (avgKihon !== null) phaseScoresObj.kihon = avgKihon;
@@ -5208,7 +5229,7 @@ export async function batchConsolidateAndSaveAverages({
             finalComments: existingCons?.finalComments || '',
             overallPercentage: finalGrade,
             finalGrade,
-            officialVerdict: isPassed ? 'Aprobado' : 'Reprobado',
+            officialVerdict: batchVerdict.label,
             isPassed,
             consolidatedBy: authCheck.user.name || 'Comisión Técnica ISKF',
             status: 'oficializado',

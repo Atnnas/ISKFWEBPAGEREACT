@@ -43,9 +43,9 @@ import {
   synthesizePhaseBulletsWithAI,
   extractAspectScoresFromEvaluations
 } from '../../lib/utils/martialAiSynthesizer';
-import { isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
+import { findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
-import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConfigHelper';
+import { getMinPassingScore, evaluateTechnicalExamVerdict, extractBulletText } from '../../lib/utils/gradeConfigHelper';
 
 // Caché en memoria del cliente para renderizado instantáneo (0ms)
 const TRIBUNAL_CLIENT_CACHE = new Map();
@@ -277,7 +277,15 @@ function StudentMonitorDrawer({
     || student?.currentRank
     || '8° Kyu (Cinta Naranja)';
   const minPassingGrade = getMinPassingScore(targetRankStr, gradeConfig);
-  const calculatedIsPassed = calculatedFinalScore !== null ? calculatedFinalScore >= minPassingGrade : false;
+  const drawerVerdict = evaluateTechnicalExamVerdict({
+    kihonScore: finalKihon,
+    kataScore: finalKata,
+    kumiteScore: finalKumite,
+    finalScore: calculatedFinalScore,
+    targetRank: targetRankStr,
+    minPassingScore: minPassingGrade
+  });
+  const calculatedIsPassed = calculatedFinalScore !== null ? drawerVerdict.isPassed : false;
 
   const evaluatedBases = [baseKihon, baseKata, baseKumite].filter(v => v !== null);
   const baseTechnicalScore = evaluatedBases.length > 0
@@ -637,8 +645,10 @@ function StudentMonitorDrawer({
             <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
               activeDrawerTab === 'colegiado'
                 ? 'bg-white/20 text-white'
-                : calculatedIsPassed
+                : drawerVerdict.status === 'aprobado'
                 ? 'bg-emerald-100 text-emerald-800'
+                : drawerVerdict.status === 'aplazado'
+                ? 'bg-amber-100 text-amber-800'
                 : 'bg-rose-100 text-rose-800'
             }`}>
               {calculatedFinalScore}%
@@ -854,7 +864,7 @@ function StudentMonitorDrawer({
               {/* Kihon Colegiado con ajuste */}
               <td className="py-2.5 px-3 text-center font-mono">
                 <div className="inline-flex items-center gap-1.5 justify-center">
-                  <span className="text-blue-950 font-black text-sm">
+                  <span className={`font-black text-sm ${drawerVerdict.kihonFailed ? 'text-rose-600' : 'text-blue-950'}`}>
                     {finalKihon !== null ? `${finalKihon}%` : '—'}
                   </span>
                   {baseKihon !== null && (
@@ -885,7 +895,7 @@ function StudentMonitorDrawer({
               {/* Kata Colegiado con ajuste */}
               <td className="py-2.5 px-3 text-center font-mono">
                 <div className="inline-flex items-center gap-1.5 justify-center">
-                  <span className="text-purple-950 font-black text-sm">
+                  <span className={`font-black text-sm ${drawerVerdict.kataFailed ? 'text-rose-600' : 'text-purple-950'}`}>
                     {finalKata !== null ? `${finalKata}%` : '—'}
                   </span>
                   {baseKata !== null && (
@@ -916,7 +926,7 @@ function StudentMonitorDrawer({
               {/* Kumite Colegiado con ajuste */}
               <td className="py-2.5 px-3 text-center font-mono">
                 <div className="inline-flex items-center gap-1.5 justify-center">
-                  <span className="text-amber-950 font-black text-sm">
+                  <span className={`font-black text-sm ${drawerVerdict.kumiteFailed ? 'text-rose-600' : 'text-amber-950'}`}>
                     {finalKumite !== null ? `${finalKumite}%` : '—'}
                   </span>
                   {baseKumite !== null && (
@@ -948,9 +958,13 @@ function StudentMonitorDrawer({
               <td className="py-2.5 px-3 text-center font-mono">
                 {calculatedFinalScore !== null ? (
                   <span className={`px-2.5 py-1 rounded-lg text-xs font-black ${
-                    calculatedIsPassed ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                    drawerVerdict.status === 'aprobado'
+                      ? 'bg-emerald-600 text-white'
+                      : drawerVerdict.status === 'aplazado'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-rose-600 text-white'
                   }`}>
-                    {calculatedFinalScore}% ({calculatedIsPassed ? 'Aprobado' : 'Reprobado'})
+                    {calculatedFinalScore}% ({drawerVerdict.label})
                   </span>
                 ) : (
                   <span className="text-gray-400 font-mono">—</span>
@@ -1477,12 +1491,23 @@ export default function TribunalProgressMonitor({
           }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
 
       const positiveText = (st?.positiveAspects || '').trim();
-      const baseTechnical = finalScore;
       const adj = Number(cons?.martialAdjustment) || 0;
-      const adjustedFinalScore = Math.min(100, Math.max(0, Math.round((baseTechnical || 75) + adj)));
-      const isWrittenExempt = isKyuExemptFromWrittenExam(targetRank || st?.currentRank);
-      const writtenScore = isWrittenExempt ? null : 95;
+      const baseTechnical = (typeof cons?.technicalPercentage === 'number' && cons.technicalPercentage > 0)
+        ? Number(cons.technicalPercentage)
+        : finalScore;
+      const adjustedFinalScore = (cons?.finalGrade !== undefined && cons?.finalGrade !== null)
+        ? Math.min(100, Math.max(0, Math.round(Number(cons.finalGrade))))
+        : Math.min(100, Math.max(0, Math.round((baseTechnical || 75) + adj)));
+      const writtenScore = null;
       const minPassingGrade = getMinPassingScore(targetRank, gradeConfig);
+      const pdfVerdict = evaluateTechnicalExamVerdict({
+        kihonScore: kScore,
+        kataScore: kaScore,
+        kumiteScore: kuScore,
+        finalScore: adjustedFinalScore,
+        targetRank,
+        minPassingScore: minPassingGrade
+      });
 
       const { generateTechnicalExamCertificatePDF } = await import('../../lib/pdf/technicalExamCertificateGenerator');
       await generateTechnicalExamCertificatePDF({
@@ -1499,7 +1524,7 @@ export default function TribunalProgressMonitor({
         finalScore: adjustedFinalScore,
         martialAdjustment: adj,
         martialAdjustmentReason: cons?.martialAdjustmentReason || '',
-        isPassed: adjustedFinalScore >= minPassingGrade,
+        isPassed: pdfVerdict.isPassed,
         minPassingScore: minPassingGrade,
         kihonText: resolvedKihonNotes,
         kataText: resolvedKataNotes,
@@ -2391,7 +2416,17 @@ export default function TribunalProgressMonitor({
 
                             const stMinScore = getMinPassingScore(st?.targetRank || st?.currentRank, gradeConfig);
                             const finalVal = cons?.finalGrade || colegiadoAvg;
-                            const isStPassed = finalVal !== null ? finalVal >= stMinScore : false;
+                            const stPhaseKihon = typeof cons?.phaseScores?.kihon === 'number' && cons.phaseScores.kihon > 0 ? cons.phaseScores.kihon : stKihonAvg;
+                            const stPhaseKata = typeof cons?.phaseScores?.kata === 'number' && cons.phaseScores.kata > 0 ? cons.phaseScores.kata : stKataAvg;
+                            const stPhaseKumite = typeof cons?.phaseScores?.kumite === 'number' && cons.phaseScores.kumite > 0 ? cons.phaseScores.kumite : stKumiteAvg;
+                            const stVerdict = evaluateTechnicalExamVerdict({
+                              kihonScore: stPhaseKihon,
+                              kataScore: stPhaseKata,
+                              kumiteScore: stPhaseKumite,
+                              finalScore: finalVal,
+                              targetRank: st?.targetRank || st?.currentRank,
+                              minPassingScore: stMinScore
+                            });
 
                             return (
                               <React.Fragment key={cleanSId}>
@@ -2499,21 +2534,25 @@ export default function TribunalProgressMonitor({
                                       return (
                                         <div className="inline-flex flex-col items-center gap-0.5">
                                           <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${
-                                            isStPassed ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-rose-100 text-rose-900 border-rose-300'
+                                            stVerdict.status === 'aprobado'
+                                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                              : stVerdict.status === 'aplazado'
+                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                              : 'bg-rose-100 text-rose-900 border-rose-300'
                                           }`}>
-                                            {finalVal}% {isStPassed ? '✓' : '✗'}
+                                            {finalVal}% {stVerdict.status === 'aprobado' ? '✓' : stVerdict.status === 'aplazado' ? 'Aplazado' : '✗'}
                                           </span>
                                           <div className="flex items-center gap-1 text-[9px] font-mono text-gray-500">
-                                            <span title="Kihon Colegiado" className={stKihonAvg !== null ? 'font-bold text-blue-700' : 'text-gray-300'}>
-                                              K:{stKihonAvg !== null ? `${stKihonAvg}%` : '—'}
+                                            <span title="Kihon Colegiado" className={stPhaseKihon !== null ? (stVerdict.kihonFailed ? 'font-black text-rose-600' : 'font-bold text-blue-700') : 'text-gray-300'}>
+                                              K:{stPhaseKihon !== null ? `${stPhaseKihon}%` : '—'}
                                             </span>
                                             <span className="text-gray-300">•</span>
-                                            <span title="Kata Colegiado" className={stKataAvg !== null ? 'font-bold text-purple-700' : 'text-gray-300'}>
-                                              Ka:{stKataAvg !== null ? `${stKataAvg}%` : '—'}
+                                            <span title="Kata Colegiado" className={stPhaseKata !== null ? (stVerdict.kataFailed ? 'font-black text-rose-600' : 'font-bold text-purple-700') : 'text-gray-300'}>
+                                              Ka:{stPhaseKata !== null ? `${stPhaseKata}%` : '—'}
                                             </span>
                                             <span className="text-gray-300">•</span>
-                                            <span title="Kumite Colegiado" className={stKumiteAvg !== null ? 'font-bold text-amber-700' : 'text-gray-300'}>
-                                              Ku:{stKumiteAvg !== null ? `${stKumiteAvg}%` : '—'}
+                                            <span title="Kumite Colegiado" className={stPhaseKumite !== null ? (stVerdict.kumiteFailed ? 'font-black text-rose-600' : 'font-bold text-amber-700') : 'text-gray-300'}>
+                                              Ku:{stPhaseKumite !== null ? `${stPhaseKumite}%` : '—'}
                                             </span>
                                           </div>
                                           <div className="flex items-center gap-1 flex-wrap justify-center mt-0.5">

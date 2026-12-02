@@ -99,6 +99,97 @@ export function getGradeStatus(score = 0, targetRank = '', gradeConfig = null) {
 }
 
 /**
+ * Evalúa el veredicto oficial por fases técnicas contra la Tabla de Notas Mínimas por Cinturón:
+ * - 0 fases por debajo de la nota mínima (y promedio >= mínima): APROBADO
+ * - 1 fase por debajo de la nota mínima: APLAZADO
+ * - 2 o más fases por debajo de la nota mínima: REPROBADO
+ */
+export function evaluateTechnicalExamVerdict({
+  kihonScore = null,
+  kataScore = null,
+  kumiteScore = null,
+  finalScore = null,
+  targetRank = '',
+  gradeConfig = null,
+  minPassingScore = null
+}) {
+  const minScore =
+    typeof minPassingScore === 'number' && Number.isFinite(minPassingScore) && minPassingScore > 0
+      ? minPassingScore
+      : getMinPassingScore(targetRank, gradeConfig);
+
+  const normalize = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
+  const k = normalize(kihonScore);
+  const ka = normalize(kataScore);
+  const ku = normalize(kumiteScore);
+
+  const kihonFailed = k !== null && k < minScore;
+  const kataFailed = ka !== null && ka < minScore;
+  const kumiteFailed = ku !== null && ku < minScore;
+  const failedPhases = [];
+  if (kihonFailed) failedPhases.push('kihon');
+  if (kataFailed) failedPhases.push('kata');
+  if (kumiteFailed) failedPhases.push('kumite');
+  const failedPhasesCount = failedPhases.length;
+
+  const activeVals = [k, ka, ku].filter((v) => v !== null);
+  const resolvedFinal =
+    typeof finalScore === 'number' && Number.isFinite(finalScore)
+      ? Math.round(finalScore)
+      : (activeVals.length > 0 ? Math.round(activeVals.reduce((a, b) => a + b, 0) / activeVals.length) : 0);
+
+  if (failedPhasesCount >= 2) {
+    return {
+      status: 'reprobado',
+      label: 'Reprobado',
+      pdfLabel: 'REPROBADO',
+      isPassed: false,
+      isDeferred: false,
+      minScore,
+      failedPhases,
+      failedPhasesCount,
+      kihonFailed,
+      kataFailed,
+      kumiteFailed,
+      finalFailed: resolvedFinal < minScore
+    };
+  }
+
+  if (failedPhasesCount === 1) {
+    return {
+      status: 'aplazado',
+      label: 'Aplazado',
+      pdfLabel: 'APLAZADO',
+      isPassed: false,
+      isDeferred: true,
+      minScore,
+      failedPhases,
+      failedPhasesCount,
+      kihonFailed,
+      kataFailed,
+      kumiteFailed,
+      finalFailed: resolvedFinal < minScore
+    };
+  }
+
+  const passed = resolvedFinal >= minScore;
+  return {
+    status: passed ? 'aprobado' : 'reprobado',
+    label: passed ? 'Aprobado' : 'Reprobado',
+    pdfLabel: passed ? 'APROBADO' : 'REPROBADO',
+    isPassed: passed,
+    isDeferred: false,
+    minScore,
+    failedPhases,
+    failedPhasesCount,
+    kihonFailed,
+    kataFailed,
+    kumiteFailed,
+    finalFailed: !passed
+  };
+}
+
+/**
  * Extractor seguro de texto para viñetas y observaciones.
  * Evita la aparición accidental de "[object Object]" cuando un ítem es un objeto.
  */
