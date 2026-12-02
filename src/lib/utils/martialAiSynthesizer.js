@@ -237,12 +237,31 @@ export function extractAspectScoresFromEvaluations({
 }) {
   const byKey = new Map();
 
+  const isModernRubricKeyForPhase = (key, targetPhase) => {
+    const lk = String(key || '').toLowerCase();
+    if (targetPhase === 'kihon') {
+      return lk.startsWith('kihon_piernas_') || lk.startsWith('kihon_tronco_') || lk.startsWith('kihon_brazos_') || lk.startsWith('kihon_estado_fisico_mental_');
+    }
+    if (targetPhase === 'kata') {
+      return lk.startsWith('kata_kata_') || /^kata\d+_kata_/.test(lk);
+    }
+    if (targetPhase === 'kumite') {
+      return lk.startsWith('kumite_kumite_');
+    }
+    return false;
+  };
+
   (evaluations || []).forEach((ev) => {
     const rawScores = ev?.scores || ev?.evalRecord?.scores || {};
     if (!rawScores || typeof rawScores !== 'object') return;
     const evalName = ev?.evaluatorName || ev?.evaluator?.name || 'Sensei';
 
-    Object.entries(rawScores).forEach(([key, val]) => {
+    const scoreEntries = Object.entries(rawScores);
+    const hasModernKihon = scoreEntries.some(([k]) => isModernRubricKeyForPhase(k, 'kihon'));
+    const hasModernKata = scoreEntries.some(([k]) => isModernRubricKeyForPhase(k, 'kata'));
+    const hasModernKumite = scoreEntries.some(([k]) => isModernRubricKeyForPhase(k, 'kumite'));
+
+    scoreEntries.forEach(([key, val]) => {
       const rawNum = Number(val);
       if (!Number.isFinite(rawNum) || rawNum <= 0) return;
       // Normalizar a escala de estrellas (0..10)
@@ -250,6 +269,10 @@ export function extractAspectScoresFromEvaluations({
 
       const meta = resolveCriterionMetaFromKey(key, technicalAspects, techniques);
       if (phase && meta.phase !== phase) return;
+      // Si existen llaves de la rúbrica oficial vigente en esta fase, ignorar llaves legacy viejas (tech-*)
+      if (meta.phase === 'kihon' && hasModernKihon && !isModernRubricKeyForPhase(key, 'kihon')) return;
+      if (meta.phase === 'kata' && hasModernKata && !isModernRubricKeyForPhase(key, 'kata')) return;
+      if (meta.phase === 'kumite' && hasModernKumite && !isModernRubricKeyForPhase(key, 'kumite')) return;
       if (!meta.criterionText) return;
 
       const techId = key.split('_')[0];
