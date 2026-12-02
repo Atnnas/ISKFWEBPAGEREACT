@@ -28,10 +28,13 @@ import {
 import {
   getKataForRank,
   getKumiteForRank,
-  getPrimaryStance,
-  generateShotokanFeedbackBullets
+  getPrimaryStance
 } from '../utils/shotokanCriteriaFeedback';
-import { synthesizePhaseBulletsWithAI } from '../utils/martialAiSynthesizer';
+import {
+  synthesizePhaseBulletsWithAI,
+  extractAspectScoresFromEvaluations,
+  resolveCriterionMetaFromKey
+} from '../utils/martialAiSynthesizer';
 import { getNextRank, compareStudentsForExam, isSameRank, findSyllabusForStudent, getKatasFromSyllabus } from '../constants/kyuRanks';
 import { getExamCostConfig } from './examCosts';
 import { getMinPassingScore, extractBulletText } from '../utils/gradeConfigHelper';
@@ -319,9 +322,54 @@ export async function getAllSenseiEvaluationsForTatami({ dojoId, syllabusId: _sy
 }
 
 /**
+ * Helper interno para invocar Google Gemini API con modelos vigentes (gemini-2.5-flash -> fallback gemini-2.0-flash)
+ */
+async function callGeminiApiWithFallback(prompt, { jsonMode = false, maxOutputTokens = 700, temperature = 0.2 } = {}) {
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY;
+  if (!geminiKey) return null;
+
+  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  for (const modelName of modelsToTry) {
+    try {
+      const generationConfig = {
+        temperature,
+        maxOutputTokens,
+        ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+      };
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig
+          })
+        }
+      );
+
+      if (!response.ok) {
+        console.warn(`Gemini (${modelName}) devolvió HTTP ${response.status}; probando respaldo.`);
+        continue;
+      }
+
+      const data = await response.json();
+      const generatedText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (generatedText && generatedText.trim().length > 2) {
+        return { text: generatedText.trim(), model: modelName };
+      }
+    } catch (err) {
+      console.warn(`Error al invocar Gemini (${modelName}):`, err?.message || err);
+    }
+  }
+  return null;
+}
+
+/**
  * Síntesis inteligente con IA de las observaciones de todos los Senseis.
  * Si se dispone de GEMINI_API_KEY o OPENAI_API_KEY en variables de entorno, consulta a la API.
- * Si no, utiliza el motor heurístico marcial avanzado integrado para sintetizar en un dictamen oficial.
+ * Si no, utiliza el motor heurístico marcial conectado a las estrellas y criterios reales de MongoDB.
  */
 export async function synthesizeSenseiObservationsWithAI({
   studentName,
@@ -330,8 +378,8 @@ export async function synthesizeSenseiObservationsWithAI({
   averagedPercentage = 0,
   _isPassed = false,
   senseiObservations = [], // Array of { evaluatorName, techniqueName, observation }
-  scores = {},             // Map of criteria scores (e.g. { "tech-01_tsuki_0": 80 })
-  techniqueAverages = {},  // Map of technique scores (e.g. { "tech-01": 2 })
+  scores = {},             // Map of criteria scores (e.g. { "kihon_piernas_0": 7.5, "kata_kata_2": 8 })
+  techniqueAverages = {},  // Map of technique scores (e.g. { "tech-01": 7.5 })
   techniques = [],         // Techniques from syllabus
   technicalAspects = []    // Aspects from syllabus
 }) {
@@ -347,7 +395,6 @@ export async function synthesizeSenseiObservationsWithAI({
     // 2. Analizar promedios y falencias por técnica y criterio según estrellas
     const nonPerfectTechs = [];
     const lowTechs = [];
-    const highTechs = [];
     const moderateTechs = [];
 
     Object.entries(techniqueAverages || {}).forEach(([techId, val]) => {
@@ -356,158 +403,98 @@ export async function synthesizeSenseiObservationsWithAI({
       const tObj = (techniques || []).find(t => t.id === techId);
       const tName = tObj?.name || techId;
       const tGroup = (tObj?.group || tObj?.phase || 'kihon').toLowerCase();
-      const techItem = { id: techId, name: tName, group: tGroup, score: normalized, stars: Math.round(normalized / 10) };
-      
-      if (normalized < 100) {
-        nonPerfectTechs.push(techItem);
-      }
-      if (normalized < 70) {
-        lowTechs.push(techItem);
-      } else if (normalized < 90) {
-        moderateTechs.push(techItem);
-      } else {
-        highTechs.push(techItem);
-      }
+      const techItem = { id: techId, name: tName, group: tGroup, score: normalized, stars: Math.round((normalized / 10) * 10) / 10 };
+
+      if (normalized < 100) nonPerfectTechs.push(techItem);
+      if (normalized < 70) lowTechs.push(techItem);
+      else if (normalized < 90) moderateTechs.push(techItem);
     });
 
-    // Analizar TODOS los criterios específicos calificados con estrellas menores a 10 (< 100%)
+    // Analizar TODOS los criterios específicos calificados con estrellas menores a 9★ (< 90%) usando las llaves reales
     const criteriaMarginList = [];
     Object.entries(scores || {}).forEach(([scoreKey, val]) => {
-      if (typeof val !== 'number' || val <= 0) return;
-      const normalized = val <= 10 ? val * 10 : val;
-      if (normalized < 100) {
-        let pureKey = scoreKey;
-        if (pureKey.startsWith('aspect_')) pureKey = pureKey.replace(/^aspect_/, '');
-        const parts = pureKey.split('_');
-        const lastPart = parts[parts.length - 1];
-        const techId = parts[0];
-        const tObj = (techniques || []).find(t => t.id === techId || t.name === techId);
-        const tName = tObj?.name || 'Kihon';
-        const tGroup = (tObj?.group || tObj?.phase || (techId.includes('kata') ? 'kata' : techId.includes('kumite') ? 'kumite' : 'kihon')).toLowerCase();
+      const rawNum = Number(val);
+      if (!Number.isFinite(rawNum) || rawNum <= 0) return;
+      const starsVal = rawNum > 10 ? Math.round((rawNum / 10) * 10) / 10 : Math.round(rawNum * 10) / 10;
+      const normalized = Math.round(starsVal * 10);
+      if (starsVal >= 9) return;
 
-        // Buscar texto exacto del criterio en technicalAspects o criteria de la técnica
-        let matchedPointText = '';
-        (technicalAspects || []).forEach(asp => {
-          const cat = (asp.category || asp.id || asp.title || '').toLowerCase();
-          (asp.points || []).forEach((p, pIdx) => {
-            const pTxt = typeof p === 'object' && p !== null ? (p.text || p.point || p.rawText || '') : String(p || '');
-            if (String(pIdx) === lastPart && (pureKey.toLowerCase().includes(cat) || (parts[1] && cat.includes(parts[1].toLowerCase())))) {
-              matchedPointText = pTxt;
-            }
-          });
-        });
-
-        if (!matchedPointText && tObj && Array.isArray(tObj.criteria)) {
-          (tObj.criteria || []).forEach((c, cIdx) => {
-            const cTxt = typeof c === 'object' && c !== null ? (c.text || c.point || c.label || '') : String(c || '');
-            if (String(cIdx) === lastPart) matchedPointText = cTxt;
-          });
-        }
-
-        if (!matchedPointText) {
-          // Si no se halló coincidencia estricta, limpiar nombre de criterio
-          matchedPointText = parts.slice(1).join(' ').replace(/\d+/g, '').trim() || 'Aspecto técnico';
-        }
-
-        criteriaMarginList.push({
-          key: scoreKey,
-          techniqueName: tName,
-          group: tGroup,
-          stars: Math.round(normalized / 10),
-          score: normalized,
-          criterion: matchedPointText
-        });
-      }
+      const meta = resolveCriterionMetaFromKey(scoreKey, technicalAspects, techniques);
+      const matchedPointText = meta.criterionText || scoreKey.replace(/_/g, ' ');
+      criteriaMarginList.push({
+        key: scoreKey,
+        techniqueName: meta.categoryLabel || (meta.phase === 'kata' ? kataName : meta.phase === 'kumite' ? kumiteName : 'Kihon'),
+        categoryKey: meta.categoryKey,
+        categoryLabel: meta.categoryLabel,
+        group: meta.phase,
+        phase: meta.phase,
+        stars: starsVal,
+        avgStars: starsVal,
+        score: normalized,
+        criterion: matchedPointText
+      });
     });
+
+    criteriaMarginList.sort((a, b) => a.avgStars - b.avgStars);
 
     // 3. Preparar contexto para la IA
     const notesSummaryText = validNotes.length > 0
-      ? validNotes.map((item) => `[Técnica: "${item.techniqueName}"]: "${item.observation}"`).join('\n')
-      : 'No se redactaron notas textuales. La evaluación se realizó mediante la escala oficial de estrellas por técnica y criterio.';
+      ? validNotes.map((item) => `[${item.techniqueName || 'Observación'}]: "${item.observation}"`).join('\n')
+      : 'No se redactaron notas textuales. La evaluación se realizó mediante la escala oficial de estrellas por criterio del temario.';
 
     const lowTechsDesc = lowTechs.length > 0
-      ? lowTechs.map(t => `- ${t.name} (${t.group}): ${t.score}% (Falla crítica en ejecución)`).join('\n')
-      : (pct < 70 ? `- Desempeño insuficiente en las técnicas fundamentales de ${targetRank}` : 'Ninguna técnica en nivel crítico');
+      ? lowTechs.map(t => `- ${t.name} (${t.group}): ${t.stars}/10 estrellas (${t.score}%). Falla crítica en ejecución.`).join('\n')
+      : 'Ninguna técnica en nivel crítico.';
 
     const moderateTechsDesc = moderateTechs.length > 0
       ? moderateTechs.map(t => `- ${t.name} (${t.group}): ${t.stars}/10 estrellas (${t.score}%). Margen de mejora correctivo.`).join('\n')
-      : 'Técnicas en nivel satisfactorio.';
+      : 'Sin técnicas adicionales en rango intermedio.';
 
     const criteriaMarginDesc = criteriaMarginList.length > 0
-      ? criteriaMarginList.map(c => `- [${c.techniqueName}]: ${c.stars}/10 estrellas en "${c.criterion}".`).join('\n')
-      : 'Criterios evaluados sin incidencias críticas.';
+      ? criteriaMarginList.map(c => `- [${c.group.toUpperCase()} - ${c.techniqueName}]: ${c.stars}/10 estrellas en "${c.criterion}".`).join('\n')
+      : 'Todos los criterios evaluados alcanzaron 9 o más estrellas.';
 
     const prompt = `Analiza la evaluación técnica del karateca ${studentName} para el grado de ${targetRank} (${syllabusName}), con una calificación final de ${pct}% (sobre 100%):
 
-INFORMACIÓN DEL TEMARIO Y CALIFICACIONES DEL ASPIRANTE:
+INFORMACIÓN REAL DEL TEMARIO Y CALIFICACIONES DEL ASPIRANTE:
 - Grado aspirado: ${targetRank}
 - Kata oficial del grado: ${kataName}
 - Combate oficial del grado: ${kumiteName}
 - Postura base: ${primaryStance}
 - Calificación consolidada: ${pct}%
-- Técnicas con calificación baja / deficiente (1-2 estrellas o <70%):
+- Técnicas con calificación baja (<7 estrellas / <70%):
 ${lowTechsDesc}
-- Técnicas con calificación de 7 a 8 estrellas (margen de mejora técnica y detalle fino):
+- Técnicas con calificación intermedia (7 a 8.5 estrellas):
 ${moderateTechsDesc}
-- Criterios específicos calificados con 7 u 8 estrellas:
+- Criterios específicos del temario calificados por debajo de 9 estrellas:
 ${criteriaMarginDesc}
 
-OBSERVACIONES REGISTRADAS POR EVALUADORES:
+OBSERVACIONES ESCRITAS POR EVALUADORES:
 ${notesSummaryText}
 
-TU TAREA OBLIGATORIA:
-1. REGLA 100% CORRECTIVA (PROHIBIDAS FELICITACIONES O ADULACIONES):
-   - Queda terminantemente PROHIBIDO incluir comentarios de felicitación, adulación o complacencia (como "excelente", "sobresaliente", "gran actitud", "actitud ejemplar", "felicitaciones", "muy buen desempeño").
-   - El examen de grado es una instancia marcial estricta: todo comentario, nota y viñeta debe ser 100% CORRECTIVO, señalando con precisión qué aspecto biomecánico o técnico debe corregir el aspirante para su progreso marcial.
-2. REGLA DE TÉCNICAS CON 7 U 8 ESTRELLAS:
-   - Para las técnicas o criterios calificados con 7 u 8 estrellas (donde el aspirante no alcanzó la nota perfecta de 10), genera OBLIGATORIAMENTE una viñeta correctiva técnica indicando el ajuste fino (codos rozando el torso, anclaje de talón, trayectoria del puño o recogida de patada) que le faltó para la puntuación completa.
-3. REGLA ESTRICTA DE ENFOQUE (SIN NOMBRES NI ATRIBUCIÓN):
-   - NUNCA menciones nombres de evaluadores, ni frases como "según el tribunal", "el tribunal indica", "los profesores observaron".
-   - Al karateca le interesan ÚNICAMENTE las correcciones técnicas directas y biomecánicas de su examen.
-4. REGLA DE SEVERIDAD Y CORRELACIÓN CON LOS ASPECTOS TÉCNICOS:
-   - SI LA NOTA ES BAJA (< 70% o 1-2 estrellas):
-     El dictamen debe ser SEVERO, FIRME Y EXIGENTE. Señala con precisión las falencias de Shotokan que provocaron la reprobación.
-   - SI LA NOTA ES DE 8 ESTRELLAS (75% - 85%):
-     Enfocado en las correcciones biomecánicas constructivas para que el alumno suba a 9-10 estrellas en su siguiente grado.
-5. Formato OBLIGATORIO: Lista con viñetas (*), una por línea, 100% correctivas:
-* [Corrección en Kata (${kataName})]
-* [Corrección en Kihon / Posturas según las técnicas con 7-8 estrellas]
-* [Corrección en Kumite (${kumiteName})]
-* [Detalle correctivo específico de cadera, Hikite o respiración]`;
+REGLAS OBLIGATORIAS:
+1. 100% CORRECTIVO (PROHIBIDAS FELICITACIONES O ADULACIONES):
+   - Queda terminantemente PROHIBIDO incluir halagos, felicitaciones o complacencia ("excelente", "sobresaliente", "gran actitud", "actitud ejemplar", "felicitaciones", "muy buen desempeño").
+   - Todo punto debe ser estrictamente técnico y correctivo para el progreso marcial del aspirante.
+2. FIDELIDAD ESTRICTA A LAS ESTRELLAS Y NOTAS REALES:
+   - Basa tus viñetas EXCLUSIVAMENTE en las notas escritas y en los criterios específicos calificados por debajo de 9 estrellas listados arriba.
+   - NO inventes fallas que no estén respaldadas por esas estrellas o comentarios.
+3. SIN NOMBRES NI ATRIBUCIÓN:
+   - NUNCA menciones nombres de Senseis, ni "según el tribunal", ni "los evaluadores".
+4. TONO SEGÚN PUNTAJE:
+   - Si algún criterio o fase está por debajo de 7 estrellas (<70%), sé firme y prioritario en señalar la corrección biomecánica obligatoria.
+   - Para criterios entre 7 y 8.5 estrellas, enfoca la viñeta en el ajuste técnico fino necesario para subir al nivel superior.
+5. Formato OBLIGATORIO: Lista con viñetas (*), una por línea, máximo 6 viñetas concisas y accionables.`;
 
-    // 4. Intentar Gemini API si está configurada
-    const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY;
-    if (geminiKey) {
-      try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: {
-                temperature: 0.25,
-                maxOutputTokens: 450,
-              }
-            })
-          }
-        );
-
-        if (response.ok) {
-          const data = await response.json();
-          const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (generatedText && generatedText.trim().length > 10) {
-            return {
-              success: true,
-              summary: generatedText.trim(),
-              source: 'gemini'
-            };
-          }
-        }
-      } catch (err) {
-        console.warn('Error al invocar Gemini API, usando motor de respaldo:', err);
-      }
+    // 4. Intentar Gemini API (gemini-2.5-flash -> fallback gemini-2.0-flash)
+    const geminiResult = await callGeminiApiWithFallback(prompt, { jsonMode: false, maxOutputTokens: 550, temperature: 0.2 });
+    if (geminiResult?.text && geminiResult.text.length > 10) {
+      return {
+        success: true,
+        summary: geminiResult.text,
+        source: 'gemini',
+        model: geminiResult.model
+      };
     }
 
     // 5. Intentar OpenAI API si está configurada
@@ -523,11 +510,11 @@ TU TAREA OBLIGATORIA:
           body: JSON.stringify({
             model: 'gpt-4o-mini',
             messages: [
-              { role: 'system', content: 'Eres el evaluador técnico oficial de ISKF Costa Rica. Emites correcciones técnicas directas sin citar nombres de evaluadores. Mapeas las fallas técnicas exactas según el temario oficial del cinturón en Kihon, Kata y Kumite.' },
+              { role: 'system', content: 'Eres el evaluador técnico oficial de ISKF Costa Rica. Emites correcciones técnicas 100% correctivas (sin halagos ni felicitaciones) basadas estrictamente en las estrellas y observaciones reales del examen.' },
               { role: 'user', content: prompt }
             ],
-            temperature: 0.25,
-            max_tokens: 450
+            temperature: 0.2,
+            max_tokens: 550
           })
         });
 
@@ -547,8 +534,7 @@ TU TAREA OBLIGATORIA:
       }
     }
 
-    // 6. Motor Heurístico y Semántico de Síntesis Marcial Colegiada
-    // Clasificar y comparar las notas de los evaluadores por fase técnica
+    // 6. Motor Heurístico y Semántico de Nivel 1 (conectado a estrellas reales de MongoDB + notas escritas)
     const kihonNotes = validNotes
       .filter(n => {
         const t = (n.techniqueName || '').toLowerCase();
@@ -564,7 +550,6 @@ TU TAREA OBLIGATORIA:
       .filter(n => (n.techniqueName || '').toLowerCase().includes('kumite') || (n.techniqueName || '').toLowerCase().includes('gohon') || (n.techniqueName || '').toLowerCase().includes('combate'))
       .map(n => ({ evaluatorName: n.evaluatorName, note: n.observation }));
 
-    // Si algunas notas no coincidieron por nombre específico, distribuirlas según contexto
     validNotes.forEach(n => {
       const lowerObs = (n.observation || '').toLowerCase();
       const inK = kihonNotes.some(x => x.note === n.observation);
@@ -624,39 +609,349 @@ TU TAREA OBLIGATORIA:
       if (txt && txt !== '[object Object]') combinedList.push(`* ${txt}`);
     });
 
-    // Si aún con todo no hubo viñetas (ej: todas las técnicas en 100% y sin notas), emitir directiva oficial 100%
     if (combinedList.length === 0) {
-      combinedList.push(`* Kihon: Mantener la máxima profundidad y asentamiento del talón en ${primaryStance} para sostener el 100% en el siguiente nivel.`);
+      combinedList.push(`* Kihon: Mantener la máxima profundidad y asentamiento del talón en ${primaryStance} para sostener el estándar técnico en el siguiente grado.`);
       combinedList.push(`* Kata (${kataName}): Fijar la mirada de Chakugan sin titubeos tras cada técnica y sostener el Zanshin hasta la orden oficial.`);
       combinedList.push(`* Combate (${kumiteName}): Acelerar la salida de contraataque inmediatamente tras el bloqueo preservando la guardia de Kamae.`);
     }
 
-    const fallbackList = generateShotokanFeedbackBullets({
-      percentage: pct,
-      targetRank,
-      techniques,
-      validNotes
-    });
-
-    fallbackList.forEach(fb => {
-      const isExtra = fb.includes('100%') || fb.includes('no aprobación') || fb.includes('demostrados');
-      if (isExtra && !combinedList.some(c => c.slice(0, 20) === fb.slice(0, 20))) {
-        combinedList.push(fb);
-      }
-    });
-
-    const synthesizedVerdict = combinedList.length > 0 ? combinedList.join('\n') : fallbackList.join('\n');
+    const synthesizedVerdict = combinedList.join('\n');
 
     return {
       success: true,
       summary: synthesizedVerdict,
-      source: 'expert-engine'
+      source: 'star-engine'
     };
   } catch (error) {
     console.error('Error al sintetizar observaciones con IA:', error);
     return {
       success: false,
       error: error.message || 'Error al procesar la síntesis con IA.'
+    };
+  }
+}
+
+/**
+ * Nivel 2 — Síntesis estructurada por fase (Kihon / Kata / Kumite) para el Monitor del Tribunal.
+ * Lee directamente de MongoDB las evaluaciones de los Senseis convocados y el temario real del alumno,
+ * combina comentarios escritos + criterios reales por estrellas (< starThreshold, default 9★),
+ * y pule con Gemini 2.5 Flash (o OpenAI / motor Nivel 1 como respaldo automático).
+ */
+export async function synthesizeStudentPhaseBulletsWithAI({
+  callId,
+  studentId,
+  starThreshold = 9,
+  persistToDb = false
+}) {
+  try {
+    const authCheck = await getAuthenticatedActiveEvaluatorUser();
+    if (!authCheck.ok) {
+      return { success: false, code: authCheck.code, error: authCheck.error };
+    }
+
+    if (!callId || !mongoose.Types.ObjectId.isValid(callId) || !studentId || !mongoose.Types.ObjectId.isValid(studentId)) {
+      return { success: false, error: 'Identificadores de convocatoria o estudiante inválidos.' };
+    }
+
+    await dbConnect();
+
+    const callObjId = new mongoose.Types.ObjectId(callId);
+    const studentObjId = new mongoose.Types.ObjectId(studentId);
+    const isPrivilegedStaff = authCheck.isAdmin || authCheck.isEditor;
+
+    const [call, student, allEvals, rawDbSyllabi] = await Promise.all([
+      TechnicalExamCall.findById(callObjId).lean(),
+      Student.findById(studentObjId).select('name currentRank targetRank dojoId').lean(),
+      TechnicalExamEvaluation.find({
+        $or: [{ callId: callObjId }, { callId: String(callId) }],
+        studentId: studentObjId
+      }).sort({ updatedAt: -1 }).lean(),
+      getCachedAllSyllabi()
+    ]);
+
+    if (!call || !student) {
+      return { success: false, error: 'Convocatoria o estudiante no encontrado.' };
+    }
+
+    if (!isPrivilegedStaff) {
+      const expectedPin = await ensureCallEvaluatorPin(call, TechnicalExamCall);
+      const pinValid = await hasValidEvaluatorPinCookie({
+        callId: String(callId),
+        email: authCheck.user.email,
+        pin: expectedPin
+      });
+      if (!pinValid) {
+        return { success: false, code: 'PIN_REQUIRED', error: 'PIN de mesa requerido.' };
+      }
+    }
+
+    // Filtrar estrictamente evaluaciones pertenecientes a los Senseis convocados oficialmente en esta convocatoria
+    const convokedCanonicalSet = new Set(
+      (call.evaluators || []).map(e => getCanonicalEvaluatorEmail(e.email, e.name)).filter(Boolean)
+    );
+    const convokedEvalsMap = new Map();
+    allEvals.forEach(ev => {
+      const cEmail = getCanonicalEvaluatorEmail(ev.evaluatorEmail, ev.evaluatorName);
+      if (convokedCanonicalSet.size > 0 && !convokedCanonicalSet.has(cEmail)) return;
+      if (!convokedEvalsMap.has(cEmail)) {
+        convokedEvalsMap.set(cEmail, ev);
+      }
+    });
+    const convokedEvals = Array.from(convokedEvalsMap.values());
+
+    if (convokedEvals.length === 0) {
+      return {
+        success: false,
+        error: 'Este aspirante aún no tiene calificaciones sincronizadas por los Senseis convocados.'
+      };
+    }
+
+    const aspirantMeta = (call.aspirants || []).find(a => String(a.studentId) === String(studentId));
+    const targetRank = aspirantMeta?.targetRank || student.targetRank || student.currentRank || '9° Kyu (Cinta Amarilla)';
+
+    // Resolver temario exacto del estudiante desde MongoDB (call.syllabusSnapshots -> ExamSyllabi)
+    const syllabiPool = [
+      ...(Array.isArray(call.syllabusSnapshots) ? call.syllabusSnapshots : []),
+      ...(Array.isArray(rawDbSyllabi) ? rawDbSyllabi : [])
+    ];
+    const matchedSyllabus = findSyllabusForStudent(syllabiPool, { ...student, targetRank }) || syllabiPool[0] || null;
+    const techniques = Array.isArray(matchedSyllabus?.techniques) ? matchedSyllabus.techniques : [];
+    const technicalAspects = Array.isArray(matchedSyllabus?.technicalAspects) ? matchedSyllabus.technicalAspects : [];
+
+    const kataName = getKataForRank(targetRank, techniques);
+    const kumiteName = getKumiteForRank(targetRank, techniques);
+
+    // Extraer notas manuales reales por fase
+    const kihonNotes = convokedEvals
+      .map(ev => ({ evaluatorName: ev.evaluatorName || 'Sensei', note: ev.phaseNotes?.kihon || '' }))
+      .filter(i => i.note && i.note.trim().length > 0);
+    const kataNotes = convokedEvals
+      .map(ev => ({ evaluatorName: ev.evaluatorName || 'Sensei', note: ev.phaseNotes?.kata || ev.phaseNotes?.kata_2 || '' }))
+      .filter(i => i.note && i.note.trim().length > 0);
+    const kumiteNotes = convokedEvals
+      .map(ev => ({ evaluatorName: ev.evaluatorName || 'Sensei', note: ev.phaseNotes?.kumite || '' }))
+      .filter(i => i.note && i.note.trim().length > 0);
+
+    // Extraer criterios reales de MongoDB por estrellas (< starThreshold) promediados entre el tribunal
+    const kihonAspects = extractAspectScoresFromEvaluations({
+      evaluations: convokedEvals,
+      phase: 'kihon',
+      techniques,
+      technicalAspects,
+      starThreshold
+    });
+    const kataAspects = extractAspectScoresFromEvaluations({
+      evaluations: convokedEvals,
+      phase: 'kata',
+      techniques,
+      technicalAspects,
+      starThreshold
+    });
+    const kumiteAspects = extractAspectScoresFromEvaluations({
+      evaluations: convokedEvals,
+      phase: 'kumite',
+      techniques,
+      technicalAspects,
+      starThreshold
+    });
+
+    const calcPhaseAvg = (pKey) => {
+      const vals = convokedEvals
+        .map(ev => ev.phaseScores?.[pKey] ?? ev.phaseAverages?.[pKey])
+        .filter(v => typeof v === 'number' && v > 0)
+        .map(v => (v <= 10 ? v * 10 : v));
+      return vals.length > 0 ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    };
+
+    const avgKihon = calcPhaseAvg('kihon');
+    const avgKata = calcPhaseAvg('kata');
+    const avgKumite = calcPhaseAvg('kumite');
+
+    // Nivel 1 determinista como base garantizada
+    const baseKihon = synthesizePhaseBulletsWithAI({
+      phase: 'kihon',
+      notesList: kihonNotes,
+      aspectScores: kihonAspects,
+      phaseAverage: avgKihon,
+      targetRank,
+      starThreshold,
+      maxStarBullets: 3
+    });
+    const baseKata = synthesizePhaseBulletsWithAI({
+      phase: 'kata',
+      notesList: kataNotes,
+      aspectScores: kataAspects,
+      phaseAverage: avgKata,
+      targetRank,
+      specificKataName: kataName,
+      starThreshold,
+      maxStarBullets: 3
+    });
+    const baseKumite = synthesizePhaseBulletsWithAI({
+      phase: 'kumite',
+      notesList: kumiteNotes,
+      aspectScores: kumiteAspects,
+      phaseAverage: avgKumite,
+      targetRank,
+      starThreshold,
+      maxStarBullets: 3
+    });
+
+    const manualNotesCount = kihonNotes.length + kataNotes.length + kumiteNotes.length;
+    const starCriteriaCount = kihonAspects.length + kataAspects.length + kumiteAspects.length;
+
+    let finalBullets = {
+      kihon: baseKihon.map(b => b.text).filter(Boolean),
+      kata: baseKata.map(b => b.text).filter(Boolean),
+      kumite: baseKumite.map(b => b.text).filter(Boolean)
+    };
+    let source = 'star-engine';
+    let modelUsed = null;
+
+    // Nivel 2: Pulido inteligente con IA real (Gemini 2.5 Flash -> OpenAI) si hay datos y API key
+    if (manualNotesCount > 0 || starCriteriaCount > 0) {
+      const formatPhaseBlock = (label, avg, notes, aspects) => {
+        const notesTxt = notes.length > 0
+          ? notes.map(n => `  - Nota escrita: "${n.note.trim()}"`).join('\n')
+          : '  - Sin notas escritas.';
+        const starsTxt = aspects.length > 0
+          ? aspects.slice(0, 6).map(a => `  - Criterio (${a.avgStars}/10★): ${a.categoryLabel ? `[${a.categoryLabel}] ` : ''}${a.criterion}`).join('\n')
+          : '  - Sin criterios por debajo del umbral de estrellas.';
+        return `${label} (Promedio: ${avg !== null ? `${avg}%` : 'N/D'}):\n${notesTxt}\n${starsTxt}`;
+      };
+
+      const jsonPrompt = `Sintetiza en español marcial profesional (Karate-Do Shotokan ISKF Costa Rica) los puntos técnicos a corregir para el aspirante ${student.name} al grado ${targetRank} (Kata: ${kataName}, Combate: ${kumiteName}).
+
+EVIDENCIA REAL REGISTRADA EN EL EXAMEN (ÚNICA FUENTE PERMITIDA):
+${formatPhaseBlock('KIHON', avgKihon, kihonNotes, kihonAspects)}
+
+${formatPhaseBlock('KATA', avgKata, kataNotes, kataAspects)}
+
+${formatPhaseBlock('KUMITE', avgKumite, kumiteNotes, kumiteAspects)}
+
+REGLAS ESTRICTAS (OBLIGATORIAS):
+1. 100% CORRECTIVO: Queda terminantemente PROHIBIDO incluir felicitaciones, halagos, cumplidos o frases complacientes ("excelente", "muy bien", "gran actitud", "sobresaliente", "felicidades").
+2. FIDELIDAD TOTAL: Redacta viñetas ÚNICAMENTE con base en las notas escritas y los criterios con estrellas bajas mostrados arriba. Si una fase no tiene notas ni criterios con estrellas bajas, devuelve [] para esa fase.
+3. SIN ATRIBUCIÓN: Nunca menciones nombres de Senseis, ni "el tribunal", ni "los evaluadores", ni puntajes numéricos de estrellas dentro del texto.
+4. CONCISIÓN Y UNIFICACIÓN: Deduplica ideas repetidas entre notas y estrellas. Máximo 3 o 4 viñetas claras, directas y biomecánicas por fase, sin prefijos como "•", "*", "-" ni "Ajuste técnico:".
+5. RESPUESTA EXCLUSIVAMENTE EN JSON VÁLIDO con este esquema exacto:
+{"kihon": ["..."], "kata": ["..."], "kumite": ["..."]}`;
+
+      const parseAiPhaseJson = (rawText) => {
+        if (!rawText) return null;
+        try {
+          const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+          const parsed = JSON.parse(cleaned);
+          if (!parsed || typeof parsed !== 'object') return null;
+          const cleanList = (arr) =>
+            Array.isArray(arr)
+              ? arr
+                  .map(s => String(s || '').replace(/^[•*\-\s]+/, '').trim())
+                  .filter(s => s.length > 4)
+                  .slice(0, 4)
+              : [];
+          return {
+            kihon: cleanList(parsed.kihon),
+            kata: cleanList(parsed.kata),
+            kumite: cleanList(parsed.kumite)
+          };
+        } catch {
+          return null;
+        }
+      };
+
+      const geminiRes = await callGeminiApiWithFallback(jsonPrompt, { jsonMode: true, maxOutputTokens: 800, temperature: 0.2 });
+      const parsedGemini = parseAiPhaseJson(geminiRes?.text);
+
+      if (parsedGemini && (parsedGemini.kihon.length + parsedGemini.kata.length + parsedGemini.kumite.length > 0)) {
+        finalBullets = {
+          kihon: parsedGemini.kihon.length > 0 ? parsedGemini.kihon : finalBullets.kihon,
+          kata: parsedGemini.kata.length > 0 ? parsedGemini.kata : finalBullets.kata,
+          kumite: parsedGemini.kumite.length > 0 ? parsedGemini.kumite : finalBullets.kumite
+        };
+        source = 'gemini';
+        modelUsed = geminiRes.model;
+      } else if (process.env.OPENAI_API_KEY) {
+        try {
+          const openaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
+            },
+            body: JSON.stringify({
+              model: 'gpt-4o-mini',
+              response_format: { type: 'json_object' },
+              messages: [
+                {
+                  role: 'system',
+                  content: 'Eres el evaluador técnico de ISKF Costa Rica. Devuelve solo JSON válido {"kihon":[],"kata":[],"kumite":[]} con viñetas 100% correctivas basadas exclusivamente en la evidencia proporcionada.'
+                },
+                { role: 'user', content: jsonPrompt }
+              ],
+              temperature: 0.2,
+              max_tokens: 800
+            })
+          });
+          if (openaiRes.ok) {
+            const data = await openaiRes.json();
+            const parsedOpenAi = parseAiPhaseJson(data?.choices?.[0]?.message?.content);
+            if (parsedOpenAi && (parsedOpenAi.kihon.length + parsedOpenAi.kata.length + parsedOpenAi.kumite.length > 0)) {
+              finalBullets = {
+                kihon: parsedOpenAi.kihon.length > 0 ? parsedOpenAi.kihon : finalBullets.kihon,
+                kata: parsedOpenAi.kata.length > 0 ? parsedOpenAi.kata : finalBullets.kata,
+                kumite: parsedOpenAi.kumite.length > 0 ? parsedOpenAi.kumite : finalBullets.kumite
+              };
+              source = 'openai';
+              modelUsed = 'gpt-4o-mini';
+            }
+          }
+        } catch (err) {
+          console.warn('Error al invocar OpenAI para síntesis por fase:', err?.message || err);
+        }
+      }
+    }
+
+    if (persistToDb) {
+      const combinedAnalysis = [
+        ...finalBullets.kihon.map(t => `* [Kihon] ${t}`),
+        ...finalBullets.kata.map(t => `* [Kata] ${t}`),
+        ...finalBullets.kumite.map(t => `* [Kumite] ${t}`)
+      ].join('\n');
+
+      await TechnicalExamConsolidation.findOneAndUpdate(
+        { callId: callObjId, studentId: studentObjId },
+        {
+          $set: {
+            customPhaseBullets: finalBullets,
+            aiAnalysis: combinedAnalysis,
+            observations: combinedAnalysis
+          }
+        },
+        { upsert: false }
+      );
+      MEMORY_CACHE.tribunalProgress.delete(String(callId));
+    }
+
+    return {
+      success: true,
+      source,
+      model: modelUsed,
+      phaseBullets: finalBullets,
+      manualNotesCount,
+      starCriteriaCount,
+      message:
+        source === 'gemini'
+          ? `Síntesis generada con Gemini IA (${modelUsed}) usando ${manualNotesCount} nota(s) y ${starCriteriaCount} criterio(s) por estrellas.`
+          : source === 'openai'
+          ? `Síntesis generada con OpenAI usando ${manualNotesCount} nota(s) y ${starCriteriaCount} criterio(s) por estrellas.`
+          : `Síntesis generada por Motor Técnico ISKF usando ${manualNotesCount} nota(s) y ${starCriteriaCount} criterio(s) por estrellas (<${starThreshold}★).`
+    };
+  } catch (error) {
+    console.error('Error en synthesizeStudentPhaseBulletsWithAI:', error);
+    return {
+      success: false,
+      error: error?.message || 'Error al sintetizar observaciones por fase.'
     };
   }
 }

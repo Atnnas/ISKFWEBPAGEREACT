@@ -25,15 +25,24 @@ import {
   AlertTriangle,
   Clock,
   Save,
-  X
+  X,
+  Sparkles
 } from 'lucide-react';
-import { saveConsolidatedVerdict, regenerateExamCallPin, batchConsolidateAndSaveAverages } from '../../lib/actions/technicalExams';
+import {
+  saveConsolidatedVerdict,
+  regenerateExamCallPin,
+  batchConsolidateAndSaveAverages,
+  synthesizeStudentPhaseBulletsWithAI
+} from '../../lib/actions/technicalExams';
 import {
   saveTribunalSnapshotToDexie,
   getTribunalSnapshotFromDexie,
   flushAllPendingOutboxForCall
 } from '../../lib/offline/tatamiOutboxDb';
-import { synthesizePhaseBulletsWithAI } from '../../lib/utils/martialAiSynthesizer';
+import {
+  synthesizePhaseBulletsWithAI,
+  extractAspectScoresFromEvaluations
+} from '../../lib/utils/martialAiSynthesizer';
 import { isKyuExemptFromWrittenExam, findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getMinPassingScore, extractBulletText } from '../../lib/utils/gradeConfigHelper';
@@ -165,6 +174,7 @@ function StudentMonitorDrawer({
   consolidation,
   evalItems,
   call,
+  allSyllabi = [],
   gradeConfig,
   onDownloadPdf,
   isDownloading,
@@ -192,6 +202,7 @@ function StudentMonitorDrawer({
     consolidation?.martialAdjustmentReason || ''
   );
   const [isSavingVerdict, setIsSavingVerdict] = useState(false);
+  const [isSynthesizingAi, setIsSynthesizingAi] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState(null);
   // Pestaña activa del estudiante: 'colegiado' | 'senseis_all' | <key de cada sensei>
   const [activeDrawerTab, setActiveDrawerTab] = useState('colegiado');
@@ -247,28 +258,61 @@ function StudentMonitorDrawer({
     });
   };
 
+  // Temario exacto del estudiante en MongoDB (para resolver estrellas por criterio real)
+  const studentSyllabus = useMemo(() => {
+    return findSyllabusForStudent(allSyllabi, { ...student, targetRank: targetRankStr }) || allSyllabi[0] || null;
+  }, [allSyllabi, student, targetRankStr]);
+
+  const studentTechniques = useMemo(() => studentSyllabus?.techniques || [], [studentSyllabus]);
+  const studentAspects = useMemo(() => studentSyllabus?.technicalAspects || [], [studentSyllabus]);
+
+  // Criterios reales del temario evaluados por debajo de 9★ (promedio colegiado de estrellas)
+  const kihonAspectScores = useMemo(() => extractAspectScoresFromEvaluations({
+    evaluations: evalItems,
+    phase: 'kihon',
+    techniques: studentTechniques,
+    technicalAspects: studentAspects,
+    starThreshold: 9
+  }), [evalItems, studentTechniques, studentAspects]);
+
+  const kataAspectScores = useMemo(() => extractAspectScoresFromEvaluations({
+    evaluations: evalItems,
+    phase: 'kata',
+    techniques: studentTechniques,
+    technicalAspects: studentAspects,
+    starThreshold: 9
+  }), [evalItems, studentTechniques, studentAspects]);
+
+  const kumiteAspectScores = useMemo(() => extractAspectScoresFromEvaluations({
+    evaluations: evalItems,
+    phase: 'kumite',
+    techniques: studentTechniques,
+    technicalAspects: studentAspects,
+    starThreshold: 9
+  }), [evalItems, studentTechniques, studentAspects]);
+
   // Notas textuales clasificadas por fase
-  const kihonNotesList = evalItems
+  const kihonNotesList = useMemo(() => evalItems
     .map(e => ({ evaluatorName: e.evaluator.name, evaluatorRole: e.evaluator.role, note: e.evalRecord?.phaseNotes?.kihon || '' }))
-    .filter(item => item.note && item.note.trim().length > 0);
-  const kataNotesList = evalItems
+    .filter(item => item.note && item.note.trim().length > 0), [evalItems]);
+  const kataNotesList = useMemo(() => evalItems
     .map(e => ({ evaluatorName: e.evaluator.name, evaluatorRole: e.evaluator.role, note: e.evalRecord?.phaseNotes?.kata || e.evalRecord?.phaseNotes?.kata_2 || '' }))
-    .filter(item => item.note && item.note.trim().length > 0);
-  const kumiteNotesList = evalItems
+    .filter(item => item.note && item.note.trim().length > 0), [evalItems]);
+  const kumiteNotesList = useMemo(() => evalItems
     .map(e => ({ evaluatorName: e.evaluator.name, evaluatorRole: e.evaluator.role, note: e.evalRecord?.phaseNotes?.kumite || '' }))
-    .filter(item => item.note && item.note.trim().length > 0);
+    .filter(item => item.note && item.note.trim().length > 0), [evalItems]);
 
   const defaultKihonBullets = useMemo(() => {
-    return getPhaseImprovementBullets('kihon', kihonNotesList, [], finalKihon || 75, targetRankStr);
-  }, [kihonNotesList, finalKihon, targetRankStr]);
+    return getPhaseImprovementBullets('kihon', kihonNotesList, [], finalKihon || 75, targetRankStr, '', kihonAspectScores);
+  }, [kihonNotesList, finalKihon, targetRankStr, kihonAspectScores]);
 
   const defaultKataBullets = useMemo(() => {
-    return getPhaseImprovementBullets('kata', kataNotesList, [], finalKata || 75, targetRankStr);
-  }, [kataNotesList, finalKata, targetRankStr]);
+    return getPhaseImprovementBullets('kata', kataNotesList, [], finalKata || 75, targetRankStr, '', kataAspectScores);
+  }, [kataNotesList, finalKata, targetRankStr, kataAspectScores]);
 
   const defaultKumiteBullets = useMemo(() => {
-    return getPhaseImprovementBullets('kumite', kumiteNotesList, [], finalKumite || 75, targetRankStr);
-  }, [kumiteNotesList, finalKumite, targetRankStr]);
+    return getPhaseImprovementBullets('kumite', kumiteNotesList, [], finalKumite || 75, targetRankStr, '', kumiteAspectScores);
+  }, [kumiteNotesList, finalKumite, targetRankStr, kumiteAspectScores]);
 
   const [phaseBullets, setPhaseBullets] = useState({
     kihon: consolidation?.customPhaseBullets?.kihon || null,
@@ -319,6 +363,62 @@ function StudentMonitorDrawer({
     setPhaseBullets(prev => ({ ...prev, [phase]: null }));
   };
 
+  const handleSynthesizeWithAI = async () => {
+    if (isSynthesizingAi) return;
+    setIsSynthesizingAi(true);
+    setSaveFeedback(null);
+    try {
+      const res = await synthesizeStudentPhaseBulletsWithAI({
+        callId: call?._id || call?.id,
+        studentId: sId,
+        starThreshold: 9,
+        persistToDb: false
+      });
+
+      if (res?.success && res.phaseBullets) {
+        const tagSource = res.source === 'gemini' || res.source === 'openai' ? 'ai' : 'stars';
+        const tagIcon = tagSource === 'ai' ? '✨' : '⭐';
+        const tagLabel =
+          res.source === 'gemini'
+            ? `Síntesis Gemini (${res.model || 'IA'})`
+            : res.source === 'openai'
+            ? 'Síntesis OpenAI'
+            : 'Motor Estrellas + Notas ISKF';
+
+        const wrapBullets = (arr, phase) =>
+          (Array.isArray(arr) ? arr : []).map(txt => ({
+            text: extractBulletText(txt),
+            phase,
+            sourceType: tagSource,
+            sourceIcon: tagIcon,
+            sourceLabel: tagLabel
+          })).filter(b => b.text);
+
+        setPhaseBullets({
+          kihon: wrapBullets(res.phaseBullets.kihon, 'kihon'),
+          kata: wrapBullets(res.phaseBullets.kata, 'kata'),
+          kumite: wrapBullets(res.phaseBullets.kumite, 'kumite')
+        });
+        setSaveFeedback({
+          type: 'success',
+          message: `${res.message || 'Síntesis generada correctamente.'} Revisa los puntos y presiona "Guardar Dictamen" para fijarlos en el acta.`
+        });
+      } else {
+        setSaveFeedback({
+          type: 'error',
+          message: res?.error || 'No se pudo sintetizar con IA en este momento.'
+        });
+      }
+    } catch (err) {
+      setSaveFeedback({
+        type: 'error',
+        message: err?.message || 'Error al ejecutar la síntesis con IA.'
+      });
+    } finally {
+      setIsSynthesizingAi(false);
+    }
+  };
+
   const handleSaveConsolidatedWithAdjustment = async () => {
     setIsSavingVerdict(true);
     setSaveFeedback(null);
@@ -355,13 +455,17 @@ function StudentMonitorDrawer({
         martialAdjustment: netAdjustment,
         martialAdjustmentReason: (martialAdjustmentReason || '').trim(),
         customPhaseBullets: {
-          kihon: currentKihonBullets,
-          kata: currentKataBullets,
-          kumite: currentKumiteBullets
+          kihon: currentKihonBullets.map(b => extractBulletText(b)).filter(Boolean),
+          kata: currentKataBullets.map(b => extractBulletText(b)).filter(Boolean),
+          kumite: currentKumiteBullets.map(b => extractBulletText(b)).filter(Boolean)
         },
         overallPercentage: calculatedFinalScore,
         isPassed: calculatedIsPassed,
-        aiConsolidatedSummary: consolidation?.aiAnalysis || consolidation?.observations || 'Dictamen colegiado oficializado por el tribunal.',
+        aiConsolidatedSummary: [
+          ...currentKihonBullets.map(b => extractBulletText(b)).filter(Boolean).map(t => `* [Kihon] ${t}`),
+          ...currentKataBullets.map(b => extractBulletText(b)).filter(Boolean).map(t => `* [Kata] ${t}`),
+          ...currentKumiteBullets.map(b => extractBulletText(b)).filter(Boolean).map(t => `* [Kumite] ${t}`)
+        ].join('\n') || consolidation?.aiAnalysis || consolidation?.observations || 'Dictamen colegiado oficializado por el tribunal.',
         consolidatedBy: 'Comisión Técnica ISKF'
       });
 
@@ -811,15 +915,27 @@ function StudentMonitorDrawer({
               Puntos Técnicos a Corregir por Fase
             </h4>
           </div>
-          <button
-            type="button"
-            onClick={handleSaveConsolidatedWithAdjustment}
-            disabled={isSavingVerdict}
-            className="px-3 py-1.5 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {isSavingVerdict ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            <span>Guardar Dictamen</span>
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleSynthesizeWithAI}
+              disabled={isSynthesizingAi || isSavingVerdict}
+              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Generar y pulir viñetas 100% correctivas con Gemini IA a partir de notas reales y criterios por estrellas (<9★)"
+            >
+              {isSynthesizingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-600" />}
+              <span>{isSynthesizingAi ? 'Sintetizando...' : 'Sintetizar con IA'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveConsolidatedWithAdjustment}
+              disabled={isSavingVerdict || isSynthesizingAi}
+              className="px-3 py-1.5 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {isSavingVerdict ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              <span>Guardar Dictamen</span>
+            </button>
+          </div>
         </div>
 
         {saveFeedback && (
@@ -840,6 +956,7 @@ function StudentMonitorDrawer({
             <div className="space-y-1.5">
               {currentKihonBullets.map((bItem, bIdx) => {
                 const text = extractBulletText(bItem);
+                const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
                 const isEditing = editingBullet?.phase === 'kihon' && editingBullet?.index === bIdx;
                 if (isEditing) {
                   return (
@@ -860,7 +977,23 @@ function StudentMonitorDrawer({
                 }
                 return (
                   <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-blue-100">
-                    <span className="leading-snug">• {text}</span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <span className="leading-snug block">• {text}</span>
+                      {meta?.sourceLabel && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            meta.sourceType === 'stars'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : meta.sourceType === 'ai'
+                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          <span>{meta.sourceIcon || '•'}</span>
+                          <span>{meta.sourceLabel}</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button type="button" onClick={() => setEditingBullet({ phase: 'kihon', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-blue-600"><Edit3 className="w-3 h-3" /></button>
                       <button type="button" onClick={() => handleDeleteBullet('kihon', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
@@ -903,6 +1036,7 @@ function StudentMonitorDrawer({
             <div className="space-y-1.5">
               {currentKataBullets.map((bItem, bIdx) => {
                 const text = extractBulletText(bItem);
+                const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
                 const isEditing = editingBullet?.phase === 'kata' && editingBullet?.index === bIdx;
                 if (isEditing) {
                   return (
@@ -923,7 +1057,23 @@ function StudentMonitorDrawer({
                 }
                 return (
                   <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-purple-100">
-                    <span className="leading-snug">• {text}</span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <span className="leading-snug block">• {text}</span>
+                      {meta?.sourceLabel && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            meta.sourceType === 'stars'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : meta.sourceType === 'ai'
+                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          <span>{meta.sourceIcon || '•'}</span>
+                          <span>{meta.sourceLabel}</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button type="button" onClick={() => setEditingBullet({ phase: 'kata', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-purple-600"><Edit3 className="w-3 h-3" /></button>
                       <button type="button" onClick={() => handleDeleteBullet('kata', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
@@ -966,6 +1116,7 @@ function StudentMonitorDrawer({
             <div className="space-y-1.5">
               {currentKumiteBullets.map((bItem, bIdx) => {
                 const text = extractBulletText(bItem);
+                const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
                 const isEditing = editingBullet?.phase === 'kumite' && editingBullet?.index === bIdx;
                 if (isEditing) {
                   return (
@@ -986,7 +1137,23 @@ function StudentMonitorDrawer({
                 }
                 return (
                   <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-amber-100">
-                    <span className="leading-snug">• {text}</span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <span className="leading-snug block">• {text}</span>
+                      {meta?.sourceLabel && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            meta.sourceType === 'stars'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : meta.sourceType === 'ai'
+                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          <span>{meta.sourceIcon || '•'}</span>
+                          <span>{meta.sourceLabel}</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button type="button" onClick={() => setEditingBullet({ phase: 'kumite', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-amber-600"><Edit3 className="w-3 h-3" /></button>
                       <button type="button" onClick={() => handleDeleteBullet('kumite', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
@@ -1098,7 +1265,30 @@ export default function TribunalProgressMonitor({
       const allSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
       const studentSyllabus = findSyllabusForStudent(allSyllabi, st);
       const studentTechs = studentSyllabus?.techniques || progressData?.syllabusTechniques || [];
+      const studentAspects = studentSyllabus?.technicalAspects || [];
       const studentKatas = getKatasFromSyllabus(studentSyllabus);
+
+      const pdfKihonAspectScores = extractAspectScoresFromEvaluations({
+        evaluations: evalItems,
+        phase: 'kihon',
+        techniques: studentTechs,
+        technicalAspects: studentAspects,
+        starThreshold: 9
+      });
+      const pdfKataAspectScores = extractAspectScoresFromEvaluations({
+        evaluations: evalItems,
+        phase: 'kata',
+        techniques: studentTechs,
+        technicalAspects: studentAspects,
+        starThreshold: 9
+      });
+      const pdfKumiteAspectScores = extractAspectScoresFromEvaluations({
+        evaluations: evalItems,
+        phase: 'kumite',
+        techniques: studentTechs,
+        technicalAspects: studentAspects,
+        starThreshold: 9
+      });
 
       const kihonTechScores = studentTechs
         .filter(t => (t.group || t.phase || 'kihon').toLowerCase() === 'kihon')
@@ -1135,6 +1325,7 @@ export default function TribunalProgressMonitor({
             phase: 'kihon',
             notesList: kihonRawList,
             techniqueScores: kihonTechScores,
+            aspectScores: pdfKihonAspectScores,
             phaseAverage: kScore,
             targetRank
           }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
@@ -1154,6 +1345,7 @@ export default function TribunalProgressMonitor({
           phase: 'kata',
           notesList: kataRawList,
           techniqueScores: kataTechScores,
+          aspectScores: pdfKataAspectScores,
           phaseAverage: kaScore,
           targetRank,
           specificKataName: k1Name
@@ -1169,6 +1361,7 @@ export default function TribunalProgressMonitor({
             phase: 'kumite',
             notesList: kumiteRawList,
             techniqueScores: kumiteTechScores,
+            aspectScores: pdfKumiteAspectScores,
             phaseAverage: kuScore,
             targetRank
           }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
@@ -2262,6 +2455,7 @@ export default function TribunalProgressMonitor({
                                           };
                                         })}
                                         call={call}
+                                        allSyllabi={progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || []}
                                         gradeConfig={gradeConfig}
                                         onDownloadPdf={handleDownloadCertificateForStudent}
                                         isDownloading={downloadingStudentId === cleanSId}
