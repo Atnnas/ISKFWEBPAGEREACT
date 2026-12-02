@@ -1918,67 +1918,156 @@ export default function TechnicalExamEvaluatorCore({
     setShowPhaseReviewModal(true);
   }, [bloqueStudents, effectivePhase, getStudentCriteriaForPhase]);
 
-  // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase
+  // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase:
+  // Redistribuye el ajuste manual directamente en las estrellas de los criterios de esa fase (en pasos de 0.5★)
+  // para que el promedio real de estrellas coincida con la nota ajustada y NO se pierda si el Sensei regresa a la fase.
   const handleAdjustStudentPhase = useCallback((student, phase, delta) => {
     // Retroalimentación háptica instantánea en dispositivos táctiles
     if (typeof window !== 'undefined' && 'vibrate' in navigator) {
-      try { 
-        navigator.vibrate(20); 
+      try {
+        navigator.vibrate(20);
       } catch (err) {
         console.debug('Vibration not supported or denied:', err);
       }
     }
     const sId = String(student._id || student.id);
-    const prevEval = evaluationsByStudent[sId] || {};
-    const { baseScore, adjustment } = getStudentPhaseSummary(student, phase);
+    const p = (phase || effectivePhase || 'kihon').toLowerCase();
+    const prevEval = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
+    const { baseScore, adjustment } = getStudentPhaseSummary(student, p);
 
-    const nextAdjustedScore = Math.min(100, Math.max(0, baseScore + adjustment + delta));
-    const nextAdjustment = nextAdjustedScore - baseScore;
+    const nextTargetScore = Math.min(100, Math.max(0, baseScore + adjustment + delta));
+    const criteria = getStudentCriteriaForPhase(student, p);
+
+    const nextScores = { ...(prevEval.scores || {}) };
+    const updatedTechniqueAverages = { ...(prevEval.techniqueAverages || {}) };
+
+    let nextBaseScore = baseScore;
+    let nextAdjustment = nextTargetScore - baseScore;
+
+    if (Array.isArray(criteria) && criteria.length > 0) {
+      const n = criteria.length;
+      const items = criteria.map((c) => {
+        const canonicalKey = `${p}_${c.key}`;
+        let val = 10;
+        if (nextScores[canonicalKey] !== undefined) {
+          val = Number(nextScores[canonicalKey]);
+        } else if (nextScores[`${p}_rubric_${c.key}`] !== undefined) {
+          val = Number(nextScores[`${p}_rubric_${c.key}`]);
+        } else if (nextScores[c.key] !== undefined) {
+          val = Number(nextScores[c.key]);
+        }
+        if (!Number.isFinite(val)) val = 10;
+        val = Math.min(10, Math.max(0, Math.round(val * 2) / 2));
+        return { key: canonicalKey, val };
+      });
+
+      let sum = items.reduce((acc, it) => acc + it.val, 0);
+      let currentPct = Math.round((sum / n) * 10);
+      const maxSteps = n * 25;
+      let steps = 0;
+
+      if (nextTargetScore > currentPct) {
+        while (currentPct < nextTargetScore && steps < maxSteps) {
+          let bestIdx = -1;
+          let minVal = 10;
+          for (let i = 0; i < n; i++) {
+            if (items[i].val < minVal) {
+              minVal = items[i].val;
+              bestIdx = i;
+            }
+          }
+          if (bestIdx === -1) break;
+          items[bestIdx].val = Math.min(10, Math.round((items[bestIdx].val + 0.5) * 10) / 10);
+          sum = items.reduce((acc, it) => acc + it.val, 0);
+          currentPct = Math.round((sum / n) * 10);
+          steps++;
+        }
+      } else if (nextTargetScore < currentPct) {
+        const minFloor = nextTargetScore === 0 ? 0 : 0.5;
+        while (currentPct > nextTargetScore && steps < maxSteps) {
+          let bestIdx = -1;
+          let maxVal = minFloor;
+          for (let i = 0; i < n; i++) {
+            if (items[i].val > maxVal) {
+              maxVal = items[i].val;
+              bestIdx = i;
+            }
+          }
+          if (bestIdx === -1) break;
+          items[bestIdx].val = Math.max(minFloor, Math.round((items[bestIdx].val - 0.5) * 10) / 10);
+          sum = items.reduce((acc, it) => acc + it.val, 0);
+          currentPct = Math.round((sum / n) * 10);
+          steps++;
+        }
+      }
+
+      // Escribir todas las estrellas ajustadas de la fase en scores
+      items.forEach((it) => {
+        nextScores[it.key] = it.val;
+      });
+
+      const finalStarAvg = sum / n;
+      nextBaseScore = Math.round(finalStarAvg * 10);
+      // Para fases con >= 5 criterios (Kihon 15, Kata 10, Kumite 8), el residual es siempre 0 exacto
+      nextAdjustment = nextTargetScore - nextBaseScore;
+      updatedTechniqueAverages[p] = Number(finalStarAvg.toFixed(1));
+    }
 
     const updatedPhaseAdjustments = {
       ...(prevEval.phaseAdjustments || {}),
-      [phase]: nextAdjustment
+      [p]: nextAdjustment
     };
 
     const updatedPhaseScores = {
       ...(prevEval.phaseScores || {}),
-      [phase]: nextAdjustedScore
+      [p]: nextTargetScore
     };
 
     const updatedPhaseAverages = {
       ...(prevEval.phaseAverages || {}),
-      [phase]: baseScore
+      [p]: nextBaseScore
     };
 
     // Recalcular promedio general equilibrado entre las 3 fases
     const phases = ['kihon', 'kata', 'kumite'];
     const activeScores = [];
-    phases.forEach(p => {
-      const pSummary = getStudentPhaseSummary(student, p);
-      const adj = p === phase ? nextAdjustment : Number(prevEval.phaseAdjustments?.[p] || 0);
-      if (pSummary.isEvaluated || p === phase) {
+    phases.forEach(ph => {
+      if (ph === p) {
+        activeScores.push(nextTargetScore);
+        return;
+      }
+      const pSummary = getStudentPhaseSummary(student, ph);
+      const adj = Number(prevEval.phaseAdjustments?.[ph] || 0);
+      if (pSummary.isEvaluated || prevEval.phaseScores?.[ph] !== undefined) {
         activeScores.push(Math.min(100, Math.max(0, pSummary.baseScore + adj)));
       }
     });
 
     const newPercentage = activeScores.length > 0
       ? Math.round(activeScores.reduce((a, b) => a + b, 0) / activeScores.length)
-      : (nextAdjustedScore || 100);
+      : (nextTargetScore || 100);
+
+    const scoreValues = Object.values(nextScores).filter(v => typeof v === 'number' && v > 0);
+    const totalPointsEarned = scoreValues.reduce((acc, v) => acc + v, 0);
 
     const targetKyu = student?.targetRank || student?.currentRank;
     const minPassing = getMinPassingScore(targetKyu, gradeConfig);
 
     const updatedData = {
       ...prevEval,
+      scores: nextScores,
+      techniqueAverages: updatedTechniqueAverages,
       phaseAverages: updatedPhaseAverages,
       phaseAdjustments: updatedPhaseAdjustments,
       phaseScores: updatedPhaseScores,
       percentage: newPercentage,
+      pointsEarned: totalPointsEarned,
+      pointsPossible: scoreValues.length * 10,
       isPassed: newPercentage >= minPassing
     };
 
     persistStudentGrade(sId, updatedData, student);
-  }, [evaluationsByStudent, getStudentPhaseSummary, persistStudentGrade, gradeConfig]);
+  }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase, getStudentPhaseSummary, persistStudentGrade, gradeConfig]);
 
   // Comparativa colegiada para alertas de discrepancia en fin de fase (Sensei Roy / Tribunal)
   const collegiatePhaseComparison = useMemo(() => {
@@ -3712,11 +3801,11 @@ export default function TechnicalExamEvaluatorCore({
                         <div className="mt-2 text-xs sm:text-sm text-slate-600 font-semibold font-mono">
                           {summary.adjustment !== 0 ? (
                             <span className="text-indigo-700 font-black">
-                              Base {phaseToReview.toUpperCase()}: {summary.baseScore}% • Ajuste: {summary.adjustment > 0 ? `+${summary.adjustment}%` : `${summary.adjustment}%`}
+                              Promedio estrellas {phaseToReview.toUpperCase()}: {summary.baseScore}% • Ajuste residual: {summary.adjustment > 0 ? `+${summary.adjustment}%` : `${summary.adjustment}%`}
                             </span>
                           ) : (
                             <span className="text-slate-500 font-medium">
-                              Base {phaseToReview.toUpperCase()}: {summary.baseScore}% (sin ajuste previo)
+                              Promedio estrellas {phaseToReview.toUpperCase()}: {summary.baseScore}% (sincronizado con estrellas)
                             </span>
                           )}
                         </div>
