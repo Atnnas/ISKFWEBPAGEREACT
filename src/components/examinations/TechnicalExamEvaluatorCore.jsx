@@ -1460,6 +1460,11 @@ export default function TechnicalExamEvaluatorCore({
 
     const updatedPhaseAverages = { ...(prevEval.phaseAverages || {}) };
     const updatedPhaseScores = { ...(prevEval.phaseScores || {}) };
+    const updatedPhaseAdjustments = {
+      ...(prevEval.phaseAdjustments || {}),
+      // Al modificar cualquier estrella de la fase, el puntaje vuelve al promedio exacto de estrellas (sin arrastre de ajustes viejos)
+      [currentPhase]: 0
+    };
     const updatedTechniqueAverages = { ...(prevEval.techniqueAverages || {}) };
 
     // Calcular la nota base y nota final directamente de las estrellas de la fase actual
@@ -1480,8 +1485,7 @@ export default function TechnicalExamEvaluatorCore({
       });
       const starAvg = totalStars / phaseCriteria.length;
       const phaseBase = Math.round(starAvg * 10);
-      const phaseAdj = Number(prevEval.phaseAdjustments?.[currentPhase] || 0);
-      const phaseFinal = Math.min(100, Math.max(0, phaseBase + phaseAdj));
+      const phaseFinal = Math.min(100, Math.max(0, phaseBase));
 
       updatedPhaseAverages[currentPhase] = phaseBase;
       updatedPhaseScores[currentPhase] = phaseFinal;
@@ -1517,7 +1521,7 @@ export default function TechnicalExamEvaluatorCore({
 
       const pStarAvg = pTotal / pCriteria.length;
       const pBase = Math.round(pStarAvg * 10);
-      const pAdj = Number(prevEval.phaseAdjustments?.[p] || 0);
+      const pAdj = p === currentPhase ? 0 : Number(updatedPhaseAdjustments?.[p] || 0);
       const pFinal = Math.min(100, Math.max(0, pBase + pAdj));
 
       // Se considera activa si es la fase actual evaluada, si tiene modificación o si ya tenía nota previa guardada
@@ -1539,6 +1543,7 @@ export default function TechnicalExamEvaluatorCore({
       scores: prevScores,
       techniqueAverages: updatedTechniqueAverages,
       phaseAverages: updatedPhaseAverages,
+      phaseAdjustments: updatedPhaseAdjustments,
       phaseScores: updatedPhaseScores,
       percentage,
       pointsEarned: sum,
@@ -1847,6 +1852,72 @@ export default function TechnicalExamEvaluatorCore({
     return { baseScore, adjustment, finalScore, isEvaluated, count: criteria?.length || 0 };
   }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase]);
 
+  // Al presionar "Revisar <FASE>" o "Fin de <FASE>", tomar SIEMPRE el promedio directo de las estrellas de esa fase
+  // (limpiando cualquier ajuste viejo/fantasma en phaseAdjustments para que coincida 100% con la tabla de estrellas)
+  const handleOpenPhaseReview = useCallback((targetPhase = effectivePhase) => {
+    const p = (targetPhase || effectivePhase || 'kihon').toLowerCase();
+
+    setEvaluationsByStudent(prev => {
+      const next = { ...prev };
+      let changed = false;
+
+      bloqueStudents.forEach(student => {
+        const sId = String(student._id || student.id);
+        const ev = prev[sId] || {};
+        const scores = ev.scores || {};
+        const criteria = getStudentCriteriaForPhase(student, p);
+
+        let baseScore = 100;
+        if (Array.isArray(criteria) && criteria.length > 0) {
+          let totalStars = 0;
+          criteria.forEach(c => {
+            const ck = `${p}_${c.key}`;
+            if (scores[ck] !== undefined) totalStars += Number(scores[ck]);
+            else if (scores[`${p}_rubric_${c.key}`] !== undefined) totalStars += Number(scores[`${p}_rubric_${c.key}`]);
+            else if (scores[c.key] !== undefined) totalStars += Number(scores[c.key]);
+            else totalStars += 10;
+          });
+          baseScore = Math.round((totalStars / criteria.length) * 10);
+        } else {
+          const savedBase = ev.phaseAverages?.[p] ?? ev.phaseScores?.[p];
+          if (typeof savedBase === 'number' && savedBase > 0) baseScore = savedBase;
+        }
+
+        const prevAdj = Number(ev.phaseAdjustments?.[p] || 0);
+        const prevPhaseScore = ev.phaseScores?.[p];
+        const prevPhaseAvg = ev.phaseAverages?.[p];
+
+        if (prevAdj !== 0 || prevPhaseScore !== baseScore || prevPhaseAvg !== baseScore) {
+          changed = true;
+          next[sId] = {
+            ...ev,
+            phaseAverages: {
+              ...(ev.phaseAverages || {}),
+              [p]: baseScore
+            },
+            phaseAdjustments: {
+              ...(ev.phaseAdjustments || {}),
+              [p]: 0
+            },
+            phaseScores: {
+              ...(ev.phaseScores || {}),
+              [p]: baseScore
+            }
+          };
+        }
+      });
+
+      if (changed) {
+        latestEvaluationsRef.current = next;
+        return next;
+      }
+      return prev;
+    });
+
+    setPhaseToReview(p);
+    setShowPhaseReviewModal(true);
+  }, [bloqueStudents, effectivePhase, getStudentCriteriaForPhase]);
+
   // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase
   const handleAdjustStudentPhase = useCallback((student, phase, delta) => {
     // Retroalimentación háptica instantánea en dispositivos táctiles
@@ -2112,9 +2183,8 @@ export default function TechnicalExamEvaluatorCore({
       return;
     }
 
-    // 2. Es el último paso de la fase: ABRIR MODAL INTERSTICIAL DE FIN DE FASE
-    setPhaseToReview(effectivePhase);
-    setShowPhaseReviewModal(true);
+    // 2. Es el último paso de la fase: ABRIR MODAL INTERSTICIAL DE FIN DE FASE tomando directo el promedio de estrellas
+    handleOpenPhaseReview(effectivePhase);
   };
 
   const handleConfirmPhaseReview = async () => {
@@ -3170,10 +3240,7 @@ export default function TechnicalExamEvaluatorCore({
             {/* Revisar Fase */}
             <button
               type="button"
-              onClick={() => {
-                setPhaseToReview(effectivePhase);
-                setShowPhaseReviewModal(true);
-              }}
+              onClick={() => handleOpenPhaseReview(effectivePhase)}
               className="h-10 px-3 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-amber-400/30 shrink-0"
               title="Verificar y afinar notas del bloque para esta fase"
             >

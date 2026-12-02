@@ -3387,21 +3387,27 @@ export async function saveEvaluatorAtomicGrade({
       });
 
       calculatedPhaseAverages = {
-        kihon: phaseCounts.kihon > 0 ? Math.round(phaseSums.kihon / phaseCounts.kihon) : (phaseAverages?.kihon ?? existing?.phaseAverages?.kihon ?? null),
-        kata: phaseCounts.kata > 0 ? Math.round(phaseSums.kata / phaseCounts.kata) : (phaseAverages?.kata ?? existing?.phaseAverages?.kata ?? null),
-        kumite: phaseCounts.kumite > 0 ? Math.round(phaseSums.kumite / phaseCounts.kumite) : (phaseAverages?.kumite ?? existing?.phaseAverages?.kumite ?? null),
+        kihon: typeof phaseAverages?.kihon === 'number' && phaseAverages.kihon > 0
+          ? Math.round(phaseAverages.kihon)
+          : (phaseCounts.kihon > 0 ? Math.round(phaseSums.kihon / phaseCounts.kihon) : (existing?.phaseAverages?.kihon ?? null)),
+        kata: typeof phaseAverages?.kata === 'number' && phaseAverages.kata > 0
+          ? Math.round(phaseAverages.kata)
+          : (phaseCounts.kata > 0 ? Math.round(phaseSums.kata / phaseCounts.kata) : (existing?.phaseAverages?.kata ?? null)),
+        kumite: typeof phaseAverages?.kumite === 'number' && phaseAverages.kumite > 0
+          ? Math.round(phaseAverages.kumite)
+          : (phaseCounts.kumite > 0 ? Math.round(phaseSums.kumite / phaseCounts.kumite) : (existing?.phaseAverages?.kumite ?? null)),
         aspectos: phaseCounts.aspectos > 0 ? Math.round(phaseSums.aspectos / phaseCounts.aspectos) : (phaseAverages?.aspectos ?? existing?.phaseAverages?.aspectos ?? null)
       };
 
-      // Si se proporcionaron phaseScores explícitos ajustados manualmente, derivar el ajuste o respetarlos
-      if (typeof phaseScores?.kihon === 'number' && phaseScores.kihon > 0 && calculatedPhaseAverages.kihon !== null && phaseAdjustments?.kihon === undefined) {
-        safePhaseAdjustments.kihon = phaseScores.kihon - calculatedPhaseAverages.kihon;
+      // Solo derivar ajuste si se proporcionó tanto phaseScores como phaseAverages explícitos de esta fase
+      if (typeof phaseScores?.kihon === 'number' && phaseScores.kihon > 0 && typeof phaseAverages?.kihon === 'number' && phaseAdjustments?.kihon === undefined) {
+        safePhaseAdjustments.kihon = phaseScores.kihon - Math.round(phaseAverages.kihon);
       }
-      if (typeof phaseScores?.kata === 'number' && phaseScores.kata > 0 && calculatedPhaseAverages.kata !== null && phaseAdjustments?.kata === undefined) {
-        safePhaseAdjustments.kata = phaseScores.kata - calculatedPhaseAverages.kata;
+      if (typeof phaseScores?.kata === 'number' && phaseScores.kata > 0 && typeof phaseAverages?.kata === 'number' && phaseAdjustments?.kata === undefined) {
+        safePhaseAdjustments.kata = phaseScores.kata - Math.round(phaseAverages.kata);
       }
-      if (typeof phaseScores?.kumite === 'number' && phaseScores.kumite > 0 && calculatedPhaseAverages.kumite !== null && phaseAdjustments?.kumite === undefined) {
-        safePhaseAdjustments.kumite = phaseScores.kumite - calculatedPhaseAverages.kumite;
+      if (typeof phaseScores?.kumite === 'number' && phaseScores.kumite > 0 && typeof phaseAverages?.kumite === 'number' && phaseAdjustments?.kumite === undefined) {
+        safePhaseAdjustments.kumite = phaseScores.kumite - Math.round(phaseAverages.kumite);
       }
 
       calculatedPhaseScores = {
@@ -3739,20 +3745,26 @@ export async function saveEvaluatorBlockBatchGrades({
         });
 
         calculatedPhaseAverages = {
-          kihon: phaseCounts.kihon > 0 ? Math.round(phaseSums.kihon / phaseCounts.kihon) : (item.phaseAverages?.kihon ?? existing?.phaseAverages?.kihon ?? null),
-          kata: phaseCounts.kata > 0 ? Math.round(phaseSums.kata / phaseCounts.kata) : (item.phaseAverages?.kata ?? existing?.phaseAverages?.kata ?? null),
-          kumite: phaseCounts.kumite > 0 ? Math.round(phaseSums.kumite / phaseCounts.kumite) : (item.phaseAverages?.kumite ?? existing?.phaseAverages?.kumite ?? null),
+          kihon: typeof item.phaseAverages?.kihon === 'number' && item.phaseAverages.kihon > 0
+            ? Math.round(item.phaseAverages.kihon)
+            : (phaseCounts.kihon > 0 ? Math.round(phaseSums.kihon / phaseCounts.kihon) : (existing?.phaseAverages?.kihon ?? null)),
+          kata: typeof item.phaseAverages?.kata === 'number' && item.phaseAverages.kata > 0
+            ? Math.round(item.phaseAverages.kata)
+            : (phaseCounts.kata > 0 ? Math.round(phaseSums.kata / phaseCounts.kata) : (existing?.phaseAverages?.kata ?? null)),
+          kumite: typeof item.phaseAverages?.kumite === 'number' && item.phaseAverages.kumite > 0
+            ? Math.round(item.phaseAverages.kumite)
+            : (phaseCounts.kumite > 0 ? Math.round(phaseSums.kumite / phaseCounts.kumite) : (existing?.phaseAverages?.kumite ?? null)),
           aspectos: item.phaseAverages?.aspectos ?? existing?.phaseAverages?.aspectos ?? null
         };
 
-        if (typeof item.phaseScores?.kihon === 'number' && item.phaseScores.kihon > 0 && calculatedPhaseAverages.kihon !== null && item.phaseAdjustments?.kihon === undefined) {
-          safePhaseAdjustments.kihon = item.phaseScores.kihon - calculatedPhaseAverages.kihon;
+        if (typeof item.phaseScores?.kihon === 'number' && item.phaseScores.kihon > 0 && typeof item.phaseAverages?.kihon === 'number' && item.phaseAdjustments?.kihon === undefined) {
+          safePhaseAdjustments.kihon = item.phaseScores.kihon - Math.round(item.phaseAverages.kihon);
         }
-        if (typeof item.phaseScores?.kata === 'number' && item.phaseScores.kata > 0 && calculatedPhaseAverages.kata !== null && item.phaseAdjustments?.kata === undefined) {
-          safePhaseAdjustments.kata = item.phaseScores.kata - calculatedPhaseAverages.kata;
+        if (typeof item.phaseScores?.kata === 'number' && item.phaseScores.kata > 0 && typeof item.phaseAverages?.kata === 'number' && item.phaseAdjustments?.kata === undefined) {
+          safePhaseAdjustments.kata = item.phaseScores.kata - Math.round(item.phaseAverages.kata);
         }
-        if (typeof item.phaseScores?.kumite === 'number' && item.phaseScores.kumite > 0 && calculatedPhaseAverages.kumite !== null && item.phaseAdjustments?.kumite === undefined) {
-          safePhaseAdjustments.kumite = item.phaseScores.kumite - calculatedPhaseAverages.kumite;
+        if (typeof item.phaseScores?.kumite === 'number' && item.phaseScores.kumite > 0 && typeof item.phaseAverages?.kumite === 'number' && item.phaseAdjustments?.kumite === undefined) {
+          safePhaseAdjustments.kumite = item.phaseScores.kumite - Math.round(item.phaseAverages.kumite);
         }
 
         calculatedPhaseScores = {
