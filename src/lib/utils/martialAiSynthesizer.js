@@ -62,7 +62,7 @@ export function resolvePhaseFromScoreKey(criterionKey = '', techniques = []) {
   const lk = String(criterionKey || '').trim().toLowerCase();
   if (!lk) return 'kihon';
 
-  if (lk.startsWith('kata_')) return 'kata';
+  if (lk.startsWith('kata_') || /^kata\d+_/.test(lk)) return 'kata';
   if (lk.startsWith('kumite_')) return 'kumite';
   if (lk.startsWith('kihon_')) return 'kihon';
   if (lk.startsWith('aspect_')) return 'aspectos';
@@ -124,7 +124,8 @@ export function resolveCriterionMetaFromKey(criterionKey = '', technicalAspects 
   let pureKey = rawKey;
   if (pureKey.startsWith('aspect_')) pureKey = pureKey.replace(/^aspect_/, '');
   else if (pureKey.startsWith('kihon_')) pureKey = pureKey.replace(/^kihon_/, '');
-  else if (pureKey.startsWith('kata_kata_')) pureKey = pureKey.replace(/^kata_/, '');
+  else if (/^kata\d*_kata_/.test(pureKey)) pureKey = pureKey.replace(/^kata\d*_/, '');
+  else if (/^kata\d+_/.test(pureKey)) pureKey = pureKey.replace(/^kata\d+_/, 'kata_');
   else if (pureKey.startsWith('kumite_kumite_')) pureKey = pureKey.replace(/^kumite_/, '');
 
   const pureLower = pureKey.toLowerCase();

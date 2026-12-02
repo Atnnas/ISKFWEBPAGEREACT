@@ -4345,7 +4345,7 @@ export async function getTribunalProgressForCall(params) {
           const grpFromMap = techGroupMap[prefix];
           if (grpFromMap && phaseScores[grpFromMap] !== undefined) {
             phaseScores[grpFromMap]++;
-          } else if (k.includes('_kata_') || prefix.includes('-ka') || k.startsWith('kata_')) {
+          } else if (k.includes('_kata_') || prefix.includes('-ka') || k.startsWith('kata_') || /^kata\d+_/.test(k)) {
             phaseScores.kata++;
           } else if (k.includes('_kumite_') || prefix.includes('-ku') || k.startsWith('kumite_')) {
             phaseScores.kumite++;
@@ -4357,7 +4357,7 @@ export async function getTribunalProgressForCall(params) {
         });
 
         Object.keys(item.techniqueAverages || {}).forEach(techKey => {
-          const grp = techGroupMap[techKey] || (techKey.includes('-ka') ? 'kata' : techKey.includes('-ku') ? 'kumite' : techKey.startsWith('aspect') ? 'aspectos' : 'kihon');
+          const grp = techGroupMap[techKey] || (techKey.includes('-ka') || /^kata\d*$/.test(techKey) ? 'kata' : techKey.includes('-ku') || techKey === 'kumite' ? 'kumite' : techKey.startsWith('aspect') ? 'aspectos' : 'kihon');
           if (phaseTechniques[grp]) {
             phaseTechniques[grp].add(techKey);
           }

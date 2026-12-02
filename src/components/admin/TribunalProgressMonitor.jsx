@@ -102,6 +102,46 @@ function getTechScoreFromEvalRecord(evalRecord, techId) {
   return null;
 }
 
+// Helper para extraer la nota individual de cada Kata (Kata 1, Kata 2, ...) desde una evaluación de Sensei
+function getIndividualKataScoresFromEvalRecord(evalRecord, studentKatas = []) {
+  if (!evalRecord || !Array.isArray(studentKatas) || studentKatas.length === 0) return [];
+  const scores = evalRecord.scores || {};
+
+  return studentKatas.map((kt, idx) => {
+    const prefix = idx === 0 ? 'kata' : `kata${idx + 1}`;
+    // 1. Buscar promedio guardado por ID de técnica o prefijo exacto (kata2, kata3)
+    const byTechId = getTechScoreFromEvalRecord(evalRecord, kt.id);
+    if (typeof byTechId === 'number' && byTechId > 0) {
+      return { index: idx, id: kt.id, name: kt.name, score: byTechId };
+    }
+    if (idx >= 1) {
+      const byPrefix = getTechScoreFromEvalRecord(evalRecord, prefix);
+      if (typeof byPrefix === 'number' && byPrefix > 0) {
+        return { index: idx, id: kt.id, name: kt.name, score: byPrefix };
+      }
+    }
+    // 2. Calcular directo desde las estrellas guardadas para ese Kata específico
+    const starEntries = Object.entries(scores).filter(([k, v]) => {
+      if (typeof v !== 'number' || v <= 0) return false;
+      const lk = k.toLowerCase();
+      if (idx === 0) return lk.startsWith('kata_kata_') || lk.startsWith('kata_rubric_');
+      return lk.startsWith(`${prefix}_kata_`) || lk.startsWith(`${prefix}_`);
+    });
+    if (starEntries.length > 0) {
+      const avgStars = starEntries.reduce((acc, [, v]) => acc + v, 0) / starEntries.length;
+      return { index: idx, id: kt.id, name: kt.name, score: Math.round(avgStars * 10) };
+    }
+    // 3. Fallback solo para Kata 1 si es una evaluación de un solo Kata
+    if (idx === 0 && studentKatas.length === 1) {
+      const phaseVal = getPhaseAvgFromEvalRecord(evalRecord, 'kata');
+      if (typeof phaseVal === 'number' && phaseVal > 0) {
+        return { index: idx, id: kt.id, name: kt.name, score: phaseVal };
+      }
+    }
+    return { index: idx, id: kt.id, name: kt.name, score: null };
+  });
+}
+
 // Helper robusto para extraer la nota de una fase
 function getPhaseAvgFromEvalRecord(evalRecord, phaseKey) {
   if (!evalRecord) return null;
@@ -629,6 +669,13 @@ function StudentMonitorDrawer({
           ? formatCostaRicaTime(rec.evaluatedAt)
           : null;
 
+        const studentKatasList = getKatasFromSyllabus(studentSyllabus);
+        const perKataScores = getIndividualKataScoresFromEvalRecord(rec, studentKatasList);
+        const kataCombinedNote = [
+          pNotes.kata?.trim() ? (studentKatasList.length > 1 ? `Kata 1 (${studentKatasList[0]?.name || 'Kata 1'}):\n${pNotes.kata.trim()}` : pNotes.kata.trim()) : '',
+          pNotes.kata_2?.trim() ? `Kata 2 (${studentKatasList[1]?.name || 'Kata 2'}):\n${pNotes.kata_2.trim()}` : ''
+        ].filter(Boolean).join('\n\n');
+
         return (
           <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
@@ -662,7 +709,7 @@ function StudentMonitorDrawer({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
                 { key: 'kihon', label: 'Kihon', score: k, adj: pAdj.kihon, note: pNotes.kihon, box: 'border-blue-200 bg-blue-50/30', title: 'text-blue-900' },
-                { key: 'kata', label: 'Kata', score: ka, adj: pAdj.kata, note: pNotes.kata, box: 'border-purple-200 bg-purple-50/30', title: 'text-purple-900' },
+                { key: 'kata', label: studentKatasList.length > 1 ? `Kata (Prom. ${studentKatasList.length} Katas)` : 'Kata', score: ka, adj: pAdj.kata, note: kataCombinedNote, box: 'border-purple-200 bg-purple-50/30', title: 'text-purple-900', katas: perKataScores },
                 { key: 'kumite', label: 'Kumite', score: ku, adj: pAdj.kumite, note: pNotes.kumite, box: 'border-amber-200 bg-amber-50/30', title: 'text-amber-900' }
               ].map(ph => (
                 <div key={ph.key} className={`rounded-xl border p-3 space-y-2 ${ph.box}`}>
@@ -679,6 +726,15 @@ function StudentMonitorDrawer({
                       )}
                     </div>
                   </div>
+                  {ph.key === 'kata' && Array.isArray(ph.katas) && ph.katas.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {ph.katas.map((kt) => (
+                        <span key={kt.id || kt.index} className="px-2 py-0.5 rounded-md bg-white border border-purple-200 text-[10px] font-bold text-purple-900 font-mono">
+                          K{kt.index + 1} ({kt.name}): <strong>{kt.score !== null ? `${kt.score}%` : '—'}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="bg-white rounded-lg border border-gray-200/80 p-2.5 text-[11px] text-gray-800 min-h-[60px]">
                     {ph.note && ph.note.trim() ? (
                       <p className="whitespace-pre-line leading-snug">{ph.note.trim()}</p>
@@ -1310,8 +1366,13 @@ export default function TribunalProgressMonitor({
           return { id: t.id, name: t.name, score: avg };
         });
 
-      const kataTechScores = studentKatas.map(k => {
-        const vals = evalItems.map(e => getTechScoreFromEvalRecord(e.evalRecord, k.id)).filter(v => typeof v === 'number');
+      const kataTechScores = studentKatas.map((k, kIdx) => {
+        const vals = evalItems
+          .map(e => {
+            const perKatas = getIndividualKataScoresFromEvalRecord(e.evalRecord, studentKatas);
+            return perKatas[kIdx]?.score ?? getTechScoreFromEvalRecord(e.evalRecord, k.id);
+          })
+          .filter(v => typeof v === 'number');
         const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
         return { id: k.id, name: k.name, score: avg };
       });
@@ -1347,9 +1408,46 @@ export default function TribunalProgressMonitor({
 
       if (customKata && customKata.length > 0) {
         resolvedKataNotes = customKata.map(b => extractBulletText(b)).filter(Boolean).join('\n');
-        katasPayload = [
-          { name: kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial', score: kaScore, text: resolvedKataNotes }
-        ];
+        if (studentKatas.length > 1) {
+          katasPayload = studentKatas.map((kt, idx) => ({
+            name: kt.name || `Kata ${idx + 1}`,
+            score: kataTechScores[idx]?.score ?? kaScore,
+            text: idx === 0 ? resolvedKataNotes : ''
+          }));
+        } else {
+          katasPayload = [
+            { name: kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial', score: kaScore, text: resolvedKataNotes }
+          ];
+        }
+      } else if (studentKatas.length > 1) {
+        katasPayload = studentKatas.map((kt, idx) => {
+          const noteKey = idx === 0 ? 'kata' : `kata_${idx + 1}`;
+          const kataRaw = evalItems
+            .map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.[noteKey] }))
+            .filter(i => i.note);
+          const prefix = idx === 0 ? 'kata' : `kata${idx + 1}`;
+          const kataSpecificAspects = pdfKataAspectScores.filter((a) => {
+            const lk = String(a.key || '').toLowerCase();
+            return idx === 0 ? (lk.startsWith('kata_kata_') || lk.startsWith('kata_rubric_')) : lk.startsWith(`${prefix}_`);
+          });
+          const ktScore = kataTechScores[idx]?.score ?? kaScore;
+          const ktNotes = synthesizePhaseBulletsWithAI({
+            phase: 'kata',
+            notesList: kataRaw,
+            techniqueScores: kataTechScores[idx] ? [kataTechScores[idx]] : [],
+            aspectScores: kataSpecificAspects,
+            phaseAverage: ktScore,
+            targetRank,
+            specificKataName: kt.name
+          }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+
+          return {
+            name: kt.name || `Kata ${idx + 1}`,
+            score: ktScore,
+            text: ktNotes
+          };
+        });
+        resolvedKataNotes = katasPayload.map(k => k.text).filter(Boolean).join('\n');
       } else {
         const k1Name = kataTechScores[0]?.name || studentKatas[0]?.name || 'Kata Oficial';
         const kataRawList = evalItems.map(e => ({ evaluatorName: e.evaluator.name, note: e.evalRecord?.phaseNotes?.kata })).filter(i => i.note);
@@ -1361,7 +1459,7 @@ export default function TribunalProgressMonitor({
           phaseAverage: kaScore,
           targetRank,
           specificKataName: k1Name
-        }).map(b => b.text).join('\n');
+        }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
         katasPayload = [
           { name: k1Name, score: kaScore, text: resolvedKataNotes }
         ];

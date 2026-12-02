@@ -1281,12 +1281,82 @@ export default function TechnicalExamEvaluatorCore({
     return groups;
   }, [bloqueStudents, getStudentSyllabus, getStudentTechniques, effectivePhase]);
 
-  // Número máximo de pasos entre todos los grupos de cinturones en tatami
+  // Número máximo de pasos/técnicas entre todos los grupos de cinturones en tatami
   const totalPhaseSteps = useMemo(() => {
     if (beltGroups.length === 0) return 1;
     const maxTechs = Math.max(...beltGroups.map(g => g.techniques.length), 1);
+    // En Kata cada paso corresponde exactamente a 1 Kata (Kata 1, Kata 2, ...) sin paso fantasma extra
+    if (effectivePhase === 'kata') return maxTechs;
     return maxTechs + 1;
-  }, [beltGroups]);
+  }, [beltGroups, effectivePhase]);
+
+  // Desglose independiente de cada Kata del estudiante (Kata 1 usa 'kata_*', Kata 2 usa 'kata2_*', etc.)
+  const getStudentKataBreakdown = useCallback((student, scoresOverride = null) => {
+    const sId = String(student?._id || student?.id || '');
+    const ev = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
+    const scores = scoresOverride || ev.scores || {};
+    const studentKatas = getStudentTechniques(student, 'kata');
+    const kataCriteria = getStudentCriteriaForPhase(student, 'kata');
+
+    const effectiveKatas = Array.isArray(studentKatas) && studentKatas.length > 0
+      ? studentKatas
+      : [{ id: 'kata-1', name: 'Kata Oficial' }];
+
+    const katas = effectiveKatas.map((kt, kIdx) => {
+      const prefix = kIdx === 0 ? 'kata' : `kata${kIdx + 1}`;
+      let totalStars = 0;
+      let isEvaluated = false;
+
+      if (Array.isArray(kataCriteria) && kataCriteria.length > 0) {
+        kataCriteria.forEach((c) => {
+          const ck = `${prefix}_${c.key}`;
+          if (scores[ck] !== undefined) {
+            totalStars += Number(scores[ck]);
+            isEvaluated = true;
+          } else if (kIdx === 0 && scores[`kata_rubric_${c.key}`] !== undefined) {
+            totalStars += Number(scores[`kata_rubric_${c.key}`]);
+            isEvaluated = true;
+          } else if (kIdx === 0 && scores[c.key] !== undefined) {
+            totalStars += Number(scores[c.key]);
+            isEvaluated = true;
+          } else {
+            totalStars += 10;
+          }
+        });
+        const starAvg = totalStars / kataCriteria.length;
+        return {
+          index: kIdx,
+          prefix,
+          id: kt.id || `kata-${kIdx + 1}`,
+          name: kt.name || `Kata ${kIdx + 1}`,
+          starAvg,
+          score: Math.round(starAvg * 10),
+          isEvaluated
+        };
+      }
+
+      return {
+        index: kIdx,
+        prefix,
+        id: kt.id || `kata-${kIdx + 1}`,
+        name: kt.name || `Kata ${kIdx + 1}`,
+        starAvg: 10,
+        score: 100,
+        isEvaluated: false
+      };
+    });
+
+    const averageScore = katas.length > 0
+      ? Math.round(katas.reduce((acc, k) => acc + k.score, 0) / katas.length)
+      : 100;
+
+    return {
+      katas,
+      averageScore,
+      isEvaluated: katas.some((k) => k.isEvaluated),
+      count: kataCriteria?.length || 0
+    };
+  }, [evaluationsByStudent, getStudentTechniques, getStudentCriteriaForPhase]);
 
   const isFinalCriteriaStep = useMemo(() => {
     if (beltGroups.length === 0) return false;
@@ -1440,10 +1510,10 @@ export default function TechnicalExamEvaluatorCore({
     const scoreValues = Object.values(prevScores).filter(v => typeof v === 'number' && v > 0);
     const sum = scoreValues.reduce((acc, v) => acc + v, 0);
 
-    // Determinar con precisión a qué fase corresponde este criterio
+    // Determinar con precisión a qué fase corresponde este criterio (incluyendo Kata 2, Kata 3: kata2_*, kata3_*)
     let currentPhase = (effectivePhase || 'kihon').toLowerCase();
     if (criterionKey.startsWith('kihon_')) currentPhase = 'kihon';
-    else if (criterionKey.startsWith('kata_')) currentPhase = 'kata';
+    else if (criterionKey.startsWith('kata_') || /^kata\d+_/.test(criterionKey)) currentPhase = 'kata';
     else if (criterionKey.startsWith('kumite_')) currentPhase = 'kumite';
 
     // Determinar técnica objetivo
@@ -1468,29 +1538,41 @@ export default function TechnicalExamEvaluatorCore({
     const updatedTechniqueAverages = { ...(prevEval.techniqueAverages || {}) };
 
     // Calcular la nota base y nota final directamente de las estrellas de la fase actual
-    const phaseCriteria = getStudentCriteriaForPhase(student, currentPhase);
-    if (Array.isArray(phaseCriteria) && phaseCriteria.length > 0) {
-      let totalStars = 0;
-      phaseCriteria.forEach(c => {
-        const ck = `${currentPhase}_${c.key}`;
-        if (prevScores[ck] !== undefined) {
-          totalStars += Number(prevScores[ck]);
-        } else if (prevScores[`${currentPhase}_rubric_${c.key}`] !== undefined) {
-          totalStars += Number(prevScores[`${currentPhase}_rubric_${c.key}`]);
-        } else if (prevScores[c.key] !== undefined) {
-          totalStars += Number(prevScores[c.key]);
-        } else {
-          totalStars += 10; // Las estrellas no modificadas inician al 100% (10/10)
-        }
+    if (currentPhase === 'kata') {
+      const kataBreak = getStudentKataBreakdown(student, prevScores);
+      const phaseBase = kataBreak.averageScore;
+      updatedPhaseAverages.kata = phaseBase;
+      updatedPhaseScores.kata = phaseBase;
+      updatedTechniqueAverages.kata = Number((phaseBase / 10).toFixed(1));
+      kataBreak.katas.forEach((kt) => {
+        updatedTechniqueAverages[kt.id] = Number(kt.starAvg.toFixed(1));
+        updatedTechniqueAverages[kt.prefix] = Number(kt.starAvg.toFixed(1));
       });
-      const starAvg = totalStars / phaseCriteria.length;
-      const phaseBase = Math.round(starAvg * 10);
-      const phaseFinal = Math.min(100, Math.max(0, phaseBase));
+    } else {
+      const phaseCriteria = getStudentCriteriaForPhase(student, currentPhase);
+      if (Array.isArray(phaseCriteria) && phaseCriteria.length > 0) {
+        let totalStars = 0;
+        phaseCriteria.forEach(c => {
+          const ck = `${currentPhase}_${c.key}`;
+          if (prevScores[ck] !== undefined) {
+            totalStars += Number(prevScores[ck]);
+          } else if (prevScores[`${currentPhase}_rubric_${c.key}`] !== undefined) {
+            totalStars += Number(prevScores[`${currentPhase}_rubric_${c.key}`]);
+          } else if (prevScores[c.key] !== undefined) {
+            totalStars += Number(prevScores[c.key]);
+          } else {
+            totalStars += 10; // Las estrellas no modificadas inician al 100% (10/10)
+          }
+        });
+        const starAvg = totalStars / phaseCriteria.length;
+        const phaseBase = Math.round(starAvg * 10);
+        const phaseFinal = Math.min(100, Math.max(0, phaseBase));
 
-      updatedPhaseAverages[currentPhase] = phaseBase;
-      updatedPhaseScores[currentPhase] = phaseFinal;
-      updatedTechniqueAverages[currentPhase] = Number(starAvg.toFixed(1));
-      updatedTechniqueAverages[targetTechKey] = Number(starAvg.toFixed(1));
+        updatedPhaseAverages[currentPhase] = phaseBase;
+        updatedPhaseScores[currentPhase] = phaseFinal;
+        updatedTechniqueAverages[currentPhase] = Number(starAvg.toFixed(1));
+        updatedTechniqueAverages[targetTechKey] = Number(starAvg.toFixed(1));
+      }
     }
 
     // Calcular promedio general equilibrado entre las fases evaluadas
@@ -1498,6 +1580,16 @@ export default function TechnicalExamEvaluatorCore({
     const activePhasesScores = [];
 
     phases.forEach(p => {
+      if (p === 'kata') {
+        const kb = getStudentKataBreakdown(student, prevScores);
+        const pAdj = p === currentPhase ? 0 : Number(updatedPhaseAdjustments?.kata || 0);
+        const pFinal = Math.min(100, Math.max(0, kb.averageScore + pAdj));
+        if (p === currentPhase || kb.isEvaluated || prevEval.phaseScores?.kata !== undefined) {
+          activePhasesScores.push(pFinal);
+        }
+        return;
+      }
+
       const pCriteria = getStudentCriteriaForPhase(student, p);
       if (!Array.isArray(pCriteria) || pCriteria.length === 0) return;
 
@@ -1807,13 +1899,29 @@ export default function TechnicalExamEvaluatorCore({
   };
 
   // Resumen numérico de la fase para un karateca (nota base calculada directamente de estrellas, ajuste ▲/▼ y nota final)
+  // En Kata con 2 o más Katas oficiales, cada Kata se evalúa por separado y el promedio final de Kata es el promedio de todos sus Katas.
   const getStudentPhaseSummary = useCallback((student, phase = effectivePhase) => {
-    if (!student) return { baseScore: 100, adjustment: 0, finalScore: 100, isEvaluated: false, count: 0 };
+    if (!student) return { baseScore: 100, adjustment: 0, finalScore: 100, isEvaluated: false, count: 0, kataBreakdown: [] };
     const sId = String(student._id || student.id);
     const ev = evaluationsByStudent[sId] || {};
     const scores = ev.scores || {};
 
     const p = (phase || effectivePhase || 'kihon').toLowerCase();
+
+    if (p === 'kata') {
+      const kataBreak = getStudentKataBreakdown(student, scores);
+      const adjustment = Number(ev.phaseAdjustments?.kata || 0);
+      const finalScore = Math.min(100, Math.max(0, kataBreak.averageScore + adjustment));
+      return {
+        baseScore: kataBreak.averageScore,
+        adjustment,
+        finalScore,
+        isEvaluated: kataBreak.isEvaluated,
+        count: kataBreak.count,
+        kataBreakdown: kataBreak.katas
+      };
+    }
+
     const criteria = getStudentCriteriaForPhase(student, p);
 
     let baseScore = 100;
@@ -1849,11 +1957,11 @@ export default function TechnicalExamEvaluatorCore({
     const adjustment = Number(ev.phaseAdjustments?.[p] || 0);
     const finalScore = Math.min(100, Math.max(0, baseScore + adjustment));
 
-    return { baseScore, adjustment, finalScore, isEvaluated, count: criteria?.length || 0 };
-  }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase]);
+    return { baseScore, adjustment, finalScore, isEvaluated, count: criteria?.length || 0, kataBreakdown: [] };
+  }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase, getStudentKataBreakdown]);
 
   // Al presionar "Revisar <FASE>" o "Fin de <FASE>", tomar SIEMPRE el promedio directo de las estrellas de esa fase
-  // (limpiando cualquier ajuste viejo/fantasma en phaseAdjustments para que coincida 100% con la tabla de estrellas)
+  // (en Kata con múltiples Katas, promedia automáticamente Kata 1, Kata 2, ... por separado)
   const handleOpenPhaseReview = useCallback((targetPhase = effectivePhase) => {
     const p = (targetPhase || effectivePhase || 'kihon').toLowerCase();
 
@@ -1865,32 +1973,45 @@ export default function TechnicalExamEvaluatorCore({
         const sId = String(student._id || student.id);
         const ev = prev[sId] || {};
         const scores = ev.scores || {};
-        const criteria = getStudentCriteriaForPhase(student, p);
 
         let baseScore = 100;
-        if (Array.isArray(criteria) && criteria.length > 0) {
-          let totalStars = 0;
-          criteria.forEach(c => {
-            const ck = `${p}_${c.key}`;
-            if (scores[ck] !== undefined) totalStars += Number(scores[ck]);
-            else if (scores[`${p}_rubric_${c.key}`] !== undefined) totalStars += Number(scores[`${p}_rubric_${c.key}`]);
-            else if (scores[c.key] !== undefined) totalStars += Number(scores[c.key]);
-            else totalStars += 10;
+        let nextTechAvgs = null;
+
+        if (p === 'kata') {
+          const kataBreak = getStudentKataBreakdown(student, scores);
+          baseScore = kataBreak.averageScore;
+          nextTechAvgs = { ...(ev.techniqueAverages || {}), kata: Number((baseScore / 10).toFixed(1)) };
+          kataBreak.katas.forEach((kt) => {
+            nextTechAvgs[kt.id] = Number(kt.starAvg.toFixed(1));
+            nextTechAvgs[kt.prefix] = Number(kt.starAvg.toFixed(1));
           });
-          baseScore = Math.round((totalStars / criteria.length) * 10);
         } else {
-          const savedBase = ev.phaseAverages?.[p] ?? ev.phaseScores?.[p];
-          if (typeof savedBase === 'number' && savedBase > 0) baseScore = savedBase;
+          const criteria = getStudentCriteriaForPhase(student, p);
+          if (Array.isArray(criteria) && criteria.length > 0) {
+            let totalStars = 0;
+            criteria.forEach(c => {
+              const ck = `${p}_${c.key}`;
+              if (scores[ck] !== undefined) totalStars += Number(scores[ck]);
+              else if (scores[`${p}_rubric_${c.key}`] !== undefined) totalStars += Number(scores[`${p}_rubric_${c.key}`]);
+              else if (scores[c.key] !== undefined) totalStars += Number(scores[c.key]);
+              else totalStars += 10;
+            });
+            baseScore = Math.round((totalStars / criteria.length) * 10);
+          } else {
+            const savedBase = ev.phaseAverages?.[p] ?? ev.phaseScores?.[p];
+            if (typeof savedBase === 'number' && savedBase > 0) baseScore = savedBase;
+          }
         }
 
         const prevAdj = Number(ev.phaseAdjustments?.[p] || 0);
         const prevPhaseScore = ev.phaseScores?.[p];
         const prevPhaseAvg = ev.phaseAverages?.[p];
 
-        if (prevAdj !== 0 || prevPhaseScore !== baseScore || prevPhaseAvg !== baseScore) {
+        if (prevAdj !== 0 || prevPhaseScore !== baseScore || prevPhaseAvg !== baseScore || nextTechAvgs) {
           changed = true;
           next[sId] = {
             ...ev,
+            ...(nextTechAvgs ? { techniqueAverages: nextTechAvgs } : {}),
             phaseAverages: {
               ...(ev.phaseAverages || {}),
               [p]: baseScore
@@ -1916,13 +2037,12 @@ export default function TechnicalExamEvaluatorCore({
 
     setPhaseToReview(p);
     setShowPhaseReviewModal(true);
-  }, [bloqueStudents, effectivePhase, getStudentCriteriaForPhase]);
+  }, [bloqueStudents, effectivePhase, getStudentCriteriaForPhase, getStudentKataBreakdown]);
 
-  // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase:
-  // Redistribuye el ajuste manual directamente en las estrellas de los criterios de esa fase (en pasos de 0.5★)
-  // para que el promedio real de estrellas coincida con la nota ajustada y NO se pierda si el Sensei regresa a la fase.
-  const handleAdjustStudentPhase = useCallback((student, phase, delta) => {
-    // Retroalimentación háptica instantánea en dispositivos táctiles
+  // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase
+  // Si se pasa kataIndex (0 = Kata 1, 1 = Kata 2, ...), ajusta únicamente las estrellas de ESE Kata
+  // y recalcula el promedio final de Kata a partir de cada Kata individual.
+  const handleAdjustStudentPhase = useCallback((student, phase, delta, kataIndex = null) => {
     if (typeof window !== 'undefined' && 'vibrate' in navigator) {
       try {
         navigator.vibrate(20);
@@ -1933,27 +2053,21 @@ export default function TechnicalExamEvaluatorCore({
     const sId = String(student._id || student.id);
     const p = (phase || effectivePhase || 'kihon').toLowerCase();
     const prevEval = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
-    const { baseScore, adjustment } = getStudentPhaseSummary(student, p);
-
-    const nextTargetScore = Math.min(100, Math.max(0, baseScore + adjustment + delta));
-    const criteria = getStudentCriteriaForPhase(student, p);
-
     const nextScores = { ...(prevEval.scores || {}) };
     const updatedTechniqueAverages = { ...(prevEval.techniqueAverages || {}) };
+    const criteria = getStudentCriteriaForPhase(student, p);
 
-    let nextBaseScore = baseScore;
-    let nextAdjustment = nextTargetScore - baseScore;
-
-    if (Array.isArray(criteria) && criteria.length > 0) {
+    const redistributeStarsForPrefix = (prefixKey, targetScore, allowLegacyAlias = true) => {
+      if (!Array.isArray(criteria) || criteria.length === 0) return targetScore;
       const n = criteria.length;
       const items = criteria.map((c) => {
-        const canonicalKey = `${p}_${c.key}`;
+        const canonicalKey = `${prefixKey}_${c.key}`;
         let val = 10;
         if (nextScores[canonicalKey] !== undefined) {
           val = Number(nextScores[canonicalKey]);
-        } else if (nextScores[`${p}_rubric_${c.key}`] !== undefined) {
+        } else if (allowLegacyAlias && nextScores[`${p}_rubric_${c.key}`] !== undefined) {
           val = Number(nextScores[`${p}_rubric_${c.key}`]);
-        } else if (nextScores[c.key] !== undefined) {
+        } else if (allowLegacyAlias && nextScores[c.key] !== undefined) {
           val = Number(nextScores[c.key]);
         }
         if (!Number.isFinite(val)) val = 10;
@@ -1966,8 +2080,8 @@ export default function TechnicalExamEvaluatorCore({
       const maxSteps = n * 25;
       let steps = 0;
 
-      if (nextTargetScore > currentPct) {
-        while (currentPct < nextTargetScore && steps < maxSteps) {
+      if (targetScore > currentPct) {
+        while (currentPct < targetScore && steps < maxSteps) {
           let bestIdx = -1;
           let minVal = 10;
           for (let i = 0; i < n; i++) {
@@ -1982,9 +2096,9 @@ export default function TechnicalExamEvaluatorCore({
           currentPct = Math.round((sum / n) * 10);
           steps++;
         }
-      } else if (nextTargetScore < currentPct) {
-        const minFloor = nextTargetScore === 0 ? 0 : 0.5;
-        while (currentPct > nextTargetScore && steps < maxSteps) {
+      } else if (targetScore < currentPct) {
+        const minFloor = targetScore === 0 ? 0 : 0.5;
+        while (currentPct > targetScore && steps < maxSteps) {
           let bestIdx = -1;
           let maxVal = minFloor;
           for (let i = 0; i < n; i++) {
@@ -2001,16 +2115,51 @@ export default function TechnicalExamEvaluatorCore({
         }
       }
 
-      // Escribir todas las estrellas ajustadas de la fase en scores
       items.forEach((it) => {
         nextScores[it.key] = it.val;
       });
+      return Math.round((sum / n) * 10);
+    };
 
-      const finalStarAvg = sum / n;
-      nextBaseScore = Math.round(finalStarAvg * 10);
-      // Para fases con >= 5 criterios (Kihon 15, Kata 10, Kumite 8), el residual es siempre 0 exacto
-      nextAdjustment = nextTargetScore - nextBaseScore;
-      updatedTechniqueAverages[p] = Number(finalStarAvg.toFixed(1));
+    let nextBaseScore = 100;
+    let nextTargetScore = 100;
+    let nextAdjustment = 0;
+
+    if (p === 'kata' && kataIndex !== null && Number.isInteger(kataIndex) && kataIndex >= 0) {
+      const beforeBreak = getStudentKataBreakdown(student, nextScores);
+      const targetKataObj = beforeBreak.katas[kataIndex] || beforeBreak.katas[0];
+      const prefixKey = targetKataObj?.prefix || (kataIndex === 0 ? 'kata' : `kata${kataIndex + 1}`);
+      const desiredKataScore = Math.min(100, Math.max(0, (targetKataObj?.score ?? 100) + delta));
+
+      redistributeStarsForPrefix(prefixKey, desiredKataScore, kataIndex === 0);
+
+      const afterBreak = getStudentKataBreakdown(student, nextScores);
+      nextBaseScore = afterBreak.averageScore;
+      nextTargetScore = afterBreak.averageScore;
+      nextAdjustment = 0;
+      updatedTechniqueAverages.kata = Number((afterBreak.averageScore / 10).toFixed(1));
+      afterBreak.katas.forEach((kt) => {
+        updatedTechniqueAverages[kt.id] = Number(kt.starAvg.toFixed(1));
+        updatedTechniqueAverages[kt.prefix] = Number(kt.starAvg.toFixed(1));
+      });
+    } else {
+      const { baseScore, adjustment } = getStudentPhaseSummary(student, p);
+      nextTargetScore = Math.min(100, Math.max(0, baseScore + adjustment + delta));
+      if (Array.isArray(criteria) && criteria.length > 0) {
+        nextBaseScore = redistributeStarsForPrefix(p, nextTargetScore, true);
+        nextAdjustment = nextTargetScore - nextBaseScore;
+        updatedTechniqueAverages[p] = Number((nextBaseScore / 10).toFixed(1));
+        if (p === 'kata') {
+          const afterBreak = getStudentKataBreakdown(student, nextScores);
+          afterBreak.katas.forEach((kt) => {
+            updatedTechniqueAverages[kt.id] = Number(kt.starAvg.toFixed(1));
+            updatedTechniqueAverages[kt.prefix] = Number(kt.starAvg.toFixed(1));
+          });
+        }
+      } else {
+        nextBaseScore = baseScore;
+        nextAdjustment = nextTargetScore - baseScore;
+      }
     }
 
     const updatedPhaseAdjustments = {
@@ -2028,7 +2177,6 @@ export default function TechnicalExamEvaluatorCore({
       [p]: nextBaseScore
     };
 
-    // Recalcular promedio general equilibrado entre las 3 fases
     const phases = ['kihon', 'kata', 'kumite'];
     const activeScores = [];
     phases.forEach(ph => {
@@ -2067,7 +2215,7 @@ export default function TechnicalExamEvaluatorCore({
     };
 
     persistStudentGrade(sId, updatedData, student);
-  }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase, getStudentPhaseSummary, persistStudentGrade, gradeConfig]);
+  }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase, getStudentPhaseSummary, getStudentKataBreakdown, persistStudentGrade, gradeConfig]);
 
   // Comparativa colegiada para alertas de discrepancia en fin de fase (Sensei Roy / Tribunal)
   const collegiatePhaseComparison = useMemo(() => {
@@ -2811,20 +2959,45 @@ export default function TechnicalExamEvaluatorCore({
                     </div>
                   )}
 
-                  {/* Barra informativa para Kata WKF */}
+                  {/* Barra informativa y selector independiente por Kata (Kata 1, Kata 2...) */}
                   {effectivePhase === 'kata' && (
-                    <div className="flex items-center justify-between gap-2 p-2 bg-slate-900 border border-purple-500/30 rounded-xl flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1">
+                    <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-900 border border-purple-500/35 rounded-xl flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-1 rounded-md text-[11px] font-black bg-purple-500/20 text-purple-200 border border-purple-500/40 flex items-center gap-1">
                           <span>📜</span>
-                          <span>Reglamentación Oficial WKF (10 Criterios de Kata)</span>
+                          <span>
+                            {groupTechs.length > 1
+                              ? `Evaluando Kata ${safeTechIdx + 1} de ${groupTechs.length}: ${groupActiveTech?.name || `Kata ${safeTechIdx + 1}`}`
+                              : `Rúbrica Oficial WKF: ${groupActiveTech?.name || 'Kata Oficial'}`}
+                          </span>
                         </span>
-                        <span className="text-xs text-slate-400 hidden sm:inline">
-                          Dachis • Técnicas • Transiciones • Timing • Respiración • Kime • Conformidad • Fuerza • Velocidad • Equilibrio
-                        </span>
+                        {groupTechs.length > 1 && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {groupTechs.map((kt, kIdx) => {
+                              const isCurrentKata = safeTechIdx === kIdx;
+                              return (
+                                <button
+                                  key={kt.id || kIdx}
+                                  type="button"
+                                  onClick={() => setSelectedTechniqueIndex(kIdx)}
+                                  className={`px-3 py-1 rounded-lg text-xs font-black transition-all border cursor-pointer flex items-center gap-1.5 ${
+                                    isCurrentKata
+                                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
+                                      : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-purple-400 hover:text-white'
+                                  }`}
+                                >
+                                  <span>🥋 Kata {kIdx + 1}:</span>
+                                  <span>{kt.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <span className="text-[11px] font-mono text-purple-300/80 font-bold bg-slate-950 px-2 py-0.5 rounded border border-purple-500/20">
-                        {displayedCriteria.length} Criterios WKF
+                      <span className="text-[11px] font-mono text-purple-300/90 font-bold bg-slate-950 px-2.5 py-1 rounded border border-purple-500/25">
+                        {groupTechs.length > 1
+                          ? `Cada Kata se califica por aparte y se promedia`
+                          : `${displayedCriteria.length} Criterios WKF`}
                       </span>
                     </div>
                   )}
@@ -2889,22 +3062,35 @@ export default function TechnicalExamEvaluatorCore({
                           const scores = ev.scores || {};
                           const studentPhoto = student.photo || student.photoUrl || student.image || student.avatar;
 
-                          // Calcular promedio de la fase en base a los criterios del estudiante
+                          // Prefijo independiente por Kata cuando la fase es 'kata' (Kata 1 = 'kata', Kata 2 = 'kata2', etc.)
+                          const activeScorePrefix = effectivePhase === 'kata'
+                            ? (safeTechIdx === 0 ? 'kata' : `kata${safeTechIdx + 1}`)
+                            : effectivePhase;
+                          const activeNotePhaseKey = effectivePhase === 'kata'
+                            ? (safeTechIdx === 0 ? 'kata' : `kata_${safeTechIdx + 1}`)
+                            : effectivePhase;
+                          const allowLegacyAlias = effectivePhase !== 'kata' || safeTechIdx === 0;
+
+                          // Calcular promedio del paso/Kata activo en base a los criterios del estudiante
                           const aspectScores = groupCriteria.map(c => {
-                            const ck = `${effectivePhase}_${c.key}`;
+                            const ck = `${activeScorePrefix}_${c.key}`;
                             const val = scores[ck] !== undefined
                               ? Number(scores[ck])
-                              : (scores[`${effectivePhase}_rubric_${c.key}`] !== undefined
+                              : (allowLegacyAlias && scores[`${effectivePhase}_rubric_${c.key}`] !== undefined
                                   ? Number(scores[`${effectivePhase}_rubric_${c.key}`])
-                                  : (scores[c.key] !== undefined ? Number(scores[c.key]) : 10));
+                                  : (allowLegacyAlias && scores[c.key] !== undefined ? Number(scores[c.key]) : 10));
                             return val;
                           });
                           const techAvg = aspectScores.length > 0
                             ? (aspectScores.reduce((acc, v) => acc + v, 0) / aspectScores.length)
                             : 10;
 
-                          const studentPhaseNotes = ev.phaseNotes?.[effectivePhase] !== undefined
-                            ? ev.phaseNotes[effectivePhase]
+                          const studentKataBreak = effectivePhase === 'kata' && groupTechs.length > 1
+                            ? getStudentKataBreakdown(student, scores)
+                            : null;
+
+                          const studentPhaseNotes = ev.phaseNotes?.[activeNotePhaseKey] !== undefined
+                            ? ev.phaseNotes[activeNotePhaseKey]
                             : (effectivePhase === 'kihon' ? (ev.notes || '') : '');
                           const hasPhaseNotes = Boolean(studentPhaseNotes && studentPhaseNotes.trim().length > 0);
 
@@ -2984,14 +3170,14 @@ export default function TechnicalExamEvaluatorCore({
                                 </div>
                               </td>
 
-                              {/* Celdas con las 10 estrellas por criterio (10/10 pre-llenadas) */}
+                              {/* Celdas con las 10 estrellas por criterio (10/10 pre-llenadas, independientes por cada Kata) */}
                               {displayedCriteria.map((criterion, cIdx) => {
-                                const criterionKey = `${effectivePhase}_${criterion.key}`;
+                                const criterionKey = `${activeScorePrefix}_${criterion.key}`;
                                 const currentVal = scores[criterionKey] !== undefined
                                   ? Number(scores[criterionKey])
-                                  : (scores[`${effectivePhase}_rubric_${criterion.key}`] !== undefined
+                                  : (allowLegacyAlias && scores[`${effectivePhase}_rubric_${criterion.key}`] !== undefined
                                       ? Number(scores[`${effectivePhase}_rubric_${criterion.key}`])
-                                      : (scores[criterion.key] !== undefined ? Number(scores[criterion.key]) : 10));
+                                      : (allowLegacyAlias && scores[criterion.key] !== undefined ? Number(scores[criterion.key]) : 10));
 
                                 return (
                                   <td
@@ -3076,21 +3262,33 @@ export default function TechnicalExamEvaluatorCore({
                                 );
                               })}
 
-                              {/* Columna: Nota promedio de la fase */}
+                              {/* Columna: Nota del Kata activo / promedio de la fase */}
                               <td className="py-2 px-2 text-center align-middle border-l border-slate-800">
-                                <div className="flex flex-col items-center justify-center">
+                                <div className="flex flex-col items-center justify-center gap-0.5">
                                   <span
                                     className={`text-xs font-black font-mono px-2 py-0.5 rounded-lg border ${
                                       techAvg >= 7
                                         ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/30'
                                         : 'text-amber-300 bg-amber-950/60 border-amber-500/30'
                                     }`}
+                                    title={studentKataBreak ? `Nota de Kata ${safeTechIdx + 1}` : 'Nota promedio de la fase'}
                                   >
                                     {Math.round(techAvg * 10)}%
                                   </span>
-                                  <span className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                    {techAvg.toFixed(1)}/10
-                                  </span>
+                                  {studentKataBreak ? (
+                                    <div className="flex flex-col items-center text-[9px] font-mono leading-tight text-slate-300">
+                                      <span className="text-purple-300 font-bold">
+                                        {studentKataBreak.katas.map((kt, idx) => `K${idx + 1}:${kt.score}%`).join(' • ')}
+                                      </span>
+                                      <span className="text-amber-300 font-black">
+                                        Prom: {studentKataBreak.averageScore}%
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                      {techAvg.toFixed(1)}/10
+                                    </span>
+                                  )}
                                 </div>
                               </td>
 
@@ -3826,44 +4024,105 @@ export default function TechnicalExamEvaluatorCore({
                       </div>
                     </div>
 
-                    {/* Stepper Táctil Grande para Tablet (Botones de 54px y números en 30px) */}
-                    <div className="flex items-center justify-end gap-2.5 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustStudentPhase(student, phaseToReview, -1)}
-                        disabled={summary.finalScore <= 0}
-                        className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white border-2 border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-2xl font-black flex items-center justify-center cursor-pointer shadow-sm disabled:opacity-30 transition-all select-none"
-                        title="Disminuir calificación (-1%)"
-                      >
-                        ▼
-                      </button>
-
-                      <div className="flex flex-col items-center justify-center gap-0.5 min-w-[90px] sm:min-w-[120px]">
-                        <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 text-center">
-                          Tu Nota ({evaluator?.name?.split(' ')[0] || 'Evaluador'}):
-                        </span>
-                        <div className={`w-20 sm:w-22 text-center font-mono text-2xl sm:text-3xl font-black select-none tracking-tight ${isPassedPhase ? 'text-[#2D2E83]' : 'text-rose-600'
-                          }`}>
-                          {summary.finalScore}%
+                    {/* Stepper Táctil: Si es Kata con 2+ Katas, muestra cada Kata por aparte + promedio final */}
+                    {phaseToReview === 'kata' && Array.isArray(summary.kataBreakdown) && summary.kataBreakdown.length > 1 ? (
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200">
+                        <div className="flex flex-col gap-1.5">
+                          {summary.kataBreakdown.map((kt) => (
+                            <div
+                              key={kt.id || kt.index}
+                              className="flex items-center justify-between gap-2 bg-white border border-purple-200 rounded-xl px-2.5 py-1.5 shadow-2xs"
+                            >
+                              <div className="min-w-0 pr-1">
+                                <div className="text-[10px] font-black uppercase text-purple-800 leading-tight">
+                                  Kata {kt.index + 1}
+                                </div>
+                                <div className="text-[11px] font-bold text-slate-700 truncate max-w-[130px]" title={kt.name}>
+                                  {kt.name}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStudentPhase(student, 'kata', -1, kt.index)}
+                                  disabled={kt.score <= 0}
+                                  className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-300 hover:bg-slate-200 text-slate-800 text-base font-black flex items-center justify-center cursor-pointer disabled:opacity-30"
+                                  title={`Disminuir Kata ${kt.index + 1} (-1%)`}
+                                >
+                                  ▼
+                                </button>
+                                <span className={`w-12 text-center font-mono text-base font-black ${kt.score >= minPassingGrade ? 'text-purple-900' : 'text-rose-600'}`}>
+                                  {kt.score}%
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStudentPhase(student, 'kata', 1, kt.index)}
+                                  disabled={kt.score >= 100}
+                                  className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-300 hover:bg-slate-200 text-slate-800 text-base font-black flex items-center justify-center cursor-pointer disabled:opacity-30"
+                                  title={`Aumentar Kata ${kt.index + 1} (+1%)`}
+                                >
+                                  ▲
+                                </button>
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black uppercase tracking-wider border shadow-2xs ${isPassedPhase
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : 'bg-rose-100 text-rose-800 border-rose-300 animate-pulse'
-                          }`}>
-                          {isPassedPhase ? 'Aprobado' : `Reprobado (< ${minPassingGrade}%)`}
-                        </span>
-                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustStudentPhase(student, phaseToReview, 1)}
-                        disabled={summary.finalScore >= 100}
-                        className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white border-2 border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-2xl font-black flex items-center justify-center cursor-pointer shadow-sm disabled:opacity-30 transition-all select-none"
-                        title="Aumentar calificación (+1%)"
-                      >
-                        ▲
-                      </button>
-                    </div>
+                        {/* Promedio consolidado de los Katas del aspirante */}
+                        <div className="flex flex-col items-center justify-center gap-0.5 min-w-[96px] px-3 py-2 rounded-2xl bg-indigo-50/80 border border-indigo-200">
+                          <span className="text-[9px] font-black uppercase tracking-wider text-indigo-700 text-center">
+                            Prom. Kata ({summary.kataBreakdown.length})
+                          </span>
+                          <div className={`text-center font-mono text-2xl sm:text-3xl font-black select-none tracking-tight ${isPassedPhase ? 'text-[#2D2E83]' : 'text-rose-600'}`}>
+                            {summary.finalScore}%
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${isPassedPhase
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : 'bg-rose-100 text-rose-800 border-rose-300 animate-pulse'
+                            }`}>
+                            {isPassedPhase ? 'Aprobado' : `Reprobado (< ${minPassingGrade}%)`}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-end gap-2.5 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => handleAdjustStudentPhase(student, phaseToReview, -1)}
+                          disabled={summary.finalScore <= 0}
+                          className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white border-2 border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-2xl font-black flex items-center justify-center cursor-pointer shadow-sm disabled:opacity-30 transition-all select-none"
+                          title="Disminuir calificación (-1%)"
+                        >
+                          ▼
+                        </button>
+
+                        <div className="flex flex-col items-center justify-center gap-0.5 min-w-[90px] sm:min-w-[120px]">
+                          <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 text-center">
+                            Tu Nota ({evaluator?.name?.split(' ')[0] || 'Evaluador'}):
+                          </span>
+                          <div className={`w-20 sm:w-22 text-center font-mono text-2xl sm:text-3xl font-black select-none tracking-tight ${isPassedPhase ? 'text-[#2D2E83]' : 'text-rose-600'
+                            }`}>
+                            {summary.finalScore}%
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black uppercase tracking-wider border shadow-2xs ${isPassedPhase
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : 'bg-rose-100 text-rose-800 border-rose-300 animate-pulse'
+                            }`}>
+                            {isPassedPhase ? 'Aprobado' : `Reprobado (< ${minPassingGrade}%)`}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleAdjustStudentPhase(student, phaseToReview, 1)}
+                          disabled={summary.finalScore >= 100}
+                          className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white border-2 border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-2xl font-black flex items-center justify-center cursor-pointer shadow-sm disabled:opacity-30 transition-all select-none"
+                          title="Aumentar calificación (+1%)"
+                        >
+                          ▲
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
