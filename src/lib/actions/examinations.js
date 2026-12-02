@@ -1229,46 +1229,80 @@ export async function getExaminationSessions() {
             _id: "$sessionId",
             total: { $sum: 1 },
             pending: { $sum: { $cond: [{ $ne: ["$status", "graded"] }, 1, 0] } },
-            graded: { $sum: { $cond: [{ $eq: ["$status", "graded"] }, 1, 0] } }
+            graded: { $sum: { $cond: [{ $eq: ["$status", "graded"] }, 1, 0] } },
+            approved: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "graded"] }, { $eq: ["$passed", true] }] }, 1, 0] } },
+            failed: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "graded"] }, { $eq: ["$passed", false] }] }, 1, 0] } },
+            avgPercentage: { $avg: "$percentage" },
+            studentNames: { $addToSet: "$studentName" }
           }
         }
       ]);
       submissionCounts.forEach(c => {
-        if (c._id) countsMap[c._id.toString()] = c;
+        if (c._id) countsMap[String(c._id)] = c;
       });
     } catch (aggErr) {
       console.warn("Aggregation fallback in getExaminationSessions:", aggErr);
     }
 
+    const toIsoSafe = (val) => {
+      if (!val) return null;
+      if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString();
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? null : d.toISOString();
+    };
+
     const results = sessions.map((sess) => {
-      const sessionId = sess._id.toString();
-      const countData = countsMap[sessionId] || { total: 0, pending: 0, graded: 0 };
-      const totalSubmissions = countData.total;
-      const pendingSubmissions = countData.pending;
-      const gradedSubmissions = countData.graded;
+      const sessionId = String(sess._id);
+      const countData = countsMap[sessionId] || {
+        total: 0,
+        pending: 0,
+        graded: 0,
+        approved: 0,
+        failed: 0,
+        avgPercentage: null,
+        studentNames: []
+      };
+      const totalSubmissions = Number(countData.total) || 0;
+      const pendingSubmissions = Number(countData.pending) || 0;
+      const gradedSubmissions = Number(countData.graded) || 0;
+      const approvedSubmissions = Number(countData.approved) || 0;
+      const failedSubmissions = Number(countData.failed) || 0;
+      const averagePercentage = typeof countData.avgPercentage === 'number' && !Number.isNaN(countData.avgPercentage)
+        ? Math.round(countData.avgPercentage)
+        : null;
+      const studentNames = Array.isArray(countData.studentNames)
+        ? countData.studentNames.map(n => String(n || '').trim()).filter(Boolean)
+        : [];
 
       const enrichedAssignedDojos = (sess.assignedDojos || []).map(d => ({
-        id: d.id,
-        name: d.name,
-        logo: d.logo || dojoMap[d.name?.toLowerCase()?.trim()] || dojoMap[d.id?.toLowerCase()?.trim()] || '/images/dojos/escudo.jpg'
+        id: String(d?.id || ''),
+        name: String(d?.name || ''),
+        logo: String(d?.logo || dojoMap[d?.name?.toLowerCase()?.trim()] || dojoMap[d?.id?.toLowerCase()?.trim()] || '/images/dojos/escudo.jpg')
       }));
 
       return {
         id: sessionId,
         _id: sessionId,
-        title: sess.title,
-        writtenExamId: sess.writtenExamId?.toString(),
-        writtenExamName: sess.writtenExamName,
+        title: String(sess.title || ''),
+        writtenExamId: sess.writtenExamId ? String(sess.writtenExamId) : '',
+        writtenExamName: String(sess.writtenExamName || ''),
         assignedDojos: enrichedAssignedDojos,
-        accessCode: sess.accessCode,
+        accessCode: String(sess.accessCode || ''),
         status: sess.status || 'active',
-        timeLimitMinutes: sess.timeLimitMinutes || 0,
+        timeLimitMinutes: Number(sess.timeLimitMinutes) || 0,
         securityMode: sess.securityMode || 'audit',
-        notes: sess.notes || '',
-        createdAt: sess.createdAt ? sess.createdAt.toISOString() : null,
+        passingPercentage: Number(sess.passingPercentage) || 70,
+        weightPercentage: Number(sess.weightPercentage) || 15,
+        notes: String(sess.notes || ''),
+        createdAt: toIsoSafe(sess.createdAt),
+        updatedAt: toIsoSafe(sess.updatedAt),
         totalSubmissions,
         pendingSubmissions,
-        gradedSubmissions
+        gradedSubmissions,
+        approvedSubmissions,
+        failedSubmissions,
+        averagePercentage,
+        studentNames
       };
     });
 
@@ -1320,6 +1354,11 @@ export async function createExaminationSession(data) {
     revalidatePath('/examinations');
 
     const plain = newSession.toObject();
+    const cleanAssignedDojos = (plain.assignedDojos || []).map(d => ({
+      id: String(d?.id || ''),
+      name: String(d?.name || ''),
+      logo: String(d?.logo || '/images/dojos/escudo.jpg')
+    }));
     return {
       success: true,
       session: {
@@ -1328,7 +1367,7 @@ export async function createExaminationSession(data) {
         title: plain.title,
         writtenExamId: plain.writtenExamId.toString(),
         writtenExamName: plain.writtenExamName,
-        assignedDojos: plain.assignedDojos,
+        assignedDojos: cleanAssignedDojos,
         accessCode: plain.accessCode,
         status: plain.status,
         timeLimitMinutes: plain.timeLimitMinutes || 0,
@@ -1339,7 +1378,11 @@ export async function createExaminationSession(data) {
         createdAt: plain.createdAt ? plain.createdAt.toISOString() : new Date().toISOString(),
         totalSubmissions: 0,
         pendingSubmissions: 0,
-        gradedSubmissions: 0
+        gradedSubmissions: 0,
+        approvedSubmissions: 0,
+        failedSubmissions: 0,
+        averagePercentage: null,
+        studentNames: []
       }
     };
   } catch (err) {
@@ -2397,103 +2440,142 @@ export async function submitStudentExam(data) {
 export async function getExamSubmissions(sessionId) {
   try {
     await dbConnect();
-    let filterSessionId = sessionId;
-    try {
-      if (sessionId && typeof sessionId === 'string' && /^[0-9a-fA-F]{24}$/.test(sessionId)) {
-        filterSessionId = new mongoose.Types.ObjectId(sessionId);
-      }
-    } catch {
-      // ignore conversion error
+    const rawSessionId = String(sessionId || '').trim();
+    if (!rawSessionId) return [];
+
+    const orClauses = [{ sessionId: rawSessionId }];
+    if (/^[0-9a-fA-F]{24}$/.test(rawSessionId)) {
+      orClauses.unshift({ sessionId: new mongoose.Types.ObjectId(rawSessionId) });
     }
 
-    const submissions = await ExamSubmission.find({
-      $or: [
-        { sessionId: filterSessionId },
-        { sessionId: sessionId?.toString() }
-      ]
-    }).sort({ submittedAt: -1 }).lean();
+    const submissions = await ExamSubmission.find({ $or: orClauses })
+      .sort({ submittedAt: -1 })
+      .lean();
     if (!submissions || submissions.length === 0) return [];
 
-    // Cargar los exámenes escritos base vinculados para enriquecer opciones e imágenes si aplica
-    const writtenExamIds = [...new Set(submissions.map(s => s.writtenExamId?.toString()).filter(Boolean))];
-    const writtenExams = await WrittenExam.find({ _id: { $in: writtenExamIds } }).lean();
+    // Cargar los exámenes escritos base vinculados (filtrando solo ObjectIds válidos para evitar CastError)
+    const writtenExamIds = [...new Set(
+      submissions
+        .map(s => (s.writtenExamId ? String(s.writtenExamId) : ''))
+        .filter(id => /^[0-9a-fA-F]{24}$/.test(id))
+    )];
+    const writtenExams = writtenExamIds.length > 0
+      ? await WrittenExam.find({ _id: { $in: writtenExamIds } }).lean()
+      : [];
     const examsMap = {};
     writtenExams.forEach(we => {
-      examsMap[we._id.toString()] = we;
+      examsMap[String(we._id)] = we;
     });
 
+    const toIsoSafe = (val) => {
+      if (!val) return null;
+      if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString();
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? null : d.toISOString();
+    };
+
+    const sanitizeMatches = (arr) =>
+      Array.isArray(arr)
+        ? arr
+            .filter(m => m && typeof m === 'object')
+            .map(m => ({
+              leftIndex: Number(m.leftIndex),
+              rightIndex: Number(m.rightIndex)
+            }))
+        : [];
+
     return submissions.map(s => {
-      const baseExam = examsMap[s.writtenExamId?.toString()];
+      const baseExam = s.writtenExamId ? examsMap[String(s.writtenExamId)] : null;
       const baseQuestionsMap = {};
       (baseExam?.questions || []).forEach(q => {
-        baseQuestionsMap[q.id] = q;
+        if (q?.id) baseQuestionsMap[String(q.id)] = q;
       });
 
       let calculatedMaxPossible = 0;
-      const enrichedAnswers = (s.answers || []).map(ans => {
-        const baseQ = baseQuestionsMap[ans.questionId];
+      const enrichedAnswers = (s.answers || []).map((ans, ansIdx) => {
+        const qId = String(ans?.questionId || `q-${ansIdx}`);
+        const baseQ = baseQuestionsMap[qId];
         const qPoints = baseQ
           ? (baseQ.type === 'matching'
               ? ((baseQ.leftTerms && baseQ.leftTerms.length > 0) ? baseQ.leftTerms.length : 1)
               : (Number(baseQ.points) > 0 ? Number(baseQ.points) : 1))
-          : (ans.maxPoints || 1);
+          : (Number(ans?.maxPoints) > 0 ? Number(ans.maxPoints) : 1);
         calculatedMaxPossible += qPoints;
 
+        const rawOptions = (Array.isArray(ans?.options) && ans.options.length > 0) ? ans.options : (baseQ?.options || []);
+        const rawLeft = (Array.isArray(ans?.leftTerms) && ans.leftTerms.length > 0) ? ans.leftTerms : (baseQ?.leftTerms || []);
+        const rawTop = (Array.isArray(ans?.topTerms) && ans.topTerms.length > 0) ? ans.topTerms : (baseQ?.topTerms || []);
+        const rawCorrectMatches = (Array.isArray(ans?.correctMatches) && ans.correctMatches.length > 0)
+          ? ans.correctMatches
+          : (baseQ?.correctMatches || []);
+
+        // Objeto 100% plano (sin ObjectId anidados que rompen la serialización de Next.js)
         return {
-          ...ans,
+          questionId: qId,
+          questionType: String(ans?.questionType || baseQ?.type || 'short_answer'),
+          questionText: String(ans?.questionText || baseQ?.text || ''),
+          imageUrl: String(ans?.imageUrl || baseQ?.imageUrl || ''),
+          options: rawOptions.map(o => String(o ?? '')),
+          correctOptionIndex: ans?.correctOptionIndex ?? baseQ?.correctOptionIndex ?? null,
+          selectedOptionIndex: ans?.selectedOptionIndex ?? null,
+          writtenAnswer: String(ans?.writtenAnswer || ''),
+          leftTerms: rawLeft.map(t => String(t ?? '')),
+          topTerms: rawTop.map(t => String(t ?? '')),
+          correctMatches: sanitizeMatches(rawCorrectMatches),
+          matchingMatches: sanitizeMatches(ans?.matchingMatches),
+          isCorrect: ans?.isCorrect ?? null,
+          isGraded: Boolean(
+            ans?.isGraded ||
+            (typeof ans?.earnedPoints === 'number' && (ans.earnedPoints > 0 || ans.isCorrect !== null || Boolean(ans.senseiComments)))
+          ),
+          earnedPoints: typeof ans?.earnedPoints === 'number' ? ans.earnedPoints : 0,
           maxPoints: qPoints,
-          questionText: ans.questionText || baseQ?.text || '',
-          imageUrl: ans.imageUrl || baseQ?.imageUrl || '',
-          options: (ans.options && ans.options.length > 0) ? ans.options : (baseQ?.options || []),
-          correctOptionIndex: ans.correctOptionIndex ?? baseQ?.correctOptionIndex ?? null,
-          leftTerms: (ans.leftTerms && ans.leftTerms.length > 0) ? ans.leftTerms : (baseQ?.leftTerms || []),
-          topTerms: (ans.topTerms && ans.topTerms.length > 0) ? ans.topTerms : (baseQ?.topTerms || []),
-          correctMatches: (ans.correctMatches && ans.correctMatches.length > 0) ? ans.correctMatches : (baseQ?.correctMatches || []),
-          isGraded: ans.isGraded || (typeof ans.earnedPoints === 'number' && (ans.earnedPoints > 0 || ans.isCorrect !== null || !!ans.senseiComments))
+          senseiComments: String(ans?.senseiComments || '')
         };
       });
 
-      const effectiveMaxPossible = calculatedMaxPossible > 0 ? calculatedMaxPossible : (s.maxPossibleScore || s.answers?.length || 100);
-      const minPassing = Number(baseExam?.passingPercentage) > 0 
-        ? Number(baseExam.passingPercentage) 
-        : (s.passingPercentage || 70);
-      const weight = Number(baseExam?.weightPercentage) > 0 
-        ? Number(baseExam.weightPercentage) 
-        : (s.weightPercentage || 15);
-      const effectivePercentage = effectiveMaxPossible > 0 
-        ? Math.min(100, Math.max(0, Math.round(((s.totalScore || 0) / effectiveMaxPossible) * 100))) 
-        : (s.percentage || 0);
+      const effectiveMaxPossible = calculatedMaxPossible > 0 ? calculatedMaxPossible : (Number(s.maxPossibleScore) || s.answers?.length || 100);
+      const minPassing = Number(baseExam?.passingPercentage) > 0
+        ? Number(baseExam.passingPercentage)
+        : (Number(s.passingPercentage) || 70);
+      const weight = Number(baseExam?.weightPercentage) > 0
+        ? Number(baseExam.weightPercentage)
+        : (Number(s.weightPercentage) || 15);
+      const totalScoreVal = Number(s.totalScore) || 0;
+      const effectivePercentage = effectiveMaxPossible > 0
+        ? Math.min(100, Math.max(0, Math.round((totalScoreVal / effectiveMaxPossible) * 100)))
+        : (Number(s.percentage) || 0);
       const weightedScore = Math.round((effectivePercentage / 100) * weight * 100) / 100;
 
       return {
-        id: s._id.toString(),
-        _id: s._id.toString(),
-        sessionId: s.sessionId.toString(),
-        sessionTitle: s.sessionTitle,
-        writtenExamId: s.writtenExamId.toString(),
-        studentName: s.studentName,
-        studentDojo: s.studentDojo,
-        studentRank: s.studentRank || '',
+        id: String(s._id),
+        _id: String(s._id),
+        sessionId: s.sessionId ? String(s.sessionId) : rawSessionId,
+        sessionTitle: String(s.sessionTitle || ''),
+        writtenExamId: s.writtenExamId ? String(s.writtenExamId) : '',
+        studentName: String(s.studentName || 'Aspirante'),
+        studentDojo: String(s.studentDojo || ''),
+        studentRank: String(s.studentRank || ''),
         answers: enrichedAnswers,
-        autoScore: s.autoScore || 0,
-        manualScore: s.manualScore || 0,
-        totalScore: s.totalScore || 0,
+        autoScore: Number(s.autoScore) || 0,
+        manualScore: Number(s.manualScore) || 0,
+        totalScore: totalScoreVal,
         maxPossibleScore: effectiveMaxPossible,
         percentage: effectivePercentage,
         passingPercentage: minPassing,
         weightPercentage: weight,
         weightedScore: weightedScore,
-        timeSpentSeconds: s.timeSpentSeconds || 0,
+        timeSpentSeconds: Number(s.timeSpentSeconds) || 0,
         isAutoSubmitted: Boolean(s.isAutoSubmitted),
-        securityViolationsCount: s.securityViolationsCount || 0,
+        securityViolationsCount: Number(s.securityViolationsCount) || 0,
         closedBySecurity: Boolean(s.closedBySecurity),
-        securityReport: s.securityReport || '',
-        status: s.status || 'submitted',
-        passed: s.passed,
-        senseiFeedback: s.senseiFeedback || '',
-        gradedBy: s.gradedBy || '',
-        submittedAt: s.submittedAt ? s.submittedAt.toISOString() : null,
-        gradedAt: s.gradedAt ? s.gradedAt.toISOString() : null
+        securityReport: String(s.securityReport || ''),
+        status: String(s.status || 'submitted'),
+        passed: s.passed ?? null,
+        senseiFeedback: String(s.senseiFeedback || ''),
+        gradedBy: String(s.gradedBy || ''),
+        submittedAt: toIsoSafe(s.submittedAt),
+        gradedAt: toIsoSafe(s.gradedAt)
       };
     });
   } catch (err) {
@@ -2518,44 +2600,58 @@ export async function gradeExamSubmission(submissionId, gradingData) {
 
     if (Array.isArray(answersGrading)) {
       submission.answers = submission.answers.map(ans => {
-        const update = answersGrading.find(g => g.questionId === ans.questionId);
+        const plainAns = typeof ans?.toObject === 'function' ? ans.toObject() : { ...ans };
+        const update = answersGrading.find(g => String(g.questionId) === String(plainAns.questionId));
         if (update) {
-          const earned = typeof update.earnedPoints === 'number' ? update.earnedPoints : (ans.earnedPoints || 0);
+          const earned = typeof update.earnedPoints === 'number' && !Number.isNaN(update.earnedPoints)
+            ? Math.max(0, update.earnedPoints)
+            : (plainAns.earnedPoints || 0);
           return {
-            ...ans.toObject(),
+            ...plainAns,
             earnedPoints: earned,
-            senseiComments: update.senseiComments ?? ans.senseiComments,
+            senseiComments: update.senseiComments ?? plainAns.senseiComments ?? '',
             isCorrect: earned > 0,
             isGraded: update.isGraded ?? true
           };
         }
-        return ans;
+        return plainAns;
       });
     }
 
     // Sincronizar maxPoints exactos configurados en el examen
-    const writtenExam = await WrittenExam.findById(submission.writtenExamId).lean();
+    const writtenExam = submission.writtenExamId && /^[0-9a-fA-F]{24}$/.test(String(submission.writtenExamId))
+      ? await WrittenExam.findById(submission.writtenExamId).lean()
+      : null;
     const examQuestionsMap = {};
     (writtenExam?.questions || []).forEach(q => {
-      examQuestionsMap[q.id] = q;
+      if (q?.id) examQuestionsMap[String(q.id)] = q;
     });
 
     let totalScore = 0;
     let totalMaxPossible = 0;
+    let manualScore = 0;
+    let autoScore = 0;
     submission.answers = submission.answers.map(a => {
-      const q = examQuestionsMap[a.questionId];
-      const qPoints = q 
-        ? (q.type === 'matching' 
+      const plainA = typeof a?.toObject === 'function' ? a.toObject() : { ...a };
+      const q = examQuestionsMap[String(plainA.questionId)];
+      const qPoints = q
+        ? (q.type === 'matching'
             ? ((q.leftTerms && q.leftTerms.length > 0) ? q.leftTerms.length : 1)
             : (Number(q.points) > 0 ? Number(q.points) : 1))
-        : (a.maxPoints || 1);
-      
-      const earned = a.earnedPoints || 0;
+        : (Number(plainA.maxPoints) > 0 ? Number(plainA.maxPoints) : 1);
+
+      const earned = Math.min(qPoints, Math.max(0, Number(plainA.earnedPoints) || 0));
       totalScore += earned;
       totalMaxPossible += qPoints;
+      if (plainA.questionType === 'single_choice' || plainA.questionType === 'matching') {
+        autoScore += earned;
+      } else {
+        manualScore += earned;
+      }
 
       return {
-        ...a.toObject(),
+        ...plainA,
+        earnedPoints: earned,
         maxPoints: qPoints
       };
     });
@@ -2563,14 +2659,16 @@ export async function gradeExamSubmission(submissionId, gradingData) {
     const max = totalMaxPossible > 0 ? totalMaxPossible : (submission.maxPossibleScore || submission.answers.length || 1);
     const percentage = Math.min(100, Math.max(0, Math.round((totalScore / max) * 100)));
 
-    const minPassing = Number(writtenExam?.passingPercentage) > 0 
-      ? Number(writtenExam.passingPercentage) 
+    const minPassing = Number(writtenExam?.passingPercentage) > 0
+      ? Number(writtenExam.passingPercentage)
       : (submission.passingPercentage || 70);
-    const weight = Number(writtenExam?.weightPercentage) > 0 
-      ? Number(writtenExam.weightPercentage) 
+    const weight = Number(writtenExam?.weightPercentage) > 0
+      ? Number(writtenExam.weightPercentage)
       : (submission.weightPercentage || 15);
     const weightedScore = Math.round((percentage / 100) * weight * 100) / 100;
 
+    submission.autoScore = Math.round(autoScore * 100) / 100;
+    submission.manualScore = Math.round(manualScore * 100) / 100;
     submission.totalScore = Math.round(totalScore * 100) / 100;
     submission.maxPossibleScore = max;
     submission.percentage = percentage;
@@ -2589,12 +2687,13 @@ export async function gradeExamSubmission(submissionId, gradingData) {
     } else {
       // Calificación final asentada
       submission.status = 'graded';
-      submission.passed = passed !== undefined ? passed : percentage >= minPassing;
+      submission.passed = passed !== undefined && passed !== null ? Boolean(passed) : percentage >= minPassing;
       submission.gradedAt = new Date();
     }
 
     await submission.save();
     revalidatePath('/admin/examinations');
+    revalidatePath('/admin/examinations/written');
 
     return {
       success: true,

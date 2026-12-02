@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import {
   FileText,
@@ -45,27 +45,50 @@ import {
   ChevronUp,
   ArrowUpDown,
   Archive,
-  Calendar
+  Calendar,
+  Database,
+  Download,
+  WifiOff
 } from 'lucide-react';
 import {
-  getExaminationSessions,
   createExaminationSession,
   deleteExaminationSession,
   toggleExaminationSessionStatus,
-  getDojosForExaminations,
-  getWrittenExams,
-  getExamSubmissions,
-  gradeExamSubmission,
   deleteExamSubmission,
   getLiveProctoringData,
   resetStudentDeviceLock,
   removeExamDeviceSession
 } from '../../lib/actions/examinations';
+import {
+  saveSessionsSnapshotToDexie,
+  getSessionsSnapshotFromDexie,
+  saveSubmissionsSnapshotToDexie,
+  getSubmissionsSnapshotFromDexie,
+  enqueueWrittenGradeUpdate,
+  getGradingDraftFromDexie,
+  getWrittenOutboxSummary,
+  flushWrittenGradingOutbox,
+  removeGradingDraftFromDexie,
+  saveWrittenUiStateToDexie,
+  getWrittenUiStateFromDexie,
+  downloadWrittenExamsBackupJson,
+  exportSessionResultsCsv
+} from '../../lib/offline/writtenExamsDb';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
 import { formatDateTimeDDMMAAAA, parseCustomDate } from '../../lib/utils/dateFormatter';
 import fondoInicioNuevo from '../../assets/images/Fondo-inicio-nuevo.jpg';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
+
+// Normaliza texto eliminando tildes/diacríticos para búsqueda tolerante y rápida
+function normalizeSearchText(str = '') {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export default function ExaminationsManagement({
   initialSessions = [],
@@ -83,23 +106,49 @@ export default function ExaminationsManagement({
   const [submissions, setSubmissions] = useState([]);
   const [selectedSubmission, setSelectedSubmission] = useState(null);
 
+  // Estado de red, Dexie Outbox y errores recuperables
+  const [isOnline, setIsOnline] = useState(true);
+  const [outboxSummary, setOutboxSummary] = useState({ pendingCount: 0, errorCount: 0, pendingItems: [], lastError: '', lastSyncedAt: null });
+  const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
+  const [inboxError, setInboxError] = useState('');
+  const [sessionsError, setSessionsError] = useState('');
+  const [restoredDraftNotice, setRestoredDraftNotice] = useState('');
+  const [lastCacheUpdateAt, setLastCacheUpdateAt] = useState(null);
+
+  // Control de concurrencia y protección contra stale responses
+  const inboxRequestIdRef = useRef(0);
+  const autoSyncTimerRef = useRef(null);
+  const hasHydratedUiRef = useRef(false);
+  const hasManualVerdictOverrideRef = useRef(false);
+
   // Filtros, búsqueda y ordenación de convocatorias
   const [sessionSearchQuery, setSessionSearchQuery] = useState('');
   const [sessionSortOrder, setSessionSortOrder] = useState('date-desc'); // 'date-desc' | 'date-asc' | 'alpha-asc' | 'alpha-desc'
-  const [sessionScope, setSessionScope] = useState('cycle'); // 'cycle' | 'latest' | 'all'
+  const [sessionScope, setSessionScope] = useState('all'); // 'all' | 'cycle' | 'latest'
   const [isCurrentSessionsExpanded, setIsCurrentSessionsExpanded] = useState(true);
   const [isPastSessionsExpanded, setIsPastSessionsExpanded] = useState(false);
 
+  // Filtros, búsqueda y ordenación dentro de la Bandeja de Entregas (Resultados)
+  const [inboxSearchQuery, setInboxSearchQuery] = useState('');
+  const [inboxStatusFilter, setInboxStatusFilter] = useState('all'); // 'all' | 'pending' | 'partially_graded' | 'graded' | 'passed' | 'failed' | 'security'
+  const [inboxDojoFilter, setInboxDojoFilter] = useState('all');
+  const [inboxSortOrder, setInboxSortOrder] = useState('date-desc'); // 'date-desc' | 'score-desc' | 'score-asc' | 'name-asc'
+
   const { activeSessions, pastSessions } = useMemo(() => {
-    const q = sessionSearchQuery.trim().toLowerCase();
+    const q = normalizeSearchText(sessionSearchQuery);
+    const tokens = q ? q.split(' ').filter(Boolean) : [];
+
     const matchesSearch = (s) => {
-      if (!q) return true;
-      const titleMatch = (s.title || '').toLowerCase().includes(q);
-      const examMatch = (s.writtenExamName || '').toLowerCase().includes(q);
-      const codeMatch = (s.accessCode || '').toLowerCase().includes(q);
-      const notesMatch = (s.notes || '').toLowerCase().includes(q);
-      const dojoMatch = (s.assignedDojos || []).some(d => (d.name || '').toLowerCase().includes(q));
-      return titleMatch || examMatch || codeMatch || notesMatch || dojoMatch;
+      if (tokens.length === 0) return true;
+      const haystack = normalizeSearchText([
+        s.title,
+        s.writtenExamName,
+        s.accessCode,
+        s.notes,
+        ...(s.assignedDojos || []).map(d => d?.name || ''),
+        ...(s.studentNames || [])
+      ].join(' '));
+      return tokens.every(tok => haystack.includes(tok));
     };
 
     const getTimestamp = (s) => {
@@ -126,8 +175,8 @@ export default function ExaminationsManagement({
     const sortFn = (a, b) => {
       if (sessionSortOrder === 'date-desc') return getTimestamp(b) - getTimestamp(a);
       if (sessionSortOrder === 'date-asc') return getTimestamp(a) - getTimestamp(b);
-      if (sessionSortOrder === 'alpha-asc') return (a.title || '').localeCompare(b.title || '');
-      if (sessionSortOrder === 'alpha-desc') return (b.title || '').localeCompare(a.title || '');
+      if (sessionSortOrder === 'alpha-asc') return (a.title || '').localeCompare(b.title || '', 'es');
+      if (sessionSortOrder === 'alpha-desc') return (b.title || '').localeCompare(a.title || '', 'es');
       return 0;
     };
 
@@ -170,61 +219,149 @@ export default function ExaminationsManagement({
     return { activeSessions: active, pastSessions: past };
   }, [sessions, sessionSearchQuery, sessionSortOrder, sessionScope]);
 
-  // Sincronizar estado cuando el servidor envía datos frescos por revalidación o navegación
-  useEffect(() => {
-    if (Array.isArray(initialSessions)) {
-      setSessions(initialSessions);
-    }
-  }, [initialSessions]);
+  // Refrescar resumen del Outbox de Dexie
+  const refreshOutboxSummary = useCallback(async () => {
+    const summary = await getWrittenOutboxSummary();
+    setOutboxSummary(summary);
+    return summary;
+  }, []);
 
-  useEffect(() => {
-    if (Array.isArray(initialWrittenExams)) {
-      setWrittenExams(initialWrittenExams);
-    }
-  }, [initialWrittenExams]);
-
-  useEffect(() => {
-    if (Array.isArray(initialDojos)) {
-      setDojos(initialDojos);
-    }
-  }, [initialDojos]);
-
+  // Sincronización REST directa (evita bloqueos y crashes de serialización de Server Actions)
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const handleRefreshSessions = async () => {
-    setIsRefreshing(true);
+  const fetchFreshSessionsFromApi = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setIsRefreshing(true);
+    setSessionsError('');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const fresh = await getExaminationSessions();
-      if (Array.isArray(fresh)) {
-        setSessions(fresh);
+      const response = await fetch('/api/examinations/written/sessions', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.success) {
+        if (Array.isArray(data.sessions)) setSessions(data.sessions);
+        if (Array.isArray(data.writtenExams) && data.writtenExams.length > 0) setWrittenExams(data.writtenExams);
+        if (Array.isArray(data.dojos) && data.dojos.length > 0) setDojos(data.dojos);
+        setLastCacheUpdateAt(Date.now());
+        await saveSessionsSnapshotToDexie({
+          sessions: data.sessions,
+          writtenExams: data.writtenExams,
+          dojos: data.dojos
+        });
+        return data;
+      } else {
+        setSessionsError(data?.error || `No se pudieron cargar las convocatorias (HTTP ${response.status}).`);
+        return null;
       }
-    } catch (e) {
-      console.error(e);
+    } catch (err) {
+      const msg = err?.name === 'AbortError'
+        ? 'Tiempo de espera agotado al consultar MongoDB. Mostrando respaldo local en Dexie.'
+        : 'Sin conexión con el servidor. Mostrando respaldo local en Dexie.';
+      setSessionsError(msg);
+      return null;
     } finally {
-      setIsRefreshing(false);
+      clearTimeout(timer);
+      if (!silent) setIsRefreshing(false);
     }
-  };
+  }, []);
 
-  // Estados de carga de datos iniciales en caso de fallback
+  const handleRefreshSessions = useCallback(async () => {
+    await flushWrittenGradingOutbox({ timeoutMs: 20000 }).catch(() => null);
+    await refreshOutboxSummary();
+    await fetchFreshSessionsFromApi({ silent: false });
+  }, [fetchFreshSessionsFromApi, refreshOutboxSummary]);
+
+  // Guardar snapshot inicial del servidor en Dexie y restaurar caché local si vino vacío
   useEffect(() => {
-    async function init() {
-      try {
-        const [freshSessions, freshExams, freshDojos] = await Promise.all([
-          getExaminationSessions(),
-          getWrittenExams(),
-          getDojosForExaminations()
-        ]);
-        if (freshSessions) setSessions(freshSessions);
-        if (freshExams) setWrittenExams(freshExams);
-        if (freshDojos) setDojos(freshDojos);
-      } catch (err) {
-        console.error("Error sincronizando examinaciones:", err);
+    let active = true;
+    async function hydrateFromDexieAndSync() {
+      // 1. Si el SSR ya trajo datos, persistirlos inmediatamente en Dexie
+      if (initialSessions.length > 0 || initialWrittenExams.length > 0 || initialDojos.length > 0) {
+        await saveSessionsSnapshotToDexie({
+          sessions: initialSessions.length > 0 ? initialSessions : undefined,
+          writtenExams: initialWrittenExams.length > 0 ? initialWrittenExams : undefined,
+          dojos: initialDojos.length > 0 ? initialDojos : undefined
+        });
+        if (active) setLastCacheUpdateAt(Date.now());
+      } else {
+        // 2. Si SSR vino vacío (ej. error transitorio de BD), restaurar de Dexie al instante
+        const cached = await getSessionsSnapshotFromDexie();
+        if (active && cached) {
+          if (Array.isArray(cached.sessions) && cached.sessions.length > 0) setSessions(cached.sessions);
+          if (Array.isArray(cached.writtenExams) && cached.writtenExams.length > 0) setWrittenExams(cached.writtenExams);
+          if (Array.isArray(cached.dojos) && cached.dojos.length > 0) setDojos(cached.dojos);
+          if (cached.updatedAt) setLastCacheUpdateAt(cached.updatedAt);
+        }
+        // Y luego intentar refresco silencioso por REST
+        if (active) await fetchFreshSessionsFromApi({ silent: true });
+      }
+
+      // 3. Revisar si quedaron calificaciones pendientes en Dexie Outbox y vaciarlas automáticamente
+      const summary = await refreshOutboxSummary();
+      if (active && summary.pendingCount > 0 && typeof navigator !== 'undefined' && navigator.onLine) {
+        await flushWrittenGradingOutbox({ timeoutMs: 20000 });
+        if (active) await refreshOutboxSummary();
       }
     }
+    hydrateFromDexieAndSync();
+    return () => { active = false; };
+    // Solo al montar para evitar sobrescribir estado activo del usuario en revalidaciones
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    if (initialSessions.length === 0 || initialWrittenExams.length === 0 || initialDojos.length === 0) {
-      init();
+  // Monitoreo online/offline + reintento automático de Dexie Outbox al recuperar internet
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
+
+    const handleOnline = async () => {
+      setIsOnline(true);
+      const res = await flushWrittenGradingOutbox({ timeoutMs: 20000 });
+      await refreshOutboxSummary();
+      if (res?.syncedCount > 0) {
+        fetchFreshSessionsFromApi({ silent: true });
+      }
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [fetchFreshSessionsFromApi, refreshOutboxSummary]);
+
+  // Advertencia si el usuario intenta cerrar la pestaña con cambios en Dexie aún sin subir
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleBeforeUnload = (e) => {
+      if (outboxSummary.pendingCount > 0) {
+        e.preventDefault();
+        e.returnValue = 'Hay calificaciones guardadas localmente en Dexie pendientes de sincronizar.';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [outboxSummary.pendingCount]);
+
+  // Forzar sincronización manual de la cola Dexie
+  const handleForceFlushOutbox = useCallback(async () => {
+    if (isFlushingOutbox) return;
+    setIsFlushingOutbox(true);
+    try {
+      const res = await flushWrittenGradingOutbox({ timeoutMs: 20000 });
+      await refreshOutboxSummary();
+      if (res?.syncedCount > 0) {
+        await fetchFreshSessionsFromApi({ silent: true });
+      }
+    } finally {
+      setIsFlushingOutbox(false);
     }
-  }, [initialSessions, initialWrittenExams, initialDojos]);
+  }, [isFlushingOutbox, fetchFreshSessionsFromApi, refreshOutboxSummary]);
 
   // Modal: Crear Convocatoria
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -451,7 +588,11 @@ export default function ExaminationsManagement({
           createdAt: res.session.createdAt || new Date().toISOString(),
           assignedDojos
         };
-        setSessions(prev => [enriched, ...prev.filter(s => (s.id || s._id) !== (enriched.id || enriched._id))]);
+        setSessions(prev => {
+          const next = [enriched, ...prev.filter(s => (s.id || s._id) !== (enriched.id || enriched._id))];
+          saveSessionsSnapshotToDexie({ sessions: next });
+          return next;
+        });
         setIsCreateModalOpen(false);
         setNewTitle('');
         setNewWrittenExamId('');
@@ -482,9 +623,17 @@ export default function ExaminationsManagement({
           const res = await deleteExamSubmission(submissionId);
           if (res.success) {
             const deleted = submissions.find(s => s.id === submissionId || s._id === submissionId);
-            const wasPending = deleted?.status === 'submitted';
+            const wasPending = deleted?.status !== 'graded';
 
-            setSubmissions(prev => prev.filter(s => s.id !== submissionId && s._id !== submissionId));
+            await removeGradingDraftFromDexie(submissionId);
+            await refreshOutboxSummary();
+
+            setSubmissions(prev => {
+              const next = prev.filter(s => s.id !== submissionId && s._id !== submissionId);
+              const sessId = String(selectedSession?.id || selectedSession?._id || '');
+              if (sessId) saveSubmissionsSnapshotToDexie(sessId, next);
+              return next;
+            });
 
             // Actualizar conteos en la sesión seleccionada
             setSessions(prev => prev.map(sess => {
@@ -531,7 +680,11 @@ export default function ExaminationsManagement({
         try {
           const res = await deleteExaminationSession(sessionId);
           if (res.success) {
-            setSessions(sessions.filter(s => s.id !== sessionId && s._id !== sessionId));
+            setSessions(prev => {
+              const next = prev.filter(s => s.id !== sessionId && s._id !== sessionId);
+              saveSessionsSnapshotToDexie({ sessions: next });
+              return next;
+            });
             showAlert("Examinación eliminada correctamente.", "Eliminada", false);
           } else {
             showAlert("Error al eliminar: " + (res.error || ""), "Error", true);
@@ -554,12 +707,16 @@ export default function ExaminationsManagement({
     try {
       const res = await toggleExaminationSessionStatus(sessionId);
       if (res.success) {
-        setSessions(prev => prev.map(s => {
-          if (s.id === sessionId || s._id === sessionId) {
-            return { ...s, status: res.status };
-          }
-          return s;
-        }));
+        setSessions(prev => {
+          const next = prev.map(s => {
+            if (s.id === sessionId || s._id === sessionId) {
+              return { ...s, status: res.status };
+            }
+            return s;
+          });
+          saveSessionsSnapshotToDexie({ sessions: next });
+          return next;
+        });
       }
     } catch (err) {
       console.error(err);
@@ -632,27 +789,216 @@ export default function ExaminationsManagement({
     }
   };
 
-  // --- BANDEJA DE ENTREGAS ---
+  // --- BANDEJA DE ENTREGAS (REST + CACHE DEXIE + ANTI-RACE-CONDITION) ---
 
-  const handleOpenInbox = async (session) => {
-    setSelectedSession(session);
-    setIsLoading(true);
-    setActiveView('inbox');
-    try {
-      const freshSubmissions = await getExamSubmissions(session.id || session._id);
-      setSubmissions(freshSubmissions || []);
-    } catch (err) {
-      console.error(err);
-      showAlert("Error al cargar las entregas recibidas.", "Error", true);
-    } finally {
-      setIsLoading(false);
+  const mergeOutboxDraftsIntoSubmissions = useCallback((subsList, pendingItems = []) => {
+    if (!Array.isArray(subsList) || subsList.length === 0 || !Array.isArray(pendingItems) || pendingItems.length === 0) {
+      return subsList || [];
     }
-  };
+    const draftMap = new Map(pendingItems.map(item => [String(item.submissionId), item]));
+    return subsList.map(sub => {
+      const subId = String(sub.id || sub._id || '');
+      const draft = draftMap.get(subId);
+      if (!draft) return sub;
 
-  // --- CALIFICADOR DE ENTREGA INDIVIDUAL ---
+      const updatedAnswers = (sub.answers || []).map(ans => {
+        const g = (draft.answersGrading || []).find(item => String(item.questionId) === String(ans.questionId));
+        return g
+          ? {
+              ...ans,
+              earnedPoints: typeof g.earnedPoints === 'number' ? g.earnedPoints : ans.earnedPoints,
+              senseiComments: g.senseiComments ?? ans.senseiComments,
+              isGraded: Boolean(g.isGraded)
+            }
+          : ans;
+      });
+      const totalScore = Math.round(updatedAnswers.reduce((acc, a) => acc + (Number(a.earnedPoints) || 0), 0) * 100) / 100;
+      const maxPossible = Number(sub.maxPossibleScore) || updatedAnswers.reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) || 1;
+      const pct = Math.min(100, Math.max(0, Math.round((totalScore / maxPossible) * 100)));
+      const weight = Number(sub.weightPercentage) || 15;
+      const weighted = Math.round((pct / 100) * weight * 100) / 100;
 
-  // Estado del calificador para la entrega seleccionada
-  // Estado del calificador para la entrega seleccionada
+      return {
+        ...sub,
+        answers: updatedAnswers,
+        totalScore,
+        percentage: pct,
+        weightedScore: weighted,
+        senseiFeedback: draft.senseiFeedback ?? sub.senseiFeedback,
+        status: draft.isPartialProgress ? 'partially_graded' : 'graded',
+        passed: draft.isPartialProgress ? sub.passed : (draft.passed ?? sub.passed),
+        _hasPendingDexieDraft: true
+      };
+    });
+  }, []);
+
+  const handleOpenInbox = useCallback(async (session, { keepFilters = false } = {}) => {
+    const sessId = String(session?.id || session?._id || '').trim();
+    if (!sessId) return;
+
+    const reqId = ++inboxRequestIdRef.current;
+    const isDifferentSession = String(selectedSession?.id || selectedSession?._id || '') !== sessId;
+
+    setSelectedSession(session);
+    setActiveView('inbox');
+    setInboxError('');
+    if (isDifferentSession && !keepFilters) {
+      setSubmissions([]);
+      setInboxSearchQuery('');
+      setInboxStatusFilter('all');
+      setInboxDojoFilter('all');
+    }
+
+    saveWrittenUiStateToDexie({ activeView: 'inbox', sessionId: sessId, submissionId: null });
+
+    // 1. Hidratación instantánea desde Dexie (0ms)
+    const [cached, summary] = await Promise.all([
+      getSubmissionsSnapshotFromDexie(sessId),
+      refreshOutboxSummary()
+    ]);
+
+    if (reqId !== inboxRequestIdRef.current) return;
+
+    if (cached?.submissions && cached.submissions.length > 0) {
+      setSubmissions(mergeOutboxDraftsIntoSubmissions(cached.submissions, summary.pendingItems));
+    }
+
+    // 2. Consulta fresca por REST API (inmune a errores de serialización y cola FIFO de Server Actions)
+    setIsLoading(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(`/api/examinations/written/submissions?sessionId=${encodeURIComponent(sessId)}`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      const data = await response.json().catch(() => null);
+      if (reqId !== inboxRequestIdRef.current) return;
+
+      if (response.ok && data?.success) {
+        const freshList = Array.isArray(data.submissions) ? data.submissions : [];
+        const latestSummary = await refreshOutboxSummary();
+        const merged = mergeOutboxDraftsIntoSubmissions(freshList, latestSummary.pendingItems);
+        setSubmissions(merged);
+        setInboxError('');
+        await saveSubmissionsSnapshotToDexie(sessId, freshList);
+
+        // Sincronizar conteo real de la convocatoria en la tabla principal
+        const gradedCount = freshList.filter(s => s.status === 'graded').length;
+        const pendingCount = freshList.length - gradedCount;
+        const approvedCount = freshList.filter(s => s.status === 'graded' && s.passed === true).length;
+        const failedCount = freshList.filter(s => s.status === 'graded' && s.passed === false).length;
+        const avgPct = freshList.length > 0
+          ? Math.round(freshList.reduce((acc, s) => acc + (Number(s.percentage) || 0), 0) / freshList.length)
+          : null;
+
+        setSessions(prev => prev.map(s =>
+          String(s.id || s._id) === sessId
+            ? {
+                ...s,
+                totalSubmissions: freshList.length,
+                gradedSubmissions: gradedCount,
+                pendingSubmissions: pendingCount,
+                approvedSubmissions: approvedCount,
+                failedSubmissions: failedCount,
+                averagePercentage: avgPct,
+                studentNames: [...new Set(freshList.map(x => x.studentName).filter(Boolean))]
+              }
+            : s
+        ));
+      } else {
+        const errMsg = data?.error || `No se pudieron cargar los resultados (HTTP ${response.status}).`;
+        setInboxError(errMsg);
+      }
+    } catch (err) {
+      if (reqId !== inboxRequestIdRef.current) return;
+      console.error('Error cargando entregas por REST:', err);
+      setInboxError(
+        err?.name === 'AbortError'
+          ? 'El servidor tardó demasiado en responder. Mostrando datos guardados en Dexie si existen.'
+          : 'No hubo conexión con el servidor. Mostrando respaldo local en Dexie si existe.'
+      );
+    } finally {
+      clearTimeout(timer);
+      if (reqId === inboxRequestIdRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, [mergeOutboxDraftsIntoSubmissions, refreshOutboxSummary, selectedSession]);
+
+  // Restaurar la última vista abierta desde Dexie si el usuario recargó la página dentro de una convocatoria
+  useEffect(() => {
+    if (hasHydratedUiRef.current || sessions.length === 0) return;
+    hasHydratedUiRef.current = true;
+    getWrittenUiStateFromDexie().then(uiState => {
+      if (uiState?.activeView === 'inbox' && uiState?.sessionId) {
+        const found = sessions.find(s => String(s.id || s._id) === String(uiState.sessionId));
+        if (found) {
+          handleOpenInbox(found, { keepFilters: true });
+        }
+      }
+    });
+  }, [sessions, handleOpenInbox]);
+
+  // Lista filtrada, ordenada y estadísticas de resultados en la Bandeja de Entregas
+  const inboxDojoOptions = useMemo(() => {
+    return [...new Set((submissions || []).map(s => s.studentDojo).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  }, [submissions]);
+
+  const inboxStats = useMemo(() => {
+    const list = submissions || [];
+    const total = list.length;
+    const graded = list.filter(s => s.status === 'graded').length;
+    const partial = list.filter(s => s.status === 'partially_graded').length;
+    const pending = list.filter(s => s.status !== 'graded' && s.status !== 'partially_graded').length;
+    const passed = list.filter(s => s.status === 'graded' && s.passed === true).length;
+    const failed = list.filter(s => s.status === 'graded' && s.passed === false).length;
+    const avgPercentage = total > 0
+      ? Math.round(list.reduce((acc, s) => acc + (Number(s.percentage) || 0), 0) / total)
+      : 0;
+    const securityAlerts = list.filter(s => s.closedBySecurity || (s.securityViolationsCount || 0) > 0).length;
+    return { total, graded, partial, pending, passed, failed, avgPercentage, securityAlerts };
+  }, [submissions]);
+
+  const filteredInboxSubmissions = useMemo(() => {
+    const q = normalizeSearchText(inboxSearchQuery);
+    const tokens = q ? q.split(' ').filter(Boolean) : [];
+
+    const list = (submissions || []).filter(sub => {
+      if (inboxDojoFilter !== 'all' && sub.studentDojo !== inboxDojoFilter) return false;
+      if (inboxStatusFilter === 'pending' && sub.status !== 'submitted') return false;
+      if (inboxStatusFilter === 'partially_graded' && sub.status !== 'partially_graded') return false;
+      if (inboxStatusFilter === 'graded' && sub.status !== 'graded') return false;
+      if (inboxStatusFilter === 'passed' && !(sub.status === 'graded' && sub.passed === true)) return false;
+      if (inboxStatusFilter === 'failed' && !(sub.status === 'graded' && sub.passed === false)) return false;
+      if (inboxStatusFilter === 'security' && !(sub.closedBySecurity || (sub.securityViolationsCount || 0) > 0)) return false;
+
+      if (tokens.length > 0) {
+        const hay = normalizeSearchText([
+          sub.studentName,
+          sub.studentDojo,
+          sub.studentRank,
+          sub.senseiFeedback
+        ].join(' '));
+        if (!tokens.every(tok => hay.includes(tok))) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (inboxSortOrder === 'score-desc') return (Number(b.percentage) || 0) - (Number(a.percentage) || 0);
+      if (inboxSortOrder === 'score-asc') return (Number(a.percentage) || 0) - (Number(b.percentage) || 0);
+      if (inboxSortOrder === 'name-asc') return (a.studentName || '').localeCompare(b.studentName || '', 'es');
+      const ta = a.submittedAt ? new Date(a.submittedAt).getTime() : 0;
+      const tb = b.submittedAt ? new Date(b.submittedAt).getTime() : 0;
+      return tb - ta;
+    });
+  }, [submissions, inboxSearchQuery, inboxStatusFilter, inboxDojoFilter, inboxSortOrder]);
+
+  // --- CALIFICADOR DE ENTREGA INDIVIDUAL (AUTOGUARDADO CONTINUO EN DEXIE) ---
+
   const [answersGrading, setAnswersGrading] = useState([]);
   const [senseiFeedback, setSenseiFeedback] = useState('');
   const [passedStatus, setPassedStatus] = useState(true);
@@ -661,15 +1007,88 @@ export default function ExaminationsManagement({
   const [saveSuccessMessage, setSaveSuccessMessage] = useState('');
   const [lightboxImage, setLightboxImage] = useState(null);
 
-  const handleOpenGrading = (submission) => {
-    setSelectedSubmission(submission);
-    setSenseiFeedback(submission.senseiFeedback || '');
-    const minPass = Number(submission.passingPercentage) > 0 ? Number(submission.passingPercentage) : 70;
-    setPassedStatus(submission.passed !== null ? submission.passed : (submission.percentage >= minPass));
-    setSaveSuccessMessage('');
+  // Referencia siempre actualizada del estado del calificador para autoguardado sin closures obsoletos
+  const gradingSnapshotRef = useRef({
+    submission: null,
+    session: null,
+    answersGrading: [],
+    senseiFeedback: '',
+    passedStatus: true
+  });
+  gradingSnapshotRef.current = {
+    submission: selectedSubmission,
+    session: selectedSession,
+    answersGrading,
+    senseiFeedback,
+    passedStatus
+  };
 
-    // Inicializar estado de notas por pregunta con detección de calificación previa
-    const initGrading = (submission.answers || []).map(ans => {
+  // Encola inmediatamente en Dexie y programa sincronización silenciosa a MongoDB (2.5s debounce)
+  const queueGradingDraftToDexie = useCallback((nextAnswers, nextFeedback, nextPassed) => {
+    const sub = gradingSnapshotRef.current.submission;
+    const sess = gradingSnapshotRef.current.session;
+    const subId = String(sub?.id || sub?._id || '').trim();
+    if (!subId) return;
+
+    const answersToSave = Array.isArray(nextAnswers) ? nextAnswers : gradingSnapshotRef.current.answersGrading;
+    const feedbackToSave = typeof nextFeedback === 'string' ? nextFeedback : gradingSnapshotRef.current.senseiFeedback;
+    const passedToSave = typeof nextPassed === 'boolean' ? nextPassed : gradingSnapshotRef.current.passedStatus;
+
+    enqueueWrittenGradeUpdate({
+      submissionId: subId,
+      sessionId: String(sess?.id || sess?._id || sub?.sessionId || ''),
+      studentName: sub?.studentName || '',
+      answersGrading: answersToSave,
+      senseiFeedback: feedbackToSave,
+      passed: passedToSave,
+      isPartialProgress: sub?.status !== 'graded',
+      gradedBy: 'Sensei ISKF'
+    }).then(() => {
+      refreshOutboxSummary();
+    });
+
+    // Sincronización automática en segundo plano tras pausa de 2.5s (sin bloquear edición)
+    if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = setTimeout(async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const res = await flushWrittenGradingOutbox({ submissionId: subId, timeoutMs: 20000 });
+      await refreshOutboxSummary();
+      const first = res?.results?.find(r => r.submissionId === subId && r.success);
+      if (first?.submission) {
+        setSubmissions(prev => prev.map(s =>
+          String(s.id || s._id) === subId
+            ? {
+                ...s,
+                status: first.submission.status,
+                totalScore: first.submission.totalScore,
+                percentage: first.submission.percentage,
+                weightedScore: first.submission.weightedScore,
+                passed: first.submission.passed,
+                senseiFeedback: first.submission.senseiFeedback,
+                _hasPendingDexieDraft: false
+              }
+            : s
+        ));
+      }
+    }, 2500);
+  }, [refreshOutboxSummary]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
+    };
+  }, []);
+
+  const handleOpenGrading = async (submission) => {
+    const subId = String(submission?.id || submission?._id || '').trim();
+    setSelectedSubmission(submission);
+    setSaveSuccessMessage('');
+    setRestoredDraftNotice('');
+
+    const minPass = Number(submission.passingPercentage) > 0 ? Number(submission.passingPercentage) : 70;
+
+    // Inicializar estado base desde MongoDB
+    const baseGrading = (submission.answers || []).map(ans => {
       const isAutoComputed = ans.questionType === 'single_choice' || ans.questionType === 'matching';
       const isAlreadyGraded = Boolean(ans.isGraded) || (typeof ans.earnedPoints === 'number' && ans.earnedPoints > 0) || Boolean(ans.senseiComments);
       const isPreGraded = isAutoComputed || isAlreadyGraded;
@@ -680,75 +1099,128 @@ export default function ExaminationsManagement({
         isGraded: Boolean(isPreGraded)
       };
     });
-    setAnswersGrading(initGrading);
+
+    // Verificar si Dexie tiene un borrador local más reciente sin subir para evitar pérdida de información
+    const dexieDraft = await getGradingDraftFromDexie(subId);
+    const hasUnsyncedDraft = Boolean(dexieDraft && dexieDraft.localVersion > (dexieDraft.syncedVersion || 0));
+
+    if (hasUnsyncedDraft && Array.isArray(dexieDraft.answersGrading) && dexieDraft.answersGrading.length > 0) {
+      const mergedGrading = baseGrading.map(item => {
+        const d = dexieDraft.answersGrading.find(x => String(x.questionId) === String(item.questionId));
+        return d ? { ...item, ...d } : item;
+      });
+      setAnswersGrading(mergedGrading);
+      setSenseiFeedback(dexieDraft.senseiFeedback ?? submission.senseiFeedback ?? '');
+      hasManualVerdictOverrideRef.current = submission.status === 'graded';
+      const restoredTotal = mergedGrading.reduce((acc, g) => acc + (Number(g.earnedPoints) || 0), 0);
+      const maxP = Number(submission.maxPossibleScore) || (submission.answers || []).reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) || 1;
+      const restoredPct = Math.min(100, Math.round((restoredTotal / maxP) * 100));
+      setPassedStatus(typeof dexieDraft.passed === 'boolean' ? dexieDraft.passed : restoredPct >= minPass);
+      setRestoredDraftNotice('Se restauró automáticamente tu borrador local guardado en Dexie para evitar pérdida de datos.');
+    } else {
+      setAnswersGrading(baseGrading);
+      setSenseiFeedback(submission.senseiFeedback || '');
+      hasManualVerdictOverrideRef.current = submission.status === 'graded';
+      setPassedStatus(submission.passed !== null && submission.passed !== undefined ? Boolean(submission.passed) : (submission.percentage >= minPass));
+    }
 
     setActiveView('grading');
   };
 
+  // Mantener passedStatus sincronizado automáticamente con el porcentaje calculado salvo que el Sensei lo cambie manualmente
+  const syncAutoPassedStatus = useCallback((nextAnswers) => {
+    if (hasManualVerdictOverrideRef.current) return gradingSnapshotRef.current.passedStatus;
+    const sub = gradingSnapshotRef.current.submission;
+    if (!sub) return gradingSnapshotRef.current.passedStatus;
+    const totalAccum = (nextAnswers || []).reduce((acc, curr) => acc + (Number(curr.earnedPoints) || 0), 0);
+    const maxP = Number(sub.maxPossibleScore) || (sub.answers || []).reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) || 1;
+    const pct = Math.min(100, Math.round((totalAccum / maxP) * 100));
+    const minPass = Number(sub.passingPercentage) > 0 ? Number(sub.passingPercentage) : 70;
+    const autoPassed = pct >= minPass;
+    setPassedStatus(autoPassed);
+    return autoPassed;
+  }, []);
+
   const handlePointsChange = (qId, points) => {
     const numericPoints = Math.max(0, parseFloat(points) || 0);
-    setAnswersGrading(prev => prev.map(item => {
-      if (item.questionId === qId) {
-        return {
-          ...item,
-          earnedPoints: numericPoints,
-          isGraded: true
-        };
-      }
-      return item;
-    }));
+    setAnswersGrading(prev => {
+      const next = prev.map(item =>
+        item.questionId === qId ? { ...item, earnedPoints: numericPoints, isGraded: true } : item
+      );
+      const nextPassed = syncAutoPassedStatus(next);
+      queueGradingDraftToDexie(next, undefined, nextPassed);
+      return next;
+    });
   };
 
   const handleQuickPoints = (qId, points) => {
-    setAnswersGrading(prev => prev.map(item => {
-      if (item.questionId === qId) {
-        return {
-          ...item,
-          earnedPoints: points,
-          isGraded: true
-        };
-      }
-      return item;
-    }));
+    setAnswersGrading(prev => {
+      const next = prev.map(item =>
+        item.questionId === qId ? { ...item, earnedPoints: points, isGraded: true } : item
+      );
+      const nextPassed = syncAutoPassedStatus(next);
+      queueGradingDraftToDexie(next, undefined, nextPassed);
+      return next;
+    });
   };
 
   const handleCommentsChange = (qId, comments) => {
-    setAnswersGrading(prev => prev.map(item => {
-      if (item.questionId === qId) {
-        return {
-          ...item,
-          senseiComments: comments,
-          isGraded: true
-        };
-      }
-      return item;
-    }));
+    setAnswersGrading(prev => {
+      const next = prev.map(item =>
+        item.questionId === qId ? { ...item, senseiComments: comments, isGraded: true } : item
+      );
+      queueGradingDraftToDexie(next, undefined, undefined);
+      return next;
+    });
   };
 
-  // Guardar Progreso Parcial (Borrador sin asentar veredicto final)
+  const handleFeedbackChange = (nextVal) => {
+    setSenseiFeedback(nextVal);
+    queueGradingDraftToDexie(undefined, nextVal, undefined);
+  };
+
+  const handlePassedStatusChange = (val) => {
+    hasManualVerdictOverrideRef.current = true;
+    setPassedStatus(val);
+    queueGradingDraftToDexie(undefined, undefined, val);
+  };
+
+  // Guardar Progreso Parcial (Dexie primero + sincronización REST inmediata)
   const handleSaveProgress = async () => {
     if (!selectedSubmission || isSavingProgress || isSavingGrade) return;
+    if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
     setIsSavingProgress(true);
     setSaveSuccessMessage('');
+    const subId = String(selectedSubmission.id || selectedSubmission._id);
+    const sessId = String(selectedSession?.id || selectedSession?._id || selectedSubmission.sessionId || '');
 
     try {
-      const res = await gradeExamSubmission(selectedSubmission.id || selectedSubmission._id, {
+      await enqueueWrittenGradeUpdate({
+        submissionId: subId,
+        sessionId: sessId,
+        studentName: selectedSubmission.studentName,
         answersGrading,
         senseiFeedback,
+        passed: passedStatus,
         isPartialProgress: true,
         gradedBy: 'Sensei ISKF'
       });
 
-      if (res?.success) {
-        // Actualizar el estado local de submissions
-        setSubmissions(prev => prev.map(s => {
-          if (s.id === selectedSubmission.id || s._id === selectedSubmission._id) {
+      const flushRes = await flushWrittenGradingOutbox({ submissionId: subId, timeoutMs: 20000 });
+      await refreshOutboxSummary();
+      const itemRes = flushRes?.results?.find(r => r.submissionId === subId);
+
+      if (itemRes?.success && itemRes.submission) {
+        const updatedSubmissions = submissions.map(s => {
+          if (String(s.id || s._id) === subId) {
             return {
               ...s,
               status: 'partially_graded',
-              totalScore: res.submission.totalScore,
-              percentage: res.submission.percentage,
+              totalScore: itemRes.submission.totalScore,
+              percentage: itemRes.submission.percentage,
+              weightedScore: itemRes.submission.weightedScore,
               senseiFeedback,
+              _hasPendingDexieDraft: false,
               answers: s.answers.map(ans => {
                 const updated = answersGrading.find(g => g.questionId === ans.questionId);
                 return updated ? { ...ans, earnedPoints: updated.earnedPoints, senseiComments: updated.senseiComments, isGraded: true } : ans;
@@ -756,41 +1228,52 @@ export default function ExaminationsManagement({
             };
           }
           return s;
-        }));
+        });
+        setSubmissions(updatedSubmissions);
+        if (sessId) await saveSubmissionsSnapshotToDexie(sessId, updatedSubmissions);
 
         setSelectedSubmission(prev => ({
           ...prev,
           status: 'partially_graded',
-          totalScore: res.submission.totalScore,
-          percentage: res.submission.percentage,
+          totalScore: itemRes.submission.totalScore,
+          percentage: itemRes.submission.percentage,
+          weightedScore: itemRes.submission.weightedScore,
           senseiFeedback
         }));
 
-        setSaveSuccessMessage('¡Progreso de calificación guardado con éxito en la base de datos! Puedes retirarte o continuar en cualquier momento.');
+        setRestoredDraftNotice('');
+        setSaveSuccessMessage('¡Progreso guardado en Dexie y MongoDB! Puedes salir o continuar cuando desees.');
         setTimeout(() => setSaveSuccessMessage(''), 5000);
       } else {
-        showAlert("Error al guardar progreso: " + (res?.error || ""), "Error", true);
+        setSaveSuccessMessage('Sin conexión con MongoDB: tu progreso quedó protegido localmente en Dexie y se sincronizará automáticamente al volver internet.');
       }
     } catch (err) {
       console.error(err);
-      showAlert("Error de conexión al guardar el progreso.", "Error", true);
+      setSaveSuccessMessage('Error de red: tu progreso quedó a salvo en Dexie y se subirá automáticamente.');
     } finally {
       setIsSavingProgress(false);
     }
   };
 
-  // Finalizar y Asentar Calificación Oficial
+  // Finalizar y Asentar Calificación Oficial (Dexie primero + REST inmediato)
   const handleFinalizeGrade = async (e) => {
     if (e) e.preventDefault();
     if (!selectedSubmission || isSavingGrade || isSavingProgress) return;
+    if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
 
     const totalQ = selectedSubmission.answers?.length || 0;
     const gradedCount = answersGrading.filter(g => g.isGraded).length;
 
     const proceedWithFinalize = async () => {
       setIsSavingGrade(true);
+      const subId = String(selectedSubmission.id || selectedSubmission._id);
+      const sessId = String(selectedSession?.id || selectedSession?._id || selectedSubmission.sessionId || '');
+
       try {
-        const res = await gradeExamSubmission(selectedSubmission.id || selectedSubmission._id, {
+        await enqueueWrittenGradeUpdate({
+          submissionId: subId,
+          sessionId: sessId,
+          studentName: selectedSubmission.studentName,
           answersGrading,
           senseiFeedback,
           passed: passedStatus,
@@ -798,20 +1281,24 @@ export default function ExaminationsManagement({
           gradedBy: 'Sensei ISKF'
         });
 
-        if (res?.success) {
-          // Actualizar en el estado local de submissions
-          setSubmissions(prev => prev.map(s => {
-            if (s.id === selectedSubmission.id || s._id === selectedSubmission._id) {
+        const flushRes = await flushWrittenGradingOutbox({ submissionId: subId, timeoutMs: 20000 });
+        await refreshOutboxSummary();
+        const itemRes = flushRes?.results?.find(r => r.submissionId === subId);
+
+        if (itemRes?.success && itemRes.submission) {
+          const updatedSubmissions = submissions.map(s => {
+            if (String(s.id || s._id) === subId) {
               return {
                 ...s,
                 status: 'graded',
-                totalScore: res.submission.totalScore,
-                percentage: res.submission.percentage,
-                passingPercentage: res.submission.passingPercentage,
-                weightPercentage: res.submission.weightPercentage,
-                weightedScore: res.submission.weightedScore,
-                passed: res.submission.passed,
+                totalScore: itemRes.submission.totalScore,
+                percentage: itemRes.submission.percentage,
+                passingPercentage: itemRes.submission.passingPercentage,
+                weightPercentage: itemRes.submission.weightPercentage,
+                weightedScore: itemRes.submission.weightedScore,
+                passed: itemRes.submission.passed,
                 senseiFeedback,
+                _hasPendingDexieDraft: false,
                 answers: s.answers.map(ans => {
                   const updated = answersGrading.find(g => g.questionId === ans.questionId);
                   return updated ? { ...ans, earnedPoints: updated.earnedPoints, senseiComments: updated.senseiComments, isGraded: true } : ans;
@@ -819,30 +1306,53 @@ export default function ExaminationsManagement({
               };
             }
             return s;
-          }));
+          });
+          setSubmissions(updatedSubmissions);
+          if (sessId) await saveSubmissionsSnapshotToDexie(sessId, updatedSubmissions);
 
           // Actualizar conteos en la lista de convocatorias
           setSessions(prev => prev.map(sess => {
-            if (sess.id === selectedSession.id || sess._id === selectedSession._id) {
-              const wasGradedBefore = selectedSubmission.status === 'graded';
+            if (String(sess.id || sess._id) === sessId) {
+              const gradedCountNow = updatedSubmissions.filter(u => u.status === 'graded').length;
+              const approvedNow = updatedSubmissions.filter(u => u.status === 'graded' && u.passed === true).length;
+              const failedNow = updatedSubmissions.filter(u => u.status === 'graded' && u.passed === false).length;
+              const avgNow = updatedSubmissions.length > 0
+                ? Math.round(updatedSubmissions.reduce((acc, u) => acc + (Number(u.percentage) || 0), 0) / updatedSubmissions.length)
+                : null;
               return {
                 ...sess,
-                pendingSubmissions: wasGradedBefore ? sess.pendingSubmissions : Math.max(0, (sess.pendingSubmissions || 1) - 1),
-                gradedSubmissions: wasGradedBefore ? sess.gradedSubmissions : (sess.gradedSubmissions || 0) + 1
+                pendingSubmissions: Math.max(0, updatedSubmissions.length - gradedCountNow),
+                gradedSubmissions: gradedCountNow,
+                approvedSubmissions: approvedNow,
+                failedSubmissions: failedNow,
+                averagePercentage: avgNow
               };
             }
             return sess;
           }));
 
-          showAlert(`Calificación oficial asentada con éxito para ${selectedSubmission.studentName}. Nota: ${res.submission.percentage}% • Aporte a nota final: +${res.submission.weightedScore}% de ${res.submission.weightPercentage}% (${res.submission.passed ? 'Aprobado' : 'Reprobado'}).`, "Calificación Asentada", false);
+          showAlert(
+            `Calificación oficial asentada con éxito para ${selectedSubmission.studentName}. Nota: ${itemRes.submission.percentage}% • Aporte a nota final: +${itemRes.submission.weightedScore}% de ${itemRes.submission.weightPercentage}% (${itemRes.submission.passed ? 'Aprobado' : 'Reprobado'}).`,
+            "Calificación Asentada",
+            false
+          );
           setActiveView('inbox');
           setSelectedSubmission(null);
+          setRestoredDraftNotice('');
         } else {
-          showAlert("Error al asentar la calificación: " + (res?.error || ""), "Error", true);
+          showAlert(
+            `No se pudo confirmar con el servidor (${itemRes?.error || 'sin conexión'}), pero tu calificación oficial quedó guardada en Dexie y se sincronizará automáticamente al reconectar.`,
+            "Resguardado en Dexie",
+            false
+          );
         }
       } catch (err) {
         console.error(err);
-        showAlert("Error al conectar con la base de datos.", "Error", true);
+        showAlert(
+          "Sin conexión con MongoDB, pero la calificación quedó guardada de forma segura en Dexie para sincronizar al reconectar.",
+          "Resguardado en Dexie",
+          false
+        );
       } finally {
         setIsSavingGrade(false);
       }
@@ -995,20 +1505,24 @@ export default function ExaminationsManagement({
           </div>
         </td>
 
-        {/* Col 5: Entregas */}
+        {/* Col 5: Entregas y Resultados */}
         <td className="py-4 px-4 align-middle text-center">
           <button
             type="button"
             onClick={() => handleOpenInbox(sess)}
             className="inline-flex flex-col items-center gap-1 p-1.5 rounded-xl hover:bg-blue-50 transition-colors cursor-pointer group/inbox"
-            title="Ver entregas y calificaciones de esta convocatoria"
+            title="Ver entregas y resultados completos de esta convocatoria"
           >
             <span className="px-2.5 py-1 rounded-lg bg-gray-100 group-hover/inbox:bg-blue-100 group-hover/inbox:text-[#2D2E83] border border-gray-200 group-hover/inbox:border-blue-300 text-gray-900 font-mono font-bold text-xs transition-colors">
               {sess.totalSubmissions || 0} entregas
             </span>
             {sess.pendingSubmissions > 0 ? (
-              <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold animate-pulse">
-                {sess.pendingSubmissions} pend.
+              <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold">
+                {sess.pendingSubmissions} por revisar
+              </span>
+            ) : (sess.gradedSubmissions || 0) > 0 ? (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold font-mono">
+                {sess.averagePercentage !== null && sess.averagePercentage !== undefined ? `Prom: ${sess.averagePercentage}%` : `${sess.gradedSubmissions} calif.`}
               </span>
             ) : (
               <span className="text-[10px] text-gray-400 font-mono group-hover/inbox:text-blue-600">
@@ -1093,6 +1607,63 @@ export default function ExaminationsManagement({
 
   return (
     <div className={`max-w-6xl mx-auto space-y-10 pt-2 pb-16 exam-text-scale-${adminFontScale}`}>
+
+      {/* Barra Persistente de Resguardo Dexie / Estado de Red */}
+      <div className={`rounded-2xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs ${
+        !isOnline
+          ? 'bg-rose-50 border-rose-200 text-rose-900'
+          : outboxSummary.pendingCount > 0
+          ? 'bg-amber-50 border-amber-200 text-amber-900'
+          : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+      }`}>
+        <div className="flex items-center gap-2 flex-wrap">
+          {!isOnline ? (
+            <WifiOff className="w-4 h-4 text-rose-600 shrink-0" />
+          ) : (
+            <Database className="w-4 h-4 text-emerald-700 shrink-0" />
+          )}
+          <span className="font-bold">
+            {!isOnline
+              ? 'Modo Offline Activo (Dexie IndexedDB)'
+              : outboxSummary.pendingCount > 0
+              ? `${outboxSummary.pendingCount} calificación(es) guardada(s) en Dexie pendientes de subir`
+              : 'Respaldo Dexie + MongoDB al día'}
+          </span>
+          {lastCacheUpdateAt && (
+            <span className="text-[11px] opacity-75 font-mono hidden sm:inline">
+              • Caché local activa
+            </span>
+          )}
+          {outboxSummary.lastError && outboxSummary.pendingCount > 0 && (
+            <span className="text-[11px] font-medium text-rose-700">
+              ({outboxSummary.lastError})
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {outboxSummary.pendingCount > 0 && (
+            <button
+              type="button"
+              onClick={handleForceFlushOutbox}
+              disabled={isFlushingOutbox || !isOnline}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] transition-all cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${isFlushingOutbox ? 'animate-spin' : ''}`} />
+              <span>{isFlushingOutbox ? 'Sincronizando...' : 'Sincronizar Ahora'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => downloadWrittenExamsBackupJson({ session: selectedSession, submissions })}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 font-bold text-[11px] transition-all cursor-pointer"
+            title="Descargar copia de respaldo local en JSON"
+          >
+            <Download className="w-3 h-3" />
+            <span className="hidden sm:inline">Respaldo JSON</span>
+          </button>
+        </div>
+      </div>
 
       {/* Indicador de carga sutil */}
       {isLoading && (
@@ -1195,16 +1766,40 @@ export default function ExaminationsManagement({
             </div>
           </div>
 
+          {/* Banner de error recuperable al cargar convocatorias */}
+          {sessionsError && (
+            <div className="bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>{sessionsError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefreshSessions}
+                className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
+
           {/* Barra de Búsqueda, Ordenación y Filtros */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white/90 p-3 sm:p-4 rounded-2xl border border-gray-200 shadow-2xs">
-            {/* Buscador reactivo */}
+            {/* Buscador reactivo (sin tildes, busca convocatoria, examen, dojo, código y nombre de estudiante) */}
             <div className="relative flex-1 min-w-[240px]">
               <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={sessionSearchQuery}
-                onChange={(e) => setSessionSearchQuery(e.target.value)}
-                placeholder="Buscar por convocatoria, examen escrito, dojo o código..."
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSessionSearchQuery(val);
+                  if (val.trim()) {
+                    setIsCurrentSessionsExpanded(true);
+                    setIsPastSessionsExpanded(true);
+                  }
+                }}
+                placeholder="Buscar por convocatoria, examen, dojo, código o nombre de alumno..."
                 className="w-full pl-9 pr-8 py-2 bg-gray-50 hover:bg-white focus:bg-white border border-gray-200 focus:border-[#2D2E83] rounded-xl text-xs font-medium text-gray-900 transition-all outline-hidden shadow-2xs"
               />
               {sessionSearchQuery && (
@@ -1229,9 +1824,9 @@ export default function ExaminationsManagement({
                   onChange={(e) => setSessionScope(e.target.value)}
                   className="bg-transparent border-none text-xs font-bold text-gray-800 focus:outline-hidden cursor-pointer"
                 >
-                  <option value="cycle">Ciclo actual / recientes (Defecto)</option>
+                  <option value="all">Todas las creadas (Defecto)</option>
+                  <option value="cycle">Ciclo actual (últimos 14 días)</option>
                   <option value="latest">Solo la más reciente</option>
-                  <option value="all">Todas las creadas</option>
                 </select>
               </div>
 
@@ -1389,7 +1984,7 @@ export default function ExaminationsManagement({
                     </div>
                   </button>
 
-                  {isPastSessionsExpanded && (
+                  {(isPastSessionsExpanded || Boolean(sessionSearchQuery.trim())) && (
                     <div className="border-t border-slate-200 bg-white animate-in fade-in duration-200">
                       <div className="overflow-x-auto opacity-95 hover:opacity-100 transition-opacity">
                         <table className="w-full text-left border-collapse">
@@ -1467,7 +2062,7 @@ export default function ExaminationsManagement({
       )}
 
       {/* ========================================================================= */}
-      {/* VISTA 2: BANDEJA DE ENTREGAS (POOL DE ALUMNOS DE UNA CONVOCATORIA) */}
+      {/* VISTA 2: BANDEJA DE ENTREGAS Y RESULTADOS (POOL DE ALUMNOS) */}
       {/* ========================================================================= */}
       {activeView === 'inbox' && selectedSession && (
         <div className="space-y-6">
@@ -1475,15 +2070,18 @@ export default function ExaminationsManagement({
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-200/80 pb-5">
             <div className="space-y-1">
               <button
-                onClick={() => setActiveView('sessions')}
+                onClick={() => {
+                  setActiveView('sessions');
+                  saveWrittenUiStateToDexie({ activeView: 'sessions', sessionId: null, submissionId: null });
+                }}
                 className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-[#2D2E83] font-bold transition-colors mb-1 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Volver a Convocatorias
               </button>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
                 <h1 className="text-2xl font-black text-[#2D2E83] tracking-tight">
-                  Bandeja de Entregas: {selectedSession.title}
+                  Resultados y Entregas: {selectedSession.title}
                 </h1>
                 <span className="px-3 py-0.5 rounded-full text-xs font-mono font-bold bg-blue-50 text-[#2D2E83] border border-blue-200">
                   {submissions.length} recibidas
@@ -1532,6 +2130,18 @@ export default function ExaminationsManagement({
                 </button>
               </div>
 
+              {submissions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => exportSessionResultsCsv({ session: selectedSession, submissions: filteredInboxSubmissions })}
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-blue-50 text-[#2D2E83] border border-blue-200 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer shadow-2xs"
+                  title="Exportar resultados visibles a Excel / CSV"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Exportar CSV</span>
+                </button>
+              )}
+
               <button
                 onClick={() => handleOpenLiveModal(selectedSession)}
                 className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer shadow-sm"
@@ -1546,11 +2156,121 @@ export default function ExaminationsManagement({
               </button>
 
               <button
-                onClick={() => handleOpenInbox(selectedSession)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer shadow-sm"
+                onClick={() => handleOpenInbox(selectedSession, { keepFilters: true })}
+                disabled={isLoading}
+                className="flex items-center gap-1.5 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer shadow-sm disabled:opacity-50"
               >
-                Refrescar
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                <span>Refrescar</span>
               </button>
+            </div>
+          </div>
+
+          {/* Banner de error recuperable al cargar entregas */}
+          {inboxError && (
+            <div className="bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>{inboxError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleOpenInbox(selectedSession, { keepFilters: true })}
+                className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+              >
+                Reintentar carga
+              </button>
+            </div>
+          )}
+
+          {/* Resumen Rápido de Resultados (KPIs) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="bg-white border border-gray-200 rounded-2xl p-3.5 shadow-2xs">
+              <span className="text-[10px] font-black uppercase tracking-wider text-gray-500 block">Recibidas</span>
+              <span className="text-2xl font-black text-gray-900 font-mono">{inboxStats.total}</span>
+            </div>
+            <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-3.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">Por Calificar</span>
+              <span className="text-2xl font-black text-amber-800 font-mono">{inboxStats.pending + inboxStats.partial}</span>
+            </div>
+            <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-3.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-[#2D2E83] block">Calificadas</span>
+              <span className="text-2xl font-black text-[#2D2E83] font-mono">{inboxStats.graded}</span>
+            </div>
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 block">Aprobados</span>
+              <span className="text-2xl font-black text-emerald-700 font-mono">{inboxStats.passed}</span>
+            </div>
+            <div className="bg-rose-50/70 border border-rose-200 rounded-2xl p-3.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-700 block">Reprobados</span>
+              <span className="text-2xl font-black text-rose-700 font-mono">{inboxStats.failed}</span>
+            </div>
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-800 block">Promedio</span>
+              <span className="text-2xl font-black text-indigo-900 font-mono">{inboxStats.avgPercentage}%</span>
+            </div>
+          </div>
+
+          {/* Buscador y Filtros dentro de la Bandeja de Resultados */}
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white/95 p-3.5 rounded-2xl border border-gray-200 shadow-2xs">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={inboxSearchQuery}
+                onChange={(e) => setInboxSearchQuery(e.target.value)}
+                placeholder="Buscar aspirante por nombre, dojo, grado o comentario..."
+                className="w-full pl-9 pr-8 py-2 bg-gray-50 hover:bg-white focus:bg-white border border-gray-200 focus:border-[#2D2E83] rounded-xl text-xs font-medium text-gray-900 transition-all outline-hidden"
+              />
+              {inboxSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setInboxSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 p-0.5 rounded-full cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                value={inboxStatusFilter}
+                onChange={(e) => setInboxStatusFilter(e.target.value)}
+                className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 cursor-pointer"
+              >
+                <option value="all">Estado: Todos ({submissions.length})</option>
+                <option value="pending">Por Calificar ({inboxStats.pending})</option>
+                <option value="partially_graded">En Revisión ({inboxStats.partial})</option>
+                <option value="graded">Calificados ({inboxStats.graded})</option>
+                <option value="passed">Aprobados ({inboxStats.passed})</option>
+                <option value="failed">Reprobados ({inboxStats.failed})</option>
+                <option value="security">Con Alertas Seguridad ({inboxStats.securityAlerts})</option>
+              </select>
+
+              {inboxDojoOptions.length > 1 && (
+                <select
+                  value={inboxDojoFilter}
+                  onChange={(e) => setInboxDojoFilter(e.target.value)}
+                  className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 cursor-pointer"
+                >
+                  <option value="all">Dojo: Todos</option>
+                  {inboxDojoOptions.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                value={inboxSortOrder}
+                onChange={(e) => setInboxSortOrder(e.target.value)}
+                className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 cursor-pointer"
+              >
+                <option value="date-desc">Orden: Más recientes</option>
+                <option value="score-desc">Orden: Mayor nota (%)</option>
+                <option value="score-asc">Orden: Menor nota (%)</option>
+                <option value="name-asc">Orden: Nombre (A - Z)</option>
+              </select>
             </div>
           </div>
 
@@ -1570,7 +2290,7 @@ export default function ExaminationsManagement({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-gray-800">
-                  {submissions.map((sub) => {
+                  {filteredInboxSubmissions.map((sub) => {
                     const isGraded = sub.status === 'graded';
 
                     return (
@@ -1585,12 +2305,20 @@ export default function ExaminationsManagement({
                             <User className="w-3.5 h-3.5 text-[#2D2E83] shrink-0" />
                             <span>{sub.studentName}</span>
                           </div>
-                          {sub.isAutoSubmitted && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded mt-1">
-                              <Clock className="w-2.5 h-2.5" />
-                              Límite de tiempo
-                            </span>
-                          )}
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {sub.isAutoSubmitted && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                <Clock className="w-2.5 h-2.5" />
+                                Límite de tiempo
+                              </span>
+                            )}
+                            {sub._hasPendingDexieDraft && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                                <Database className="w-2.5 h-2.5" />
+                                Pendiente en Dexie
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-4 text-gray-700 font-semibold">
                           {sub.studentDojo}
@@ -1627,7 +2355,11 @@ export default function ExaminationsManagement({
                         </td>
                         <td className="p-4">
                           {isGraded ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                              sub.passed
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}>
                               <Check className="w-3 h-3" />
                               Nota: {sub.percentage}% ({sub.passed ? 'Aprobado' : 'Reprobado'})
                             </span>
@@ -1646,7 +2378,11 @@ export default function ExaminationsManagement({
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => handleOpenGrading(sub)}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenGrading(sub);
+                              }}
                               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer ${isGraded
                                   ? 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200'
                                   : sub.status === 'partially_graded'
@@ -1672,6 +2408,7 @@ export default function ExaminationsManagement({
                               )}
                             </button>
                             <button
+                              type="button"
                               onClick={(e) => handleDeleteSubmission(sub.id || sub._id, sub.studentName, e)}
                               title="Eliminar entrega de examen"
                               className="p-1.5 text-gray-400 hover:text-[#BE1622] hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-200 cursor-pointer"
@@ -1687,13 +2424,31 @@ export default function ExaminationsManagement({
               </table>
             </div>
 
-            {submissions.length === 0 && (
+            {submissions.length === 0 && !isLoading && (
               <div className="p-12 text-center text-gray-500 space-y-2">
                 <FileText className="w-8 h-8 mx-auto text-gray-400" />
                 <p className="text-sm font-bold text-gray-700">Aún no se han recibido exámenes en esta bandeja.</p>
                 <p className="text-xs text-gray-500">
                   Comparte el link con los estudiantes para que puedan resolver el cuestionario.
                 </p>
+              </div>
+            )}
+
+            {submissions.length > 0 && filteredInboxSubmissions.length === 0 && (
+              <div className="p-10 text-center text-gray-500 space-y-2">
+                <Search className="w-7 h-7 mx-auto text-gray-400" />
+                <p className="text-sm font-bold text-gray-700">No hay resultados que coincidan con el filtro aplicado.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInboxSearchQuery('');
+                    setInboxStatusFilter('all');
+                    setInboxDojoFilter('all');
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
               </div>
             )}
           </div>
@@ -1885,6 +2640,23 @@ export default function ExaminationsManagement({
                 </div>
               </div>
             </div>
+
+            {/* Banner de borrador restaurado desde Dexie */}
+            {restoredDraftNotice && (
+              <div className="bg-indigo-50 border border-indigo-300 text-indigo-950 px-5 py-3.5 rounded-2xl flex items-center justify-between gap-3 shadow-sm">
+                <div className="flex items-center gap-3 text-xs sm:text-sm font-bold">
+                  <Database className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <span>{restoredDraftNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRestoredDraftNotice('')}
+                  className="text-indigo-700 hover:text-indigo-900 p-1 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             {/* Banner de Confirmación al Guardar Progreso */}
             {saveSuccessMessage && (
@@ -2421,7 +3193,7 @@ export default function ExaminationsManagement({
                 <span className="text-xs sm:text-sm font-black text-gray-800 uppercase tracking-wider">Resolución Oficial:</span>
                 <button
                   type="button"
-                  onClick={() => setPassedStatus(true)}
+                  onClick={() => handlePassedStatusChange(true)}
                   className={`px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${passedStatus
                       ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20 ring-2 ring-emerald-400'
                       : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200'
@@ -2431,7 +3203,7 @@ export default function ExaminationsManagement({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPassedStatus(false)}
+                  onClick={() => handlePassedStatusChange(false)}
                   className={`px-6 py-3 rounded-2xl text-xs sm:text-sm font-black transition-all cursor-pointer ${!passedStatus
                       ? 'bg-[#BE1622] text-white shadow-lg shadow-red-600/20 ring-2 ring-red-400'
                       : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200'
@@ -2449,8 +3221,8 @@ export default function ExaminationsManagement({
                   rows={4}
                   placeholder="• Escribe comentarios generales sobre solidez técnica, terminología, disciplina o recomendaciones para su siguiente grado..."
                   value={senseiFeedback || ''}
-                  onChange={(e) => handleBulletInputChange(e, senseiFeedback || '', setSenseiFeedback)}
-                  onKeyDown={(e) => handleBulletKeyDown(e, senseiFeedback || '', setSenseiFeedback)}
+                  onChange={(e) => handleBulletInputChange(e, senseiFeedback || '', handleFeedbackChange)}
+                  onKeyDown={(e) => handleBulletKeyDown(e, senseiFeedback || '', handleFeedbackChange)}
                   className="w-full px-4 py-3 bg-white border border-gray-300 rounded-2xl text-sm sm:text-base text-gray-900 placeholder:text-gray-400 font-medium leading-relaxed focus:outline-none focus:border-[#2D2E83] focus:ring-2 focus:ring-[#2D2E83]/20 resize-none transition-colors"
                 />
               </div>
