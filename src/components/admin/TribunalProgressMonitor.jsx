@@ -423,8 +423,26 @@ function StudentMonitorDrawer({
     setPhaseBullets(prev => ({ ...prev, [phase]: null }));
   };
 
-  const handleSynthesizeWithAI = async () => {
+  const [hasSynthesizedInSession, setHasSynthesizedInSession] = useState(false);
+  const [confirmRegenerateAi, setConfirmRegenerateAi] = useState(false);
+
+  const hasSavedCommentsInDb = Boolean(
+    (consolidation?.customPhaseBullets?.kihon?.length || 0) > 0 ||
+    (consolidation?.customPhaseBullets?.kata?.length || 0) > 0 ||
+    (consolidation?.customPhaseBullets?.kumite?.length || 0) > 0
+  );
+  const isAiAlreadyLocked = hasSynthesizedInSession || hasSavedCommentsInDb;
+
+  const handleSynthesizeWithAI = async ({ force = false } = {}) => {
     if (isSynthesizingAi) return;
+    if (isAiAlreadyLocked && !force) {
+      setSaveFeedback({
+        type: 'success',
+        message: 'Este aspirante ya tiene comentarios sintetizados/guardados. No se sobrescribieron para proteger las observaciones actuales.'
+      });
+      return;
+    }
+    setConfirmRegenerateAi(false);
     setIsSynthesizingAi(true);
     setSaveFeedback(null);
     try {
@@ -459,6 +477,7 @@ function StudentMonitorDrawer({
           kata: wrapBullets(res.phaseBullets.kata, 'kata'),
           kumite: wrapBullets(res.phaseBullets.kumite, 'kumite')
         });
+        setHasSynthesizedInSession(true);
         setSaveFeedback({
           type: 'success',
           message: `${res.message || 'Síntesis generada correctamente.'} Revisa los puntos y presiona "Guardar Dictamen" para fijarlos en el acta.`
@@ -1046,16 +1065,59 @@ function StudentMonitorDrawer({
                 </h4>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleSynthesizeWithAI}
-                  disabled={isSynthesizingAi || isSavingVerdict}
-                  className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="Generar y pulir viñetas 100% correctivas con Gemini IA a partir de notas reales y criterios por estrellas (<9★)"
-                >
-                  {isSynthesizingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-600" />}
-                  <span>{isSynthesizingAi ? 'Sintetizando...' : 'Sintetizar con IA'}</span>
-                </button>
+                {!isAiAlreadyLocked ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSynthesizeWithAI({ force: false })}
+                    disabled={isSynthesizingAi || isSavingVerdict}
+                    className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    title="Generar y pulir viñetas 100% correctivas con Gemini IA a partir de notas reales y criterios por estrellas"
+                  >
+                    {isSynthesizingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-600" />}
+                    <span>{isSynthesizingAi ? 'Sintetizando...' : 'Sintetizar con IA'}</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="px-2.5 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold flex items-center gap-1 select-none"
+                      title="Comentarios protegidos contra resincronización accidental"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Comentarios listos</span>
+                    </span>
+                    {!confirmRegenerateAi ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRegenerateAi(true)}
+                        disabled={isSynthesizingAi || isSavingVerdict}
+                        className="px-2 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50 border border-indigo-200 rounded-lg transition-all cursor-pointer disabled:opacity-50"
+                        title="Regenerar manualmente con Gemini IA (requiere confirmación)"
+                      >
+                        <RotateCcw className="w-3 h-3 inline mr-1" />
+                        Regenerar IA
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1 bg-amber-50 border border-amber-300 rounded-lg px-2 py-1 text-[11px]">
+                        <span className="font-bold text-amber-900">¿Reemplazar?</span>
+                        <button
+                          type="button"
+                          onClick={() => handleSynthesizeWithAI({ force: true })}
+                          disabled={isSynthesizingAi}
+                          className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold cursor-pointer"
+                        >
+                          Sí
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRegenerateAi(false)}
+                          className="px-2 py-0.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded font-bold cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={handleSaveConsolidatedWithAdjustment}

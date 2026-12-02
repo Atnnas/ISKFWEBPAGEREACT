@@ -340,13 +340,13 @@ export async function getAllSenseiEvaluationsForTatami({ dojoId, syllabusId: _sy
 }
 
 /**
- * Helper interno para invocar Google Gemini API con modelos vigentes (gemini-2.5-flash -> fallback gemini-2.0-flash)
+ * Helper interno para invocar Google Gemini API con modelos vigentes (gemini-3.5-flash-lite -> gemini-3.5-flash -> alias latest)
  */
 async function callGeminiApiWithFallback(prompt, { jsonMode = false, maxOutputTokens = 700, temperature = 0.2 } = {}) {
-  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY;
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || '').trim();
   if (!geminiKey) return null;
 
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
   for (const modelName of modelsToTry) {
     try {
       const generationConfig = {
@@ -356,7 +356,7 @@ async function callGeminiApiWithFallback(prompt, { jsonMode = false, maxOutputTo
       };
 
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
