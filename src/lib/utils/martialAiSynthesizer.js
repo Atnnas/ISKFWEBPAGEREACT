@@ -48,8 +48,11 @@ function normalizeText(str = '') {
 
 function extractPointText(p) {
   if (!p) return '';
-  if (typeof p === 'object') return String(p.text || p.point || p.rawText || p.label || '').trim();
-  return String(p).trim();
+  const raw = typeof p === 'object'
+    ? String(p.text || p.point || p.rawText || p.label || '').trim()
+    : String(p).trim();
+  if (!raw || /\[object\s+object\]/i.test(raw)) return '';
+  return raw;
 }
 
 /**

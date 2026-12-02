@@ -314,18 +314,30 @@ function StudentMonitorDrawer({
     return getPhaseImprovementBullets('kumite', kumiteNotesList, [], finalKumite || 75, targetRankStr, '', kumiteAspectScores);
   }, [kumiteNotesList, finalKumite, targetRankStr, kumiteAspectScores]);
 
+  const sanitizeStoredBullets = (arr) => {
+    if (!Array.isArray(arr)) return null;
+    const cleaned = arr
+      .map(b => {
+        const txt = extractBulletText(b);
+        if (!txt) return null;
+        return typeof b === 'object' && b !== null ? { ...b, text: txt } : txt;
+      })
+      .filter(Boolean);
+    return cleaned.length > 0 ? cleaned : null;
+  };
+
   const [phaseBullets, setPhaseBullets] = useState({
-    kihon: consolidation?.customPhaseBullets?.kihon || null,
-    kata: consolidation?.customPhaseBullets?.kata || null,
-    kumite: consolidation?.customPhaseBullets?.kumite || null
+    kihon: sanitizeStoredBullets(consolidation?.customPhaseBullets?.kihon),
+    kata: sanitizeStoredBullets(consolidation?.customPhaseBullets?.kata),
+    kumite: sanitizeStoredBullets(consolidation?.customPhaseBullets?.kumite)
   });
 
   useEffect(() => {
     if (consolidation?.customPhaseBullets) {
       setPhaseBullets({
-        kihon: consolidation.customPhaseBullets.kihon || null,
-        kata: consolidation.customPhaseBullets.kata || null,
-        kumite: consolidation.customPhaseBullets.kumite || null
+        kihon: sanitizeStoredBullets(consolidation.customPhaseBullets.kihon),
+        kata: sanitizeStoredBullets(consolidation.customPhaseBullets.kata),
+        kumite: sanitizeStoredBullets(consolidation.customPhaseBullets.kumite)
       });
     }
   }, [consolidation]);

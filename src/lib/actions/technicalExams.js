@@ -52,6 +52,24 @@ const MEMORY_CACHE = {
   schedulesLatest: new Map(), // cacheKey -> { data, expiresAt }
 };
 
+/**
+ * Serializador seguro de `technicalAspects[].points` desde MongoDB.
+ * Evita que objetos `{ text, isEvaluable, appliesTo }` se conviertan en "[object Object]" al usar `.map(String)`.
+ */
+function serializeAspectPoints(points) {
+  if (!Array.isArray(points)) return [];
+  return points
+    .map((p) => {
+      if (p === null || p === undefined) return '';
+      if (typeof p === 'string') return p.trim();
+      if (typeof p === 'object') {
+        return String(p.text || p.point || p.rawText || p.label || '').trim();
+      }
+      return String(p).trim();
+    })
+    .filter((s) => s.length > 0 && !/\[object\s+object\]/i.test(s));
+}
+
 const getCachedGradeConfig = async () => {
   const now = Date.now();
   if (MEMORY_CACHE.gradeConfig.data && MEMORY_CACHE.gradeConfig.expiresAt > now) {
@@ -1041,6 +1059,20 @@ export async function saveConsolidatedVerdict({
 
     const passed = isPassed !== undefined ? Boolean(isPassed) : (finalOverall >= minPassingScore);
 
+    const sanitizedCustomPhaseBullets = customPhaseBullets && typeof customPhaseBullets === 'object'
+      ? {
+          kihon: Array.isArray(customPhaseBullets.kihon)
+            ? customPhaseBullets.kihon.map(b => extractBulletText(b)).filter(Boolean)
+            : [],
+          kata: Array.isArray(customPhaseBullets.kata)
+            ? customPhaseBullets.kata.map(b => extractBulletText(b)).filter(Boolean)
+            : [],
+          kumite: Array.isArray(customPhaseBullets.kumite)
+            ? customPhaseBullets.kumite.map(b => extractBulletText(b)).filter(Boolean)
+            : []
+        }
+      : null;
+
     const updateData = {
       ...(callId && mongoose.Types.ObjectId.isValid(callId) ? { callId: new mongoose.Types.ObjectId(callId) } : {}),
       studentId: new mongoose.Types.ObjectId(studentId),
@@ -1061,7 +1093,7 @@ export async function saveConsolidatedVerdict({
       martialAdjustment: computedAdjustment,
       martialAdjustmentReason: String(martialAdjustmentReason || '').trim(),
       finalComments: String(finalComments || '').trim(),
-      ...(customPhaseBullets ? { customPhaseBullets } : {}),
+      ...(sanitizedCustomPhaseBullets ? { customPhaseBullets: sanitizedCustomPhaseBullets } : {}),
       overallPercentage: finalOverall,
       finalGrade: finalOverall,
       officialVerdict: passed ? 'Aprobado' : 'Reprobado',
@@ -1343,7 +1375,7 @@ export async function createTechnicalExamCall({
           id: String(a.id || ''),
           category: String(a.category || ''),
           title: String(a.title || ''),
-          points: Array.isArray(a.points) ? a.points.map(String) : []
+          points: serializeAspectPoints(a.points)
         })),
         version: Number(s.version) || 1
       })),
@@ -1448,7 +1480,7 @@ export async function getTechnicalExamCallByToken(accessToken) {
             id: String(a.id || ''),
             category: String(a.category || ''),
             title: String(a.title || ''),
-            points: Array.isArray(a.points) ? a.points.map(String) : []
+            points: serializeAspectPoints(a.points)
           }))
         })),
         evaluators: (call.evaluators || []).map(ev => ({
@@ -1516,7 +1548,7 @@ export async function getTechnicalExamCallByToken(accessToken) {
           id: String(a.id || ''),
           category: String(a.category || ''),
           title: String(a.title || ''),
-          points: Array.isArray(a.points) ? a.points.map(String) : []
+          points: serializeAspectPoints(a.points)
         }))
       }))
     };
@@ -2409,7 +2441,7 @@ export async function getExamCallsByDojo(dojoId) {
           id: String(a.id || ''),
           category: String(a.category || ''),
           title: String(a.title || ''),
-          points: Array.isArray(a.points) ? a.points.map(String) : []
+          points: serializeAspectPoints(a.points)
         }))
       })),
       createdAt: c.createdAt ? c.createdAt.toISOString() : null,
@@ -4566,7 +4598,7 @@ export async function getTribunalProgressForCall(params) {
         categoryLabel: String(a.categoryLabel || ''),
         title: String(a.title || ''),
         subtitle: String(a.subtitle || ''),
-        points: Array.isArray(a.points) ? a.points.map(String) : [],
+        points: serializeAspectPoints(a.points),
         order: Number(a.order) || 0
       }))
     }));
@@ -4596,14 +4628,15 @@ export async function getTribunalProgressForCall(params) {
         categoryLabel: String(a.categoryLabel || ''),
         title: String(a.title || ''),
         subtitle: String(a.subtitle || ''),
-        points: Array.isArray(a.points) ? a.points.map(String) : [],
+        points: serializeAspectPoints(a.points),
         order: Number(a.order) || 0
       }))
     }));
 
-    const syllabiSnapshots = cleanCallSyllabusSnapshots.length > 0
+    // Si la convocatoria sigue activa, priorizar los temarios vivos de MongoDB (ExamSyllabi) para evitar snapshots antiguos con points vacíos
+    const syllabiSnapshots = call.status === 'cerrado' && cleanCallSyllabusSnapshots.length > 0
       ? [...cleanCallSyllabusSnapshots, ...cleanAllDbSyllabi]
-      : cleanAllDbSyllabi;
+      : [...cleanAllDbSyllabi, ...cleanCallSyllabusSnapshots];
 
     const aspirantsList = (call.aspirants || []).map(a => {
       const sId = a.studentId.toString();

@@ -104,16 +104,23 @@ export function getGradeStatus(score = 0, targetRank = '', gradeConfig = null) {
  */
 export function extractBulletText(item) {
   if (item === null || item === undefined) return '';
-  if (typeof item === 'string') return item.trim();
-  if (typeof item.text === 'string') return item.text.trim();
-  if (typeof item.bullet === 'string') return item.bullet.trim();
-  if (typeof item.directive === 'string') return item.directive.trim();
-  if (typeof item.note === 'string') return item.note.trim();
-  if (typeof item.observation === 'string') return item.observation.trim();
+  const sanitize = (str) => {
+    const clean = String(str || '').trim();
+    if (!clean || /\[object\s+object\]/i.test(clean)) return '';
+    return clean;
+  };
+  if (typeof item === 'string') return sanitize(item);
+  if (typeof item.text === 'string') return sanitize(item.text);
+  if (typeof item.bullet === 'string') return sanitize(item.bullet);
+  if (typeof item.directive === 'string') return sanitize(item.directive);
+  if (typeof item.note === 'string') return sanitize(item.note);
+  if (typeof item.observation === 'string') return sanitize(item.observation);
 
   // Si es un objeto genérico, buscar recursivamente o extraer valores string
   if (typeof item === 'object') {
-    const stringVals = Object.values(item).filter(v => typeof v === 'string' && v.trim().length > 0);
+    const stringVals = Object.values(item)
+      .filter(v => typeof v === 'string' && v.trim().length > 0 && !/\[object\s+object\]/i.test(v))
+      .map(v => v.trim());
     if (stringVals.length > 0) return stringVals.join(' — ');
   }
 
