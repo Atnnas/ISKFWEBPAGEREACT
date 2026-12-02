@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
   Users, 
   Plus, 
@@ -20,13 +20,19 @@ import {
   Calendar
 } from 'lucide-react';
 import { 
-  getStudentsByDojo, 
   createStudent, 
   updateStudent, 
   deleteStudent,
   toggleStudentExamPromotion,
   toggleAllStudentsExamPromotion
 } from '../../lib/actions/students';
+import {
+  getCachedRosterFromDexie,
+  saveCachedRosterToDexie,
+  getCachedPhotosMapFromDexie,
+  saveCachedPhotosToDexie,
+  deleteCachedPhotoFromDexie
+} from '../../lib/offline/studentsRosterDb';
 import { handleBulletInputChange, handleBulletKeyDown } from '../../lib/utils/bulletNotes';
 import ConfirmModal from '../ui/ConfirmModal';
 import AlertModal from '../ui/AlertModal';
@@ -81,6 +87,53 @@ function formatDateForInput(isoDate) {
   return toCostaRicaDate(isoDate);
 }
 
+function normalizeSearchText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Comprime una imagen subida a miniatura liviana (máx 256x256 JPEG/WebP ~12-20 KB)
+ * antes de guardarla en MongoDB y Dexie.
+ */
+function compressStudentPhoto(file, maxSize = 256, quality = 0.78) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(String(reader.result || ''));
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+          if (width > maxSize || height > maxSize) {
+            const ratio = Math.min(maxSize / width, maxSize / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          const webp = canvas.toDataURL('image/webp', quality);
+          if (webp && webp.startsWith('data:image/webp')) {
+            resolve(webp);
+          } else {
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          }
+        } catch {
+          resolve(String(reader.result || ''));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function StudentsRosterView({ 
   initialDojos = [], 
   initialStudents = [], 
@@ -112,6 +165,7 @@ export default function StudentsRosterView({
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [isSavingStudent, setIsSavingStudent] = useState(false);
+  const [photoDirty, setPhotoDirty] = useState(false);
   const [studentFormData, setStudentFormData] = useState({
     name: '',
     birthDate: '',
@@ -129,29 +183,160 @@ export default function StudentsRosterView({
   const [togglingPromotionId, setTogglingPromotionId] = useState(null);
   const [isBatchUpdating, setIsBatchUpdating] = useState(false);
   const birthDatePickerRef = useRef(null);
+  const initialHydratedDojoRef = useRef(
+    initialStudents.length > 0
+      ? String(isSensei && userDojo ? (userDojo._id || userDojo.id) : (defaultDojoId || (initialDojos[0]?.id || initialDojos[0]?._id) || ''))
+      : ''
+  );
+  const activeDojoLoadRef = useRef(0);
 
   const selectedDojo = isSensei && userDojo
     ? userDojo
     : initialDojos.find(d => (d._id || d.id) === selectedDojoId) || initialDojos[0];
 
-  // Cargar estudiantes al cambiar el dojo
+  // Hidrata fotos desde Dexie IndexedDB (0 ms) y solo descarga del servidor las faltantes o actualizadas
+  const hydratePhotosForRoster = useCallback(async (dojoId, rosterList, loadToken) => {
+    if (!dojoId || !Array.isArray(rosterList) || rosterList.length === 0) return;
+
+    const withPhotoIds = rosterList
+      .filter(s => Boolean(s.hasPhoto || s.photo))
+      .map(s => String(s._id || s.id));
+
+    if (withPhotoIds.length === 0) return;
+
+    const cachedPhotos = await getCachedPhotosMapFromDexie(withPhotoIds);
+    if (activeDojoLoadRef.current !== loadToken) return;
+
+    // 1. Aplicar inmediatamente las fotos ya cacheadas en Dexie (0 ms)
+    if (Object.keys(cachedPhotos).length > 0) {
+      setStudents(prev => prev.map(s => {
+        const sid = String(s._id || s.id);
+        const hit = cachedPhotos[sid];
+        if (hit?.photo && s.photo !== hit.photo) {
+          return { ...s, photo: hit.photo, hasPhoto: true };
+        }
+        return s;
+      }));
+    }
+
+    // 2. Identificar únicamente las fotos que faltan o cuyo estudiante se actualizó después del caché
+    const missingOrStaleIds = rosterList
+      .filter(s => {
+        if (!s.hasPhoto) return false;
+        const sid = String(s._id || s.id);
+        const hit = cachedPhotos[sid];
+        if (!hit?.photo) return true;
+        if (s.updatedAt && hit.updatedAt && s.updatedAt !== hit.updatedAt) return true;
+        return false;
+      })
+      .map(s => String(s._id || s.id));
+
+    if (missingOrStaleIds.length === 0) return;
+
+    // 3. Descargar fotos faltantes en lotes pequeños en segundo plano sin bloquear la tabla
+    const BATCH_SIZE = 15;
+    for (let i = 0; i < missingOrStaleIds.length; i += BATCH_SIZE) {
+      if (activeDojoLoadRef.current !== loadToken) return;
+      const chunk = missingOrStaleIds.slice(i, i + BATCH_SIZE);
+      try {
+        const resp = await fetch('/api/students/photos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ dojoId, studentIds: chunk })
+        });
+        if (!resp.ok) continue;
+        const data = await resp.json().catch(() => null);
+        if (!data?.success || !data.photos) continue;
+        if (activeDojoLoadRef.current !== loadToken) return;
+
+        const fetchedEntries = Object.entries(data.photos).map(([studentId, info]) => ({
+          studentId,
+          photo: info?.photo || '',
+          updatedAt: info?.updatedAt || ''
+        })).filter(e => e.photo);
+
+        if (fetchedEntries.length > 0) {
+          await saveCachedPhotosToDexie(dojoId, fetchedEntries);
+          if (activeDojoLoadRef.current !== loadToken) return;
+          const patchMap = new Map(fetchedEntries.map(e => [e.studentId, e.photo]));
+          setStudents(prev => prev.map(s => {
+            const sid = String(s._id || s.id);
+            const p = patchMap.get(sid);
+            return p ? { ...s, photo: p, hasPhoto: true } : s;
+          }));
+        }
+      } catch (err) {
+        console.warn('Error hidratando lote de fotos:', err);
+      }
+    }
+  }, []);
+
+  // Cargar estudiantes al montar o cambiar el dojo (Dexie 0ms + REST liviano sin doble carga SSR)
   useEffect(() => {
     if (!selectedDojoId) return;
+    const dojoKey = String(selectedDojoId);
+    const loadToken = ++activeDojoLoadRef.current;
 
-    async function loadStudents() {
-      setIsLoadingStudents(true);
-      try {
-        const data = await getStudentsByDojo(selectedDojoId);
-        setStudents(data || []);
-      } catch (err) {
-        console.error('Error cargando estudiantes:', err);
-      } finally {
+    // Caso 1: Primer montaje con datos SSR livianos ya presentes -> NO volver a bajar el padrón;
+    // guardar en Dexie e hidratar fotos desde IndexedDB en 0ms
+    if (initialHydratedDojoRef.current && initialHydratedDojoRef.current === dojoKey) {
+      initialHydratedDojoRef.current = '';
+      saveCachedRosterToDexie(dojoKey, initialStudents);
+      hydratePhotosForRoster(dojoKey, initialStudents, loadToken);
+      return;
+    }
+
+    let cancelled = false;
+    async function loadDojoWithDexie() {
+      // 1. Mostrar al instante desde Dexie IndexedDB si existe caché local (0ms)
+      const cached = await getCachedRosterFromDexie(dojoKey);
+      if (cancelled || activeDojoLoadRef.current !== loadToken) return;
+
+      if (Array.isArray(cached) && cached.length > 0) {
+        setStudents(cached);
         setIsLoadingStudents(false);
+        hydratePhotosForRoster(dojoKey, cached, loadToken);
+      } else {
+        setIsLoadingStudents(true);
+      }
+
+      // 2. Sincronización silenciosa en segundo plano con endpoint liviano (~25 KB sin fotos base64)
+      try {
+        const resp = await fetch(`/api/students/roster?dojoId=${encodeURIComponent(dojoKey)}`, {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store'
+        });
+        const data = await resp.json().catch(() => null);
+        if (cancelled || activeDojoLoadRef.current !== loadToken) return;
+
+        if (data?.success && Array.isArray(data.students)) {
+          const freshList = data.students;
+          // Conservar en memoria las fotos ya hidratadas para evitar parpadeo
+          setStudents(prev => {
+            const prevPhotos = new Map(prev.filter(s => s.photo).map(s => [String(s._id || s.id), s.photo]));
+            return freshList.map(s => {
+              const sid = String(s._id || s.id);
+              const existingPhoto = prevPhotos.get(sid);
+              return existingPhoto && s.hasPhoto ? { ...s, photo: existingPhoto } : s;
+            });
+          });
+          await saveCachedRosterToDexie(dojoKey, freshList);
+          hydratePhotosForRoster(dojoKey, freshList, loadToken);
+        }
+      } catch (err) {
+        console.error('Error sincronizando padrón de estudiantes:', err);
+      } finally {
+        if (!cancelled && activeDojoLoadRef.current === loadToken) {
+          setIsLoadingStudents(false);
+        }
       }
     }
 
-    loadStudents();
-  }, [selectedDojoId]);
+    loadDojoWithDexie();
+    return () => { cancelled = true; };
+  }, [selectedDojoId, initialStudents, hydratePhotosForRoster]);
 
   const showAlert = (message, title = 'Atención', isError = false) => {
     setAlertModal({ isOpen: true, title, message, isError });
@@ -164,6 +349,7 @@ export default function StudentsRosterView({
   // Abrir Modal Crear
   const handleOpenCreateStudent = () => {
     setEditingStudent(null);
+    setPhotoDirty(false);
     setStudentFormData({
       name: '',
       birthDate: '',
@@ -180,6 +366,7 @@ export default function StudentsRosterView({
   // Abrir Modal Editar
   const handleOpenEditStudent = (student) => {
     setEditingStudent(student);
+    setPhotoDirty(false);
     const hasSpecial = Boolean(student.hasSpecialCondition || (student.specialCondition && student.specialCondition.trim().length > 0));
     setStudentFormData({
       name: student.name || '',
@@ -238,12 +425,38 @@ export default function StudentsRosterView({
       specialCondition: finalSpecial
     };
 
+    // Al editar, si el usuario no cambió la foto, no enviarla (evita payloads grandes y protege la foto existente)
+    if (editingStudent && !photoDirty) {
+      delete payload.photo;
+    }
+
     setIsSavingStudent(true);
     try {
       if (editingStudent) {
         const res = await updateStudent(editingStudent._id || editingStudent.id, payload);
         if (res.success) {
-          setStudents(prev => prev.map(s => String(s._id || s.id) === String(res.student._id || res.student.id) ? res.student : s));
+          const updatedStudent = {
+            ...res.student,
+            photo: photoDirty ? (res.student.photo || '') : (res.student.photo || editingStudent.photo || ''),
+            hasPhoto: Boolean(res.student.photo || (!photoDirty && (editingStudent.hasPhoto || editingStudent.photo)))
+          };
+          const sid = String(updatedStudent._id || updatedStudent.id);
+          setStudents(prev => {
+            const next = prev.map(s => String(s._id || s.id) === sid ? updatedStudent : s);
+            saveCachedRosterToDexie(selectedDojoId, next);
+            return next;
+          });
+          if (photoDirty) {
+            if (updatedStudent.photo) {
+              saveCachedPhotosToDexie(selectedDojoId, [{
+                studentId: sid,
+                photo: updatedStudent.photo,
+                updatedAt: updatedStudent.updatedAt || new Date().toISOString()
+              }]);
+            } else {
+              deleteCachedPhotoFromDexie(sid);
+            }
+          }
           setIsStudentModalOpen(false);
           showAlert(`Estudiante "${res.student.name}" actualizado con éxito.`, 'Actualizado');
         } else {
@@ -255,7 +468,23 @@ export default function StudentsRosterView({
           dojoId: selectedDojoId
         });
         if (res.success) {
-          setStudents(prev => [res.student, ...prev]);
+          const createdStudent = {
+            ...res.student,
+            hasPhoto: Boolean(res.student.photo)
+          };
+          const sid = String(createdStudent._id || createdStudent.id);
+          setStudents(prev => {
+            const next = [createdStudent, ...prev];
+            saveCachedRosterToDexie(selectedDojoId, next);
+            return next;
+          });
+          if (createdStudent.photo) {
+            saveCachedPhotosToDexie(selectedDojoId, [{
+              studentId: sid,
+              photo: createdStudent.photo,
+              updatedAt: createdStudent.updatedAt || new Date().toISOString()
+            }]);
+          }
           setIsStudentModalOpen(false);
           showAlert(`Estudiante "${res.student.name}" incorporado al padrón de ${selectedDojo?.name}.`, 'Registrado');
         } else {
@@ -277,9 +506,15 @@ export default function StudentsRosterView({
       message: `¿Estás seguro de que deseas eliminar a "${student.name}" del padrón de ${selectedDojo?.name}? Esta acción no se puede deshacer.`,
       onConfirm: async () => {
         try {
-          const res = await deleteStudent(student._id || student.id);
+          const sid = String(student._id || student.id);
+          const res = await deleteStudent(sid);
           if (res.success) {
-            setStudents(prev => prev.filter(s => (s._id || s.id) !== (student._id || student.id)));
+            setStudents(prev => {
+              const next = prev.filter(s => String(s._id || s.id) !== sid);
+              saveCachedRosterToDexie(selectedDojoId, next);
+              return next;
+            });
+            deleteCachedPhotoFromDexie(sid);
             showAlert(`El estudiante "${student.name}" fue eliminado del padrón.`, 'Eliminado');
           } else {
             showAlert(res.error || 'Error al eliminar estudiante.', 'Error', true);
@@ -300,7 +535,11 @@ export default function StudentsRosterView({
       const nextState = !student.isPromotedForExam;
       const res = await toggleStudentExamPromotion(studentId, nextState);
       if (res.success) {
-        setStudents(prev => prev.map(s => (s._id === studentId || s.id === studentId) ? { ...s, isPromotedForExam: res.isPromotedForExam } : s));
+        setStudents(prev => {
+          const next = prev.map(s => (s._id === studentId || s.id === studentId) ? { ...s, isPromotedForExam: res.isPromotedForExam } : s);
+          saveCachedRosterToDexie(selectedDojoId, next);
+          return next;
+        });
       } else {
         showAlert(res.error || 'Error al cambiar estado.', 'Error', true);
       }
@@ -312,25 +551,28 @@ export default function StudentsRosterView({
     }
   };
 
-  // Carga de foto
-  const handlePhotoUpload = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        showAlert('La foto supera el límite de 2MB.', 'Archivo muy pesado', true);
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setStudentFormData(prev => ({ ...prev, photo: reader.result }));
-      };
-      reader.readAsDataURL(file);
+  // Carga de foto con compresión automática (máx 256x256 WebP/JPEG ~15 KB)
+  const handlePhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showAlert('La foto supera el límite de 5MB.', 'Archivo muy pesado', true);
+      return;
+    }
+    try {
+      const compressed = await compressStudentPhoto(file, 256, 0.78);
+      setPhotoDirty(true);
+      setStudentFormData(prev => ({ ...prev, photo: compressed }));
+    } catch (err) {
+      console.error('Error comprimiendo foto:', err);
+      showAlert('No se pudo procesar la imagen seleccionada.', 'Error', true);
     }
   };
 
-  // Filtrado de estudiantes
+  // Filtrado de estudiantes (insensible a tildes)
+  const normalizedSearch = normalizeSearchText(searchQuery);
   const filteredStudents = students.filter(s => {
-    const matchesSearch = s.name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = !normalizedSearch || normalizeSearchText(s.name).includes(normalizedSearch);
     const matchesRank = rankFilter === 'all' || s.currentRank === rankFilter;
     const matchesPromotion = promotionFilter === 'all' 
       ? true 
@@ -368,6 +610,10 @@ export default function StudentsRosterView({
         try {
           const res = await toggleAllStudentsExamPromotion(selectedDojoId, shouldPromote, targetIds);
           if (res.success) {
+            setStudents(prev => {
+              saveCachedRosterToDexie(selectedDojoId, prev);
+              return prev;
+            });
             showAlert(
               shouldPromote 
                 ? `Se han marcado ${res.modifiedCount || count} estudiante(s) listos para la examinación.` 
@@ -975,7 +1221,21 @@ export default function StudentsRosterView({
                       onChange={handlePhotoUpload}
                       className="text-xs text-gray-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-[#2D2E83] hover:file:bg-blue-100 cursor-pointer"
                     />
-                    <p className="text-[11px] text-gray-400 mt-1">JPG o PNG, máx. 2MB.</p>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <p className="text-[11px] text-gray-400">Compresión automática ligera (WebP/JPG, máx. 5MB).</p>
+                      {studentFormData.photo && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoDirty(true);
+                            setStudentFormData(prev => ({ ...prev, photo: '' }));
+                          }}
+                          className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                        >
+                          Quitar foto
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

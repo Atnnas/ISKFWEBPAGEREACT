@@ -1,6 +1,6 @@
 import { auth } from "../../../auth";
 import { redirect } from "next/navigation";
-import { getDojosForSelector, getStudentsByDojo } from "../../../lib/actions/students";
+import { getDojosForSelector, getStudentsByDojoLight } from "../../../lib/actions/students";
 import StudentsRosterView from "../../../components/admin/StudentsRosterView";
 
 export const metadata = {
@@ -37,7 +37,7 @@ export default async function AdminStudentsPage() {
     if (matchedDojo) {
       defaultDojoId = matchedDojo.id || matchedDojo._id;
       visibleDojos = [matchedDojo];
-      initialStudents = await getStudentsByDojo(defaultDojoId);
+      initialStudents = await getStudentsByDojoLight(defaultDojoId);
     } else {
       // Sensei sin dojo asignado: lista vacía por seguridad absoluta
       defaultDojoId = null;
@@ -50,7 +50,7 @@ export default async function AdminStudentsPage() {
     defaultDojoId = matchedDojo 
       ? (matchedDojo.id || matchedDojo._id) 
       : (allDojos.length > 0 ? (allDojos[0].id || allDojos[0]._id) : null);
-    initialStudents = defaultDojoId ? await getStudentsByDojo(defaultDojoId) : [];
+    initialStudents = defaultDojoId ? await getStudentsByDojoLight(defaultDojoId) : [];
   }
 
   return (

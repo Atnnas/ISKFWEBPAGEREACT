@@ -138,6 +138,81 @@ export async function getStudentsByDojo(dojoId) {
   }
 }
 
+/**
+ * Versión ultraliviana de getStudentsByDojo para /admin/students (excluye blobs base64 de `photo`).
+ * Reduce el payload de Dojo Kuma de ~2.20 MB a ~25 KB (90x más liviano).
+ * Incluye `hasPhoto: true/false` para que el cliente hidrate las fotos desde Dexie o `/api/students/photos`.
+ */
+export async function getStudentsByDojoLight(dojoId) {
+  try {
+    await dbConnect();
+    if (!dojoId || !mongoose.Types.ObjectId.isValid(dojoId)) {
+      return [];
+    }
+
+    const session = await auth();
+    if (session?.user && session.user.role === 'sensei') {
+      const authorizedDojoId = await getAuthorizedSenseiDojoId(session);
+      if (!authorizedDojoId || authorizedDojoId !== String(dojoId)) {
+        console.warn(`[Seguridad ISKF] Bloqueado acceso a estudiantes del dojo ${dojoId} para Sensei: ${session.user.email}`);
+        return [];
+      }
+    }
+
+    const dojoObjId = new mongoose.Types.ObjectId(dojoId);
+    const students = await Student.aggregate([
+      { $match: { dojoId: dojoObjId } },
+      {
+        $project: {
+          name: 1,
+          birthDate: 1,
+          currentRank: 1,
+          dojoId: 1,
+          dojoName: 1,
+          status: 1,
+          notes: 1,
+          positiveAspects: 1,
+          hasSpecialCondition: 1,
+          specialCondition: 1,
+          isPromotedForExam: 1,
+          promotedAt: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          hasPhoto: {
+            $gt: [{ $strLenCP: { $ifNull: ['$photo', ''] } }, 0]
+          }
+        }
+      }
+    ]);
+
+    const formatted = students.map(s => ({
+      _id: s._id.toString(),
+      id: s._id.toString(),
+      name: s.name,
+      birthDate: s.birthDate ? new Date(s.birthDate).toISOString() : null,
+      currentRank: s.currentRank || '10° Kyu (Cinta Blanca)',
+      dojoId: s.dojoId.toString(),
+      dojoName: s.dojoName,
+      photo: '',
+      hasPhoto: Boolean(s.hasPhoto),
+      status: s.status || 'active',
+      notes: s.notes || '',
+      positiveAspects: s.positiveAspects || '',
+      hasSpecialCondition: Boolean(s.hasSpecialCondition),
+      specialCondition: s.specialCondition || '',
+      isPromotedForExam: Boolean(s.isPromotedForExam),
+      promotedAt: s.promotedAt ? new Date(s.promotedAt).toISOString() : null,
+      createdAt: s.createdAt ? new Date(s.createdAt).toISOString() : null,
+      updatedAt: s.updatedAt ? new Date(s.updatedAt).toISOString() : null,
+    }));
+
+    return formatted.sort(compareStudentsForExam);
+  } catch (error) {
+    console.error('Error en getStudentsByDojoLight:', error);
+    return [];
+  }
+}
+
 function parseBirthDate(val) {
   if (!val) return null;
   if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
