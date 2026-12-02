@@ -1122,6 +1122,7 @@ export async function saveConsolidatedVerdict({
   averagedTechniqueScores = {},
   phaseScores = {},
   phaseAdjustments = {},
+  writtenScore = null,
   technicalPercentage,
   martialAdjustment = 0,
   martialAdjustmentReason = '',
@@ -1150,18 +1151,37 @@ export async function saveConsolidatedVerdict({
       return { success: false, error: 'ID de Dojo inválido.' };
     }
 
-    const query = {
-      studentId: new mongoose.Types.ObjectId(studentId),
-      ...(syllabusId ? { syllabusId: String(syllabusId) } : {})
-    };
+    const query = callId && mongoose.Types.ObjectId.isValid(callId)
+      ? {
+          callId: new mongoose.Types.ObjectId(callId),
+          studentId: new mongoose.Types.ObjectId(studentId)
+        }
+      : {
+          studentId: new mongoose.Types.ObjectId(studentId),
+          ...(syllabusId ? { syllabusId: String(syllabusId) } : {})
+        };
 
     // Fetch syllabus snapshot if an ID is provided
-    const syllabusDoc = syllabusId ? await ExamSyllabus.findById(syllabusId).lean() : null;
+    const syllabusDoc = syllabusId && mongoose.Types.ObjectId.isValid(syllabusId)
+      ? await ExamSyllabus.findById(syllabusId).lean()
+      : null;
 
-    // Cálculo marcial consolidado: si se proporcionan phaseScores, el promedio se calcula automáticamente
+    // Sanitizar nota opcional de examen escrito (null si está en blanco -> no afecta promedio ni veredicto)
+    const sanitizedWrittenScore =
+      writtenScore !== null &&
+      writtenScore !== undefined &&
+      writtenScore !== '' &&
+      Number.isFinite(Number(writtenScore))
+        ? Math.min(100, Math.max(0, Math.round(Number(writtenScore))))
+        : null;
+
+    // Cálculo marcial consolidado: si se proporcionan phaseScores (y opcionalmente writtenScore), el promedio se calcula automáticamente
     let finalOverall = Number(overallPercentage) || 0;
     const activePhaseVals = [phaseScores?.kihon, phaseScores?.kata, phaseScores?.kumite]
       .filter(v => typeof v === 'number' && !isNaN(v) && v > 0);
+    if (sanitizedWrittenScore !== null) {
+      activePhaseVals.push(sanitizedWrittenScore);
+    }
 
     if (activePhaseVals.length > 0) {
       finalOverall = Math.round(activePhaseVals.reduce((a, b) => a + b, 0) / activePhaseVals.length);
@@ -1192,6 +1212,7 @@ export async function saveConsolidatedVerdict({
       kihonScore: phaseScores?.kihon,
       kataScore: phaseScores?.kata,
       kumiteScore: phaseScores?.kumite,
+      writtenScore: sanitizedWrittenScore,
       finalScore: finalOverall,
       targetRank,
       minPassingScore
@@ -1233,6 +1254,7 @@ export async function saveConsolidatedVerdict({
       averagedTechniqueScores: averagedTechniqueScores || {},
       phaseScores: phaseScores || {},
       phaseAdjustments: phaseAdjustments || {},
+      writtenScore: sanitizedWrittenScore,
       technicalPercentage: baseTechnicalScore,
       martialAdjustment: computedAdjustment,
       martialAdjustmentReason: String(martialAdjustmentReason || '').trim(),
@@ -1263,6 +1285,10 @@ export async function saveConsolidatedVerdict({
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
+    if (callId) {
+      MEMORY_CACHE.tribunalProgress.delete(String(callId));
+      revalidatePath(`/admin/examinations/technical/${callId}/monitor`);
+    }
     revalidatePath('/admin/examinations/technical');
     revalidatePath('/admin/examinations');
 
@@ -4703,6 +4729,7 @@ export async function getTribunalProgressForCall(params) {
         technicalPercentage: c.technicalPercentage !== undefined ? c.technicalPercentage : (c.overallPercentage || 0),
         phaseScores: c.phaseScores || null,
         phaseAdjustments: c.phaseAdjustments || null,
+        writtenScore: typeof c.writtenScore === 'number' && Number.isFinite(c.writtenScore) ? c.writtenScore : null,
         martialAdjustment: c.martialAdjustment || 0,
         martialAdjustmentReason: c.martialAdjustmentReason || '',
         finalComments: c.finalComments || '',
@@ -5345,12 +5372,7 @@ export async function batchConsolidateAndSaveAverages({
       const avgKata = kataVals.length > 0 ? Math.round(kataVals.reduce((a, b) => a + b, 0) / kataVals.length) : null;
       const avgKumite = kumiteVals.length > 0 ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null;
 
-      const activePhaseVals = [avgKihon, avgKata, avgKumite].filter(v => typeof v === 'number' && v > 0);
-      const baseTechnical = activePhaseVals.length > 0
-        ? Math.round(activePhaseVals.reduce((a, b) => a + b, 0) / activePhaseVals.length)
-        : (percentageVals.length > 0 ? Math.round(percentageVals.reduce((a, b) => a + b, 0) / percentageVals.length) : 0);
-
-      // Conservar ajustes manuales y observaciones correctivas previas si ya existía consolidación
+      // Conservar ajustes manuales, nota escrita y observaciones correctivas previas si ya existía consolidación
       const existingCons = await TechnicalExamConsolidation.findOne({
         studentId: studentObjId,
         $or: [
@@ -5358,6 +5380,17 @@ export async function batchConsolidateAndSaveAverages({
           ...(asp.syllabusId ? [{ syllabusId: String(asp.syllabusId) }] : [])
         ]
       }).lean();
+
+      const existingWrittenScore =
+        typeof existingCons?.writtenScore === 'number' && Number.isFinite(existingCons.writtenScore)
+          ? existingCons.writtenScore
+          : null;
+
+      const activePhaseVals = [avgKihon, avgKata, avgKumite].filter(v => typeof v === 'number' && v > 0);
+      if (existingWrittenScore !== null) activePhaseVals.push(existingWrittenScore);
+      const baseTechnical = activePhaseVals.length > 0
+        ? Math.round(activePhaseVals.reduce((a, b) => a + b, 0) / activePhaseVals.length)
+        : (percentageVals.length > 0 ? Math.round(percentageVals.reduce((a, b) => a + b, 0) / percentageVals.length) : 0);
 
       const existingAdjustment = Number(existingCons?.martialAdjustment || 0);
       const finalGrade = Math.min(100, Math.max(0, Math.round(baseTechnical + existingAdjustment)));
@@ -5367,6 +5400,7 @@ export async function batchConsolidateAndSaveAverages({
         kihonScore: avgKihon,
         kataScore: avgKata,
         kumiteScore: avgKumite,
+        writtenScore: existingWrittenScore,
         finalScore: finalGrade,
         targetRank: targetRankStr,
         minPassingScore
@@ -5399,6 +5433,7 @@ export async function batchConsolidateAndSaveAverages({
             evaluators: evalItems,
             evaluatorCount: evalItems.length,
             phaseScores: phaseScoresObj,
+            writtenScore: existingWrittenScore,
             technicalPercentage: baseTechnical,
             martialAdjustment: existingAdjustment,
             martialAdjustmentReason: existingCons?.martialAdjustmentReason || '',

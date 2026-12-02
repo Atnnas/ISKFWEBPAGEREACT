@@ -46,7 +46,7 @@ import {
   synthesizePhaseBulletsWithAI,
   extractAspectScoresFromEvaluations
 } from '../../lib/utils/martialAiSynthesizer';
-import { findSyllabusForStudent, getKatasFromSyllabus, isKyuExemptFromWrittenExam } from '../../lib/constants/kyuRanks';
+import { findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getMinPassingScore, evaluateTechnicalExamVerdict, extractBulletText } from '../../lib/utils/gradeConfigHelper';
 
@@ -242,6 +242,21 @@ function StudentMonitorDrawer({
     kumite: consolidation?.phaseAdjustments?.kumite || 0
   });
 
+  // Nota opcional de Examen Escrito (vacío = tachón, no afecta promedio ni veredicto)
+  const [writtenScoreInput, setWrittenScoreInput] = useState(
+    typeof consolidation?.writtenScore === 'number' && Number.isFinite(consolidation.writtenScore)
+      ? String(consolidation.writtenScore)
+      : ''
+  );
+
+  const parsedWrittenScore = (() => {
+    const trimmed = String(writtenScoreInput ?? '').trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(100, Math.max(0, Math.round(n)));
+  })();
+
   const [martialAdjustmentReason, setMartialAdjustmentReason] = useState(
     consolidation?.martialAdjustmentReason || ''
   );
@@ -266,7 +281,7 @@ function StudentMonitorDrawer({
   const finalKata = baseKata !== null ? Math.min(100, Math.max(0, baseKata + (phaseAdjustments.kata || 0))) : null;
   const finalKumite = baseKumite !== null ? Math.min(100, Math.max(0, baseKumite + (phaseAdjustments.kumite || 0))) : null;
 
-  const evaluatedFinals = [finalKihon, finalKata, finalKumite].filter(v => v !== null);
+  const evaluatedFinals = [finalKihon, finalKata, finalKumite, parsedWrittenScore].filter(v => v !== null);
   const calculatedFinalScore = evaluatedFinals.length > 0
     ? Math.round(evaluatedFinals.reduce((a, b) => a + b, 0) / evaluatedFinals.length)
     : (typeof consolidation?.finalGrade === 'number' && consolidation.finalGrade > 0
@@ -285,13 +300,14 @@ function StudentMonitorDrawer({
     kihonScore: finalKihon,
     kataScore: finalKata,
     kumiteScore: finalKumite,
+    writtenScore: parsedWrittenScore,
     finalScore: calculatedFinalScore,
     targetRank: targetRankStr,
     minPassingScore: minPassingGrade
   });
   const calculatedIsPassed = calculatedFinalScore !== null ? drawerVerdict.isPassed : false;
 
-  const evaluatedBases = [baseKihon, baseKata, baseKumite].filter(v => v !== null);
+  const evaluatedBases = [baseKihon, baseKata, baseKumite, parsedWrittenScore].filter(v => v !== null);
   const baseTechnicalScore = evaluatedBases.length > 0
     ? Math.round(evaluatedBases.reduce((a, b) => a + b, 0) / evaluatedBases.length)
     : (typeof consolidation?.technicalPercentage === 'number' && consolidation.technicalPercentage > 0 ? consolidation.technicalPercentage : null);
@@ -534,6 +550,7 @@ function StudentMonitorDrawer({
           kata: phaseAdjustments.kata || 0,
           kumite: phaseAdjustments.kumite || 0
         },
+        writtenScore: parsedWrittenScore,
         technicalPercentage: baseTechnicalScore,
         martialAdjustment: netAdjustment,
         martialAdjustmentReason: (martialAdjustmentReason || '').trim(),
@@ -590,6 +607,7 @@ function StudentMonitorDrawer({
             ...consolidation,
             phaseScores: { kihon: finalKihon, kata: finalKata, kumite: finalKumite },
             phaseAdjustments,
+            writtenScore: parsedWrittenScore,
             technicalPercentage: baseTechnicalScore,
             martialAdjustment: netAdjustment,
             martialAdjustmentReason: (martialAdjustmentReason || '').trim(),
@@ -872,6 +890,7 @@ function StudentMonitorDrawer({
                   <th className="py-2.5 px-3 text-center">Kihon</th>
                   <th className="py-2.5 px-3 text-center">Kata</th>
                   <th className="py-2.5 px-3 text-center">Kumite</th>
+                  <th className="py-2.5 px-3 text-center">Examen Escrito</th>
                   <th className="py-2.5 px-3 text-center">Total Asignado</th>
                 </tr>
               </thead>
@@ -912,6 +931,9 @@ function StudentMonitorDrawer({
                       </td>
                       <td className={`py-2 px-3 text-center font-mono ${kuLow ? 'font-black text-rose-600 bg-rose-50/80' : 'font-bold text-amber-800'}`}>
                         {ku !== null ? `${ku}%` : '—'}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-gray-300">
+                        —
                       </td>
                       <td className={`py-2 px-3 text-center font-mono font-black ${
                         totalPct === null
@@ -1023,6 +1045,50 @@ function StudentMonitorDrawer({
                             +
                           </button>
                         </div>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* Examen Escrito Editable (vacío = tachón, no afecta promedio ni veredicto) */}
+                  <td className="py-2.5 px-3 text-center font-mono">
+                    <div className="inline-flex items-center gap-1 justify-center">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={1}
+                        inputMode="numeric"
+                        value={writtenScoreInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setWrittenScoreInput('');
+                            return;
+                          }
+                          const num = Number(raw);
+                          if (!Number.isNaN(num)) {
+                            setWrittenScoreInput(String(Math.min(100, Math.max(0, Math.round(num)))));
+                          }
+                        }}
+                        placeholder="—"
+                        title={`Opcional • Vacío = tachón (no afecta promedio). Con nota, se evalúa contra la misma nota mínima (${minPassingGrade}%)`}
+                        className={`w-16 px-2 py-1 text-center rounded-lg border text-xs font-mono font-black outline-hidden transition-all ${
+                          parsedWrittenScore === null
+                            ? 'bg-white border-gray-300 text-gray-500 placeholder:text-gray-400 focus:border-indigo-500'
+                            : drawerVerdict.writtenFailed
+                              ? 'bg-rose-50 border-rose-400 text-rose-700 focus:border-rose-600'
+                              : 'bg-white border-indigo-300 text-indigo-950 focus:border-indigo-600'
+                        }`}
+                      />
+                      {parsedWrittenScore !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setWrittenScoreInput('')}
+                          className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-400 hover:text-rose-600 hover:border-rose-300 flex items-center justify-center cursor-pointer"
+                          title="Quitar nota escrita (dejar en tachón)"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
                       )}
                     </div>
                   </td>
@@ -1441,7 +1507,13 @@ export default function TribunalProgressMonitor({
         ? Number(cons.phaseScores.kumite)
         : (kumiteVals.length ? Math.round(kumiteVals.reduce((a, b) => a + b, 0) / kumiteVals.length) : null);
 
+      const writtenScore =
+        typeof cons?.writtenScore === 'number' && Number.isFinite(cons.writtenScore)
+          ? Math.min(100, Math.max(0, Math.round(cons.writtenScore)))
+          : null;
+
       const phaseScoresList = [kScore, kaScore, kuScore].filter(v => typeof v === 'number' && v > 0);
+      if (writtenScore !== null) phaseScoresList.push(writtenScore);
       const finalScore = cons?.finalGrade !== undefined && cons?.finalGrade !== null
         ? Number(cons.finalGrade)
         : (phaseScoresList.length > 0
@@ -1602,12 +1674,12 @@ export default function TribunalProgressMonitor({
       const adjustedFinalScore = (cons?.finalGrade !== undefined && cons?.finalGrade !== null)
         ? Math.min(100, Math.max(0, Math.round(Number(cons.finalGrade))))
         : Math.min(100, Math.max(0, Math.round((baseTechnical || 75) + adj)));
-      const writtenScore = null;
       const minPassingGrade = getMinPassingScore(targetRank, gradeConfig);
       const pdfVerdict = evaluateTechnicalExamVerdict({
         kihonScore: kScore,
         kataScore: kaScore,
         kumiteScore: kuScore,
+        writtenScore,
         finalScore: adjustedFinalScore,
         targetRank,
         minPassingScore: minPassingGrade
@@ -2161,7 +2233,7 @@ export default function TribunalProgressMonitor({
       const evalItems = buildEvalItemsForStudentId(cleanSId);
       const cons = consolidationsMap[cleanSId] || null;
       const p = buildCertificatePayloadForStudent(st, evalItems, cons);
-      const writtenCell = isKyuExemptFromWrittenExam(p.targetRank) ? '-' : (p.writtenScore ?? '');
+      const writtenCell = typeof p.writtenScore === 'number' ? p.writtenScore : '-';
 
       return [
         blockName,
@@ -3057,14 +3129,21 @@ export default function TribunalProgressMonitor({
                               })();
 
                             const stMinScore = getMinPassingScore(st?.targetRank || st?.currentRank, gradeConfig);
-                            const finalVal = cons?.finalGrade || colegiadoAvg;
+                            const stWritten = typeof cons?.writtenScore === 'number' && Number.isFinite(cons.writtenScore) ? cons.writtenScore : null;
                             const stPhaseKihon = typeof cons?.phaseScores?.kihon === 'number' && cons.phaseScores.kihon > 0 ? cons.phaseScores.kihon : stKihonAvg;
                             const stPhaseKata = typeof cons?.phaseScores?.kata === 'number' && cons.phaseScores.kata > 0 ? cons.phaseScores.kata : stKataAvg;
                             const stPhaseKumite = typeof cons?.phaseScores?.kumite === 'number' && cons.phaseScores.kumite > 0 ? cons.phaseScores.kumite : stKumiteAvg;
+                            const fallbackWithWritten = (() => {
+                              const vals = [stPhaseKihon, stPhaseKata, stPhaseKumite].filter(v => typeof v === 'number' && v > 0);
+                              if (stWritten !== null) vals.push(stWritten);
+                              return vals.length > 0 ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : colegiadoAvg;
+                            })();
+                            const finalVal = (typeof cons?.finalGrade === 'number' && cons.finalGrade > 0) ? cons.finalGrade : fallbackWithWritten;
                             const stVerdict = evaluateTechnicalExamVerdict({
                               kihonScore: stPhaseKihon,
                               kataScore: stPhaseKata,
                               kumiteScore: stPhaseKumite,
+                              writtenScore: stWritten,
                               finalScore: finalVal,
                               targetRank: st?.targetRank || st?.currentRank,
                               minPassingScore: stMinScore
@@ -3206,6 +3285,14 @@ export default function TribunalProgressMonitor({
                                             <span title={stVerdict.kumiteFailed ? `Kumite Colegiado bajo mínima (${stMinScore}%)` : 'Kumite Colegiado'} className={stPhaseKumite !== null ? (stVerdict.kumiteFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-amber-700') : 'text-gray-300'}>
                                               Ku:{stPhaseKumite !== null ? `${stPhaseKumite}%` : '—'}
                                             </span>
+                                            {stWritten !== null && (
+                                              <>
+                                                <span className="text-gray-300">•</span>
+                                                <span title={stVerdict.writtenFailed ? `Examen Escrito bajo mínima (${stMinScore}%)` : 'Examen Escrito'} className={stVerdict.writtenFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-indigo-700'}>
+                                                  E:{stWritten}%
+                                                </span>
+                                              </>
+                                            )}
                                           </div>
                                           <div className="flex items-center gap-1 flex-wrap justify-center mt-0.5">
                                             <span

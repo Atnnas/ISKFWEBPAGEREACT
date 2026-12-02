@@ -13,7 +13,6 @@ import {
   ISKF_CERT_BACKGROUND_BASE64
 } from './certificateAssets.js';
 import { getKataForRank, getKumiteForRank } from '../utils/shotokanCriteriaFeedback.js';
-import { isKyuExemptFromWrittenExam } from '../constants/kyuRanks.js';
 import { formatDateDDMMAAAA } from '../utils/dateFormatter.js';
 import { evaluateTechnicalExamVerdict } from '../utils/gradeConfigHelper.js';
 
@@ -50,8 +49,12 @@ export async function generateTechnicalExamCertificatePDF({
   evaluators = [],
   returnBlob = false
 }) {
-  // El promedio colegiado técnico base debe ser estrictamente el promedio entre las tres fases finales: Kihon, Kata y Kumite
+  const hasRealWrittenScore = typeof writtenScore === 'number' && Number.isFinite(writtenScore) && writtenScore >= 0;
+  const resolvedWrittenScore = hasRealWrittenScore ? Math.min(100, Math.max(0, Math.round(writtenScore))) : null;
+
+  // Promedio base: Kihon, Kata y Kumite; si se adjuntó Examen Escrito, se promedia entre los 4 rubros
   const phaseScores = [kihonScore, kataScore, kumiteScore].filter(v => typeof v === 'number' && v > 0);
+  if (resolvedWrittenScore !== null) phaseScores.push(resolvedWrittenScore);
   const baseTechnicalScore = technicalScore !== null && typeof technicalScore === 'number'
     ? technicalScore
     : (phaseScores.length > 0
@@ -63,13 +66,14 @@ export async function generateTechnicalExamCertificatePDF({
   const resolvedMinPassingScore = Number(minPassingScore) || 70;
 
   // Veredicto oficial según la Tabla de Notas Mínimas por Cinturón:
-  // - 0 fases bajo la nota mínima: APROBADO
-  // - 1 fase bajo la nota mínima: APLAZADO (esa nota en rojo)
-  // - 2 o más fases bajo la nota mínima: REPROBADO (notas reprobadas en rojo)
+  // - 0 rubros bajo la nota mínima: APROBADO
+  // - 1 rubro bajo la nota mínima: APLAZADO (esa nota en rojo)
+  // - 2 o más rubros bajo la nota mínima: REPROBADO (notas reprobadas en rojo)
   const verdict = evaluateTechnicalExamVerdict({
     kihonScore: Math.round(kihonScore || 0),
     kataScore: Math.round(kataScore || 0),
     kumiteScore: Math.round(kumiteScore || 0),
+    writtenScore: resolvedWrittenScore,
     finalScore: resolvedFinalScore,
     targetRank,
     minPassingScore: resolvedMinPassingScore
@@ -240,9 +244,6 @@ export async function generateTechnicalExamCertificatePDF({
   doc.setTextColor(...COLOR_MUTED);
   doc.text('Puntaje', cols[0].x + cols[0].w / 2, dataRowY + 5.0, { align: 'center' });
 
-  const isWrittenExempt = isKyuExemptFromWrittenExam(targetRank);
-  const hasRealWrittenScore = !isWrittenExempt && typeof writtenScore === 'number' && Number.isFinite(writtenScore) && writtenScore > 0;
-
   const kihonRounded = Math.round(kihonScore || 0);
   const kataRounded = Math.round(kataScore || 0);
   const kumiteRounded = Math.round(kumiteScore || 0);
@@ -260,11 +261,10 @@ export async function generateTechnicalExamCertificatePDF({
   doc.setTextColor(...(verdict.kumiteFailed ? COLOR_RED_FAIL : COLOR_DARK));
   doc.text(kumiteRounded > 0 ? String(kumiteRounded) : '-', cols[3].x + cols[3].w / 2, dataRowY + 5.2, { align: 'center' });
 
-  // Examen Escrito: tachón oficial cuando está exento o sin calificación escrita
-  if (hasRealWrittenScore) {
-    const writtenFailed = Math.round(writtenScore) < resolvedMinPassingScore;
-    doc.setTextColor(...(writtenFailed ? COLOR_RED_FAIL : COLOR_DARK));
-    doc.text(String(Math.round(writtenScore)), cols[4].x + cols[4].w / 2, dataRowY + 5.2, { align: 'center' });
+  // Examen Escrito: si no se adjuntó nota -> tachón oficial; si se adjuntó -> puntaje (en rojo si está bajo mínima)
+  if (resolvedWrittenScore !== null) {
+    doc.setTextColor(...(verdict.writtenFailed ? COLOR_RED_FAIL : COLOR_DARK));
+    doc.text(String(resolvedWrittenScore), cols[4].x + cols[4].w / 2, dataRowY + 5.2, { align: 'center' });
   } else {
     // Tachón limpio centrado dentro de la celda de Examen Escrito
     const wCenterX = cols[4].x + cols[4].w / 2;

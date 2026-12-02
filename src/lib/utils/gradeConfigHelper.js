@@ -99,15 +99,17 @@ export function getGradeStatus(score = 0, targetRank = '', gradeConfig = null) {
 }
 
 /**
- * Evalúa el veredicto oficial por fases técnicas contra la Tabla de Notas Mínimas por Cinturón:
- * - 0 fases por debajo de la nota mínima (y promedio >= mínima): APROBADO
- * - 1 fase por debajo de la nota mínima: APLAZADO
- * - 2 o más fases por debajo de la nota mínima: REPROBADO
+ * Evalúa el veredicto oficial por fases técnicas (y examen escrito si fue adjuntado) contra la Tabla de Notas Mínimas por Cinturón:
+ * - 0 rubros por debajo de la nota mínima (y promedio >= mínima): APROBADO
+ * - 1 rubro por debajo de la nota mínima: APLAZADO
+ * - 2 o más rubros por debajo de la nota mínima: REPROBADO
+ * Si `writtenScore` es null/vacío, se omite por completo (no afecta promedio ni veredicto).
  */
 export function evaluateTechnicalExamVerdict({
   kihonScore = null,
   kataScore = null,
   kumiteScore = null,
+  writtenScore = null,
   finalScore = null,
   targetRank = '',
   gradeConfig = null,
@@ -119,20 +121,24 @@ export function evaluateTechnicalExamVerdict({
       : getMinPassingScore(targetRank, gradeConfig);
 
   const normalize = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : null);
+  const normalizeWritten = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
   const k = normalize(kihonScore);
   const ka = normalize(kataScore);
   const ku = normalize(kumiteScore);
+  const w = normalizeWritten(writtenScore);
 
   const kihonFailed = k !== null && k < minScore;
   const kataFailed = ka !== null && ka < minScore;
   const kumiteFailed = ku !== null && ku < minScore;
+  const writtenFailed = w !== null && w < minScore;
   const failedPhases = [];
   if (kihonFailed) failedPhases.push('kihon');
   if (kataFailed) failedPhases.push('kata');
   if (kumiteFailed) failedPhases.push('kumite');
+  if (writtenFailed) failedPhases.push('written');
   const failedPhasesCount = failedPhases.length;
 
-  const activeVals = [k, ka, ku].filter((v) => v !== null);
+  const activeVals = [k, ka, ku, w].filter((v) => v !== null);
   const resolvedFinal =
     typeof finalScore === 'number' && Number.isFinite(finalScore)
       ? Math.round(finalScore)
@@ -151,6 +157,7 @@ export function evaluateTechnicalExamVerdict({
       kihonFailed,
       kataFailed,
       kumiteFailed,
+      writtenFailed,
       finalFailed: resolvedFinal < minScore
     };
   }
@@ -168,6 +175,7 @@ export function evaluateTechnicalExamVerdict({
       kihonFailed,
       kataFailed,
       kumiteFailed,
+      writtenFailed,
       finalFailed: resolvedFinal < minScore
     };
   }
@@ -185,6 +193,7 @@ export function evaluateTechnicalExamVerdict({
     kihonFailed,
     kataFailed,
     kumiteFailed,
+    writtenFailed,
     finalFailed: !passed
   };
 }

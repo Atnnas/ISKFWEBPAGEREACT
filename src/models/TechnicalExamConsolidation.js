@@ -73,6 +73,13 @@ const TechnicalExamConsolidationSchema = new mongoose.Schema({
     kata: { type: Number, default: 0 },
     kumite: { type: Number, default: 0 },
   },
+  // Nota opcional de Examen Escrito adjuntada desde el Monitor (null = tachón / exento, no afecta promedio)
+  writtenScore: {
+    type: Number,
+    default: null,
+    min: 0,
+    max: 100,
+  },
   // Ajustes colegiados individuales aplicados por fase técnica con flechas (bono o penalización)
   phaseAdjustments: {
     kihon: { type: Number, default: 0 },
