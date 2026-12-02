@@ -248,14 +248,14 @@ function StudentMonitorDrawer({
   const [activeDrawerTab, setActiveDrawerTab] = useState('colegiado');
 
   // Bases numéricas
-  const baseKihon = colegiadoKihon !== null 
-    ? colegiadoKihon 
+  const baseKihon = colegiadoKihon !== null
+    ? colegiadoKihon
     : (typeof consolidation?.phaseScores?.kihon === 'number' && consolidation.phaseScores.kihon > 0 ? consolidation.phaseScores.kihon : null);
-  const baseKata = colegiadoKata !== null 
-    ? colegiadoKata 
+  const baseKata = colegiadoKata !== null
+    ? colegiadoKata
     : (typeof consolidation?.phaseScores?.kata === 'number' && consolidation.phaseScores.kata > 0 ? consolidation.phaseScores.kata : null);
-  const baseKumite = colegiadoKumite !== null 
-    ? colegiadoKumite 
+  const baseKumite = colegiadoKumite !== null
+    ? colegiadoKumite
     : (typeof consolidation?.phaseScores?.kumite === 'number' && consolidation.phaseScores.kumite > 0 ? consolidation.phaseScores.kumite : null);
 
   const finalKihon = baseKihon !== null ? Math.min(100, Math.max(0, baseKihon + (phaseAdjustments.kihon || 0))) : null;
@@ -266,11 +266,11 @@ function StudentMonitorDrawer({
   const calculatedFinalScore = evaluatedFinals.length > 0
     ? Math.round(evaluatedFinals.reduce((a, b) => a + b, 0) / evaluatedFinals.length)
     : (typeof consolidation?.finalGrade === 'number' && consolidation.finalGrade > 0
-        ? consolidation.finalGrade
-        : (() => {
-            const evPctList = evalItems.map(e => e.evalRecord?.percentage).filter(v => typeof v === 'number' && v > 0);
-            return evPctList.length > 0 ? Math.round(evPctList.reduce((a, b) => a + b, 0) / evPctList.length) : null;
-          })());
+      ? consolidation.finalGrade
+      : (() => {
+        const evPctList = evalItems.map(e => e.evalRecord?.percentage).filter(v => typeof v === 'number' && v > 0);
+        return evPctList.length > 0 ? Math.round(evPctList.reduce((a, b) => a + b, 0) / evPctList.length) : null;
+      })());
 
   const targetRankStr = consolidation?.promotedRank
     || student?.targetRank
@@ -442,8 +442,8 @@ function StudentMonitorDrawer({
           res.source === 'gemini'
             ? `Síntesis Gemini (${res.model || 'IA'})`
             : res.source === 'openai'
-            ? 'Síntesis OpenAI'
-            : 'Motor Estrellas + Notas ISKF';
+              ? 'Síntesis OpenAI'
+              : 'Motor Estrellas + Notas ISKF';
 
         const wrapBullets = (arr, phase) =>
           (Array.isArray(arr) ? arr : []).map(txt => ({
@@ -599,9 +599,17 @@ function StudentMonitorDrawer({
           const sTotal = typeof rec?.percentage === 'number' && rec.percentage > 0
             ? rec.percentage
             : (() => {
-                const avgs = [k, ka, ku].filter(v => typeof v === 'number');
-                return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
-              })();
+              const avgs = [k, ka, ku].filter(v => typeof v === 'number');
+              return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+            })();
+          const sVerdict = evaluateTechnicalExamVerdict({
+            kihonScore: k,
+            kataScore: ka,
+            kumiteScore: ku,
+            finalScore: sTotal,
+            targetRank: targetRankStr,
+            minPassingScore: minPassingGrade
+          });
           const isSelected = activeDrawerTab === evItem.key;
 
           return (
@@ -609,20 +617,22 @@ function StudentMonitorDrawer({
               key={evItem.key}
               type="button"
               onClick={() => setActiveDrawerTab(evItem.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                isSelected
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${isSelected
                   ? 'bg-slate-900 text-white shadow-2xs font-black'
                   : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 border border-gray-200/70'
-              }`}
+                }`}
             >
               <span>🥋 {evItem.evaluator.name}</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                isSelected
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${isSelected
                   ? 'bg-white/20 text-white'
                   : sTotal !== null
-                  ? (sTotal >= minPassingGrade ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200')
-                  : 'bg-gray-100 text-gray-400'
-              }`}>
+                    ? (sVerdict.status === 'aprobado'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : sVerdict.status === 'aplazado'
+                          ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200')
+                    : 'bg-gray-100 text-gray-400'
+                }`}>
                 {sTotal !== null ? `${sTotal}%` : 'Pend.'}
               </span>
             </button>
@@ -634,23 +644,21 @@ function StudentMonitorDrawer({
         <button
           type="button"
           onClick={() => setActiveDrawerTab('colegiado')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ml-auto ${
-            activeDrawerTab === 'colegiado'
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ml-auto ${activeDrawerTab === 'colegiado'
               ? 'bg-[#2D2E83] text-white shadow-2xs'
               : 'bg-indigo-50/70 text-[#2D2E83] hover:bg-indigo-100 border border-indigo-200'
-          }`}
+            }`}
         >
           <span>🏛️ Promedio Colegiado</span>
           {calculatedFinalScore !== null && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-              activeDrawerTab === 'colegiado'
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${activeDrawerTab === 'colegiado'
                 ? 'bg-white/20 text-white'
                 : drawerVerdict.status === 'aprobado'
-                ? 'bg-emerald-100 text-emerald-800'
-                : drawerVerdict.status === 'aplazado'
-                ? 'bg-amber-100 text-amber-800'
-                : 'bg-rose-100 text-rose-800'
-            }`}>
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : drawerVerdict.status === 'aplazado'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-rose-100 text-rose-800'
+              }`}>
               {calculatedFinalScore}%
             </span>
           )}
@@ -668,9 +676,9 @@ function StudentMonitorDrawer({
         const sTotal = typeof rec?.percentage === 'number' && rec.percentage > 0
           ? rec.percentage
           : (() => {
-              const avgs = [k, ka, ku].filter(v => typeof v === 'number');
-              return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
-            })();
+            const avgs = [k, ka, ku].filter(v => typeof v === 'number');
+            return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+          })();
         const pNotes = rec?.phaseNotes || {};
         const pAdj = rec?.phaseAdjustments || {};
         const techEntries = Object.entries(rec?.techniqueAverages || {}).filter(([, val]) => typeof val === 'number' && val > 0);
@@ -686,6 +694,15 @@ function StudentMonitorDrawer({
           pNotes.kata_2?.trim() ? `Kata 2 (${studentKatasList[1]?.name || 'Kata 2'}):\n${pNotes.kata_2.trim()}` : ''
         ].filter(Boolean).join('\n\n');
 
+        const senseiVerdict = evaluateTechnicalExamVerdict({
+          kihonScore: k,
+          kataScore: ka,
+          kumiteScore: ku,
+          finalScore: sTotal,
+          targetRank: targetRankStr,
+          minPassingScore: minPassingGrade
+        });
+
         return (
           <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
@@ -700,12 +717,13 @@ function StudentMonitorDrawer({
               </div>
               <div className="flex items-center gap-2">
                 {sTotal !== null ? (
-                  <span className={`px-3 py-1 rounded-xl font-mono text-sm font-black border ${
-                    sTotal >= minPassingGrade
+                  <span className={`px-3 py-1 rounded-xl font-mono text-sm font-black border ${senseiVerdict.status === 'aprobado'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                      : 'bg-rose-50 text-rose-800 border-rose-300'
-                  }`}>
-                    Nota Sensei: {sTotal}% ({sTotal >= minPassingGrade ? 'Aprobado' : 'Reprobado'})
+                      : senseiVerdict.status === 'aplazado'
+                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : 'bg-rose-50 text-rose-800 border-rose-300'
+                    }`}>
+                    Nota Sensei: {sTotal}% ({senseiVerdict.label})
                   </span>
                 ) : (
                   <span className="px-3 py-1 rounded-xl bg-gray-100 text-gray-500 font-bold text-xs border border-gray-200">
@@ -721,14 +739,21 @@ function StudentMonitorDrawer({
                 { key: 'kihon', label: 'Kihon', score: k, adj: pAdj.kihon, note: pNotes.kihon, box: 'border-blue-200 bg-blue-50/30', title: 'text-blue-900' },
                 { key: 'kata', label: studentKatasList.length > 1 ? `Kata (Prom. ${studentKatasList.length} Katas)` : 'Kata', score: ka, adj: pAdj.kata, note: kataCombinedNote, box: 'border-purple-200 bg-purple-50/30', title: 'text-purple-900', katas: perKataScores },
                 { key: 'kumite', label: 'Kumite', score: ku, adj: pAdj.kumite, note: pNotes.kumite, box: 'border-amber-200 bg-amber-50/30', title: 'text-amber-900' }
-              ].map(ph => (
-                <div key={ph.key} className={`rounded-xl border p-3 space-y-2 ${ph.box}`}>
+              ].map(ph => {
+                const isBelowMin = typeof ph.score === 'number' && ph.score < minPassingGrade;
+                return (
+                <div key={ph.key} className={`rounded-xl border p-3 space-y-2 ${isBelowMin ? 'border-rose-300 bg-rose-50/60' : ph.box}`}>
                   <div className="flex items-center justify-between">
-                    <span className={`font-black uppercase text-xs ${ph.title}`}>{ph.label}</span>
+                    <span className={`font-black uppercase text-xs ${isBelowMin ? 'text-rose-800' : ph.title}`}>{ph.label}</span>
                     <div className="flex items-center gap-1.5 font-mono">
-                      <span className="text-base font-black text-gray-900">
+                      <span className={`text-base font-black ${isBelowMin ? 'text-rose-600' : 'text-gray-900'}`}>
                         {ph.score !== null ? `${ph.score}%` : '—'}
                       </span>
+                      {isBelowMin && (
+                        <span className="text-[9px] font-sans font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                          Bajo mín. {minPassingGrade}%
+                        </span>
+                      )}
                       {Number(ph.adj) !== 0 && (
                         <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white border border-gray-300 text-gray-700">
                           {Number(ph.adj) > 0 ? `+${ph.adj}%` : `${ph.adj}%`}
@@ -738,11 +763,14 @@ function StudentMonitorDrawer({
                   </div>
                   {ph.key === 'kata' && Array.isArray(ph.katas) && ph.katas.length > 1 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {ph.katas.map((kt) => (
-                        <span key={kt.id || kt.index} className="px-2 py-0.5 rounded-md bg-white border border-purple-200 text-[10px] font-bold text-purple-900 font-mono">
+                      {ph.katas.map((kt) => {
+                        const ktBelow = typeof kt.score === 'number' && kt.score < minPassingGrade;
+                        return (
+                        <span key={kt.id || kt.index} className={`px-2 py-0.5 rounded-md bg-white border text-[10px] font-bold font-mono ${ktBelow ? 'border-rose-300 text-rose-700' : 'border-purple-200 text-purple-900'}`}>
                           K{kt.index + 1} ({kt.name}): <strong>{kt.score !== null ? `${kt.score}%` : '—'}</strong>
                         </span>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   <div className="bg-white rounded-lg border border-gray-200/80 p-2.5 text-[11px] text-gray-800 min-h-[60px]">
@@ -753,7 +781,8 @@ function StudentMonitorDrawer({
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Observaciones generales / finales y etiquetas por técnica */}
@@ -809,468 +838,483 @@ function StudentMonitorDrawer({
 
       {/* PESTAÑA PRINCIPAL: PROMEDIO COLEGIADO OFICIAL */}
       {activeDrawerTab === 'colegiado' && (
-      <>
-      {/* 2. Matriz Minimalista de Calificaciones por Fase (Cada Sensei por aparte + Colegiado) */}
-      <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-2xs">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="bg-gray-50/80 border-b border-gray-200 text-[10px] font-black uppercase text-gray-500">
-              <th className="py-2.5 px-3">Evaluador / Tribunal</th>
-              <th className="py-2.5 px-3 text-center">Kihon</th>
-              <th className="py-2.5 px-3 text-center">Kata</th>
-              <th className="py-2.5 px-3 text-center">Kumite</th>
-              <th className="py-2.5 px-3 text-center">Total Asignado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {evalItems.map(e => {
-              const k = getPhaseAvgFromEvalRecord(e.evalRecord, 'kihon');
-              const ka = getPhaseAvgFromEvalRecord(e.evalRecord, 'kata');
-              const ku = getPhaseAvgFromEvalRecord(e.evalRecord, 'kumite');
-              const totalPct = typeof e.evalRecord?.percentage === 'number' && e.evalRecord.percentage > 0
-                ? e.evalRecord.percentage
-                : (() => {
-                    const avgs = [k, ka, ku].filter(v => typeof v === 'number');
-                    return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
-                  })();
+        <>
+          {/* 2. Matriz Minimalista de Calificaciones por Fase (Cada Sensei por aparte + Colegiado) */}
+          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-2xs">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="bg-gray-50/80 border-b border-gray-200 text-[10px] font-black uppercase text-gray-500">
+                  <th className="py-2.5 px-3">Evaluador / Tribunal</th>
+                  <th className="py-2.5 px-3 text-center">Kihon</th>
+                  <th className="py-2.5 px-3 text-center">Kata</th>
+                  <th className="py-2.5 px-3 text-center">Kumite</th>
+                  <th className="py-2.5 px-3 text-center">Total Asignado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {evalItems.map(e => {
+                  const k = getPhaseAvgFromEvalRecord(e.evalRecord, 'kihon');
+                  const ka = getPhaseAvgFromEvalRecord(e.evalRecord, 'kata');
+                  const ku = getPhaseAvgFromEvalRecord(e.evalRecord, 'kumite');
+                  const totalPct = typeof e.evalRecord?.percentage === 'number' && e.evalRecord.percentage > 0
+                    ? e.evalRecord.percentage
+                    : (() => {
+                      const avgs = [k, ka, ku].filter(v => typeof v === 'number');
+                      return avgs.length > 0 ? Math.round(avgs.reduce((a, b) => a + b, 0) / avgs.length) : null;
+                    })();
 
-              return (
-                <tr key={e.key} className="hover:bg-gray-50/40">
-                  <td className="py-2 px-3 font-bold text-gray-800">
-                    🥋 {e.evaluator.name} <span className="text-[10px] text-gray-400 font-normal">({e.evaluator.role})</span>
+                  const kLow = typeof k === 'number' && k < minPassingGrade;
+                  const kaLow = typeof ka === 'number' && ka < minPassingGrade;
+                  const kuLow = typeof ku === 'number' && ku < minPassingGrade;
+                  const rowVerdict = evaluateTechnicalExamVerdict({
+                    kihonScore: k,
+                    kataScore: ka,
+                    kumiteScore: ku,
+                    finalScore: totalPct,
+                    targetRank: targetRankStr,
+                    minPassingScore: minPassingGrade
+                  });
+
+                  return (
+                    <tr key={e.key} className="hover:bg-gray-50/40">
+                      <td className="py-2 px-3 font-bold text-gray-800">
+                        🥋 {e.evaluator.name} <span className="text-[10px] text-gray-400 font-normal">({e.evaluator.role})</span>
+                      </td>
+                      <td className={`py-2 px-3 text-center font-mono ${kLow ? 'font-black text-rose-600 bg-rose-50/80' : 'font-bold text-blue-800'}`}>
+                        {k !== null ? `${k}%` : '—'}
+                      </td>
+                      <td className={`py-2 px-3 text-center font-mono ${kaLow ? 'font-black text-rose-600 bg-rose-50/80' : 'font-bold text-purple-800'}`}>
+                        {ka !== null ? `${ka}%` : '—'}
+                      </td>
+                      <td className={`py-2 px-3 text-center font-mono ${kuLow ? 'font-black text-rose-600 bg-rose-50/80' : 'font-bold text-amber-800'}`}>
+                        {ku !== null ? `${ku}%` : '—'}
+                      </td>
+                      <td className={`py-2 px-3 text-center font-mono font-black ${
+                        totalPct === null
+                          ? 'text-gray-400'
+                          : rowVerdict.status === 'reprobado'
+                            ? 'text-rose-600'
+                            : rowVerdict.status === 'aplazado'
+                              ? 'text-amber-700'
+                              : 'text-gray-900'
+                      }`}>
+                        {totalPct !== null ? `${totalPct}%` : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {/* Fila del Promedio Colegiado ISKF */}
+                <tr className="bg-indigo-50/60 font-bold border-t-2 border-indigo-200">
+                  <td className="py-2.5 px-3 text-[#2D2E83] font-black">
+                    🏛️ Promedio Colegiado Oficial
                   </td>
-                  <td className="py-2 px-3 text-center font-mono font-bold text-blue-800">
-                    {k !== null ? `${k}%` : '—'}
+
+                  {/* Kihon Colegiado con ajuste */}
+                  <td className="py-2.5 px-3 text-center font-mono">
+                    <div className="inline-flex items-center gap-1.5 justify-center">
+                      <span className={`font-black text-sm ${drawerVerdict.kihonFailed ? 'text-rose-600' : 'text-blue-950'}`}>
+                        {finalKihon !== null ? `${finalKihon}%` : '—'}
+                      </span>
+                      {baseKihon !== null && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustPhase('kihon', -1)}
+                            disabled={finalKihon === null || finalKihon <= 0}
+                            className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
+                            title="Disminuir 1%"
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustPhase('kihon', 1)}
+                            disabled={finalKihon === null || finalKihon >= 100}
+                            className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
+                            title="Aumentar 1%"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </td>
-                  <td className="py-2 px-3 text-center font-mono font-bold text-purple-800">
-                    {ka !== null ? `${ka}%` : '—'}
+
+                  {/* Kata Colegiado con ajuste */}
+                  <td className="py-2.5 px-3 text-center font-mono">
+                    <div className="inline-flex items-center gap-1.5 justify-center">
+                      <span className={`font-black text-sm ${drawerVerdict.kataFailed ? 'text-rose-600' : 'text-purple-950'}`}>
+                        {finalKata !== null ? `${finalKata}%` : '—'}
+                      </span>
+                      {baseKata !== null && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustPhase('kata', -1)}
+                            disabled={finalKata === null || finalKata <= 0}
+                            className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
+                            title="Disminuir 1%"
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustPhase('kata', 1)}
+                            disabled={finalKata === null || finalKata >= 100}
+                            className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
+                            title="Aumentar 1%"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </td>
-                  <td className="py-2 px-3 text-center font-mono font-bold text-amber-800">
-                    {ku !== null ? `${ku}%` : '—'}
+
+                  {/* Kumite Colegiado con ajuste */}
+                  <td className="py-2.5 px-3 text-center font-mono">
+                    <div className="inline-flex items-center gap-1.5 justify-center">
+                      <span className={`font-black text-sm ${drawerVerdict.kumiteFailed ? 'text-rose-600' : 'text-amber-950'}`}>
+                        {finalKumite !== null ? `${finalKumite}%` : '—'}
+                      </span>
+                      {baseKumite !== null && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustPhase('kumite', -1)}
+                            disabled={finalKumite === null || finalKumite <= 0}
+                            className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
+                            title="Disminuir 1%"
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustPhase('kumite', 1)}
+                            disabled={finalKumite === null || finalKumite >= 100}
+                            className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
+                            title="Aumentar 1%"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </td>
-                  <td className="py-2 px-3 text-center font-mono font-black text-gray-900">
-                    {totalPct !== null ? `${totalPct}%` : '—'}
+
+                  {/* Promedio General */}
+                  <td className="py-2.5 px-3 text-center font-mono">
+                    {calculatedFinalScore !== null ? (
+                      <span className={`px-2.5 py-1 rounded-lg text-xs font-black ${drawerVerdict.status === 'aprobado'
+                          ? 'bg-emerald-600 text-white'
+                          : drawerVerdict.status === 'aplazado'
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-rose-600 text-white'
+                        }`}>
+                        {calculatedFinalScore}% ({drawerVerdict.label})
+                      </span>
+                    ) : (
+                      <span className="text-gray-400 font-mono">—</span>
+                    )}
                   </td>
                 </tr>
-              );
-            })}
-
-            {/* Fila del Promedio Colegiado ISKF */}
-            <tr className="bg-indigo-50/60 font-bold border-t-2 border-indigo-200">
-              <td className="py-2.5 px-3 text-[#2D2E83] font-black">
-                🏛️ Promedio Colegiado Oficial
-              </td>
-
-              {/* Kihon Colegiado con ajuste */}
-              <td className="py-2.5 px-3 text-center font-mono">
-                <div className="inline-flex items-center gap-1.5 justify-center">
-                  <span className={`font-black text-sm ${drawerVerdict.kihonFailed ? 'text-rose-600' : 'text-blue-950'}`}>
-                    {finalKihon !== null ? `${finalKihon}%` : '—'}
-                  </span>
-                  {baseKihon !== null && (
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustPhase('kihon', -1)}
-                        disabled={finalKihon === null || finalKihon <= 0}
-                        className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
-                        title="Disminuir 1%"
-                      >
-                        -
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustPhase('kihon', 1)}
-                        disabled={finalKihon === null || finalKihon >= 100}
-                        className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
-                        title="Aumentar 1%"
-                      >
-                        +
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </td>
-
-              {/* Kata Colegiado con ajuste */}
-              <td className="py-2.5 px-3 text-center font-mono">
-                <div className="inline-flex items-center gap-1.5 justify-center">
-                  <span className={`font-black text-sm ${drawerVerdict.kataFailed ? 'text-rose-600' : 'text-purple-950'}`}>
-                    {finalKata !== null ? `${finalKata}%` : '—'}
-                  </span>
-                  {baseKata !== null && (
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustPhase('kata', -1)}
-                        disabled={finalKata === null || finalKata <= 0}
-                        className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
-                        title="Disminuir 1%"
-                      >
-                        -
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustPhase('kata', 1)}
-                        disabled={finalKata === null || finalKata >= 100}
-                        className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
-                        title="Aumentar 1%"
-                      >
-                        +
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </td>
-
-              {/* Kumite Colegiado con ajuste */}
-              <td className="py-2.5 px-3 text-center font-mono">
-                <div className="inline-flex items-center gap-1.5 justify-center">
-                  <span className={`font-black text-sm ${drawerVerdict.kumiteFailed ? 'text-rose-600' : 'text-amber-950'}`}>
-                    {finalKumite !== null ? `${finalKumite}%` : '—'}
-                  </span>
-                  {baseKumite !== null && (
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustPhase('kumite', -1)}
-                        disabled={finalKumite === null || finalKumite <= 0}
-                        className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
-                        title="Disminuir 1%"
-                      >
-                        -
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustPhase('kumite', 1)}
-                        disabled={finalKumite === null || finalKumite >= 100}
-                        className="w-5 h-5 rounded bg-white border border-gray-200 text-gray-600 hover:bg-gray-100 flex items-center justify-center cursor-pointer text-[10px]"
-                        title="Aumentar 1%"
-                      >
-                        +
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </td>
-
-              {/* Promedio General */}
-              <td className="py-2.5 px-3 text-center font-mono">
-                {calculatedFinalScore !== null ? (
-                  <span className={`px-2.5 py-1 rounded-lg text-xs font-black ${
-                    drawerVerdict.status === 'aprobado'
-                      ? 'bg-emerald-600 text-white'
-                      : drawerVerdict.status === 'aplazado'
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-rose-600 text-white'
-                  }`}>
-                    {calculatedFinalScore}% ({drawerVerdict.label})
-                  </span>
-                ) : (
-                  <span className="text-gray-400 font-mono">—</span>
-                )}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {netAdjustment !== 0 && (
-        <div className="flex items-center gap-2 p-2.5 bg-amber-50/80 border border-amber-200 rounded-xl text-xs">
-          <span className="font-bold text-amber-900 shrink-0">Motivo de Ajuste Marcial ({netAdjustment > 0 ? `+${netAdjustment}%` : `${netAdjustment}%`}):</span>
-          <input
-            type="text"
-            value={martialAdjustmentReason}
-            onChange={e => setMartialAdjustmentReason(e.target.value)}
-            placeholder="Criterio técnico de ajuste..."
-            className="flex-1 px-2 py-1 bg-white border border-amber-300 rounded text-gray-800 text-xs focus:outline-hidden focus:ring-1 focus:ring-amber-500"
-          />
-        </div>
-      )}
-
-      {/* 3. Observaciones y Puntos Correctivos por Fase (100% Técnicos) */}
-      <div className="space-y-3 bg-white p-3.5 rounded-xl border border-gray-200">
-        <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-gray-100">
-          <div className="flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-indigo-600" />
-            <h4 className="text-xs font-black uppercase text-gray-800">
-              Puntos Técnicos a Corregir por Fase
-            </h4>
+              </tbody>
+            </table>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={handleSynthesizeWithAI}
-              disabled={isSynthesizingAi || isSavingVerdict}
-              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              title="Generar y pulir viñetas 100% correctivas con Gemini IA a partir de notas reales y criterios por estrellas (<9★)"
-            >
-              {isSynthesizingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-600" />}
-              <span>{isSynthesizingAi ? 'Sintetizando...' : 'Sintetizar con IA'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveConsolidatedWithAdjustment}
-              disabled={isSavingVerdict || isSynthesizingAi}
-              className="px-3 py-1.5 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {isSavingVerdict ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              <span>Guardar Dictamen</span>
-            </button>
-          </div>
-        </div>
 
-        {saveFeedback && (
-          <div className={`p-2 rounded-lg text-xs font-bold ${
-            saveFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
-          }`}>
-            {saveFeedback.message}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {/* KIHON */}
-          <div className="rounded-lg border border-blue-200 bg-blue-50/20 p-3 space-y-2">
-            <div className="flex items-center justify-between font-black text-blue-900 uppercase text-[11px]">
-              <span>Kihon</span>
-              <span className="font-mono text-[10px]">{finalKihon !== null ? `${finalKihon}%` : '—'}</span>
+          {netAdjustment !== 0 && (
+            <div className="flex items-center gap-2 p-2.5 bg-amber-50/80 border border-amber-200 rounded-xl text-xs">
+              <span className="font-bold text-amber-900 shrink-0">Motivo de Ajuste Marcial ({netAdjustment > 0 ? `+${netAdjustment}%` : `${netAdjustment}%`}):</span>
+              <input
+                type="text"
+                value={martialAdjustmentReason}
+                onChange={e => setMartialAdjustmentReason(e.target.value)}
+                placeholder="Criterio técnico de ajuste..."
+                className="flex-1 px-2 py-1 bg-white border border-amber-300 rounded text-gray-800 text-xs focus:outline-hidden focus:ring-1 focus:ring-amber-500"
+              />
             </div>
-            <div className="space-y-1.5">
-              {currentKihonBullets.map((bItem, bIdx) => {
-                const text = extractBulletText(bItem);
-                const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
-                const isEditing = editingBullet?.phase === 'kihon' && editingBullet?.index === bIdx;
-                if (isEditing) {
-                  return (
-                    <div key={bIdx} className="p-1.5 bg-white border border-blue-300 rounded space-y-1">
+          )}
+
+          {/* 3. Observaciones y Puntos Correctivos por Fase (100% Técnicos) */}
+          <div className="space-y-3 bg-white p-3.5 rounded-xl border border-gray-200">
+            <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-gray-100">
+              <div className="flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                <h4 className="text-xs font-black uppercase text-gray-800">
+                  Puntos Técnicos a Corregir por Fase
+                </h4>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleSynthesizeWithAI}
+                  disabled={isSynthesizingAi || isSavingVerdict}
+                  className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Generar y pulir viñetas 100% correctivas con Gemini IA a partir de notas reales y criterios por estrellas (<9★)"
+                >
+                  {isSynthesizingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-600" />}
+                  <span>{isSynthesizingAi ? 'Sintetizando...' : 'Sintetizar con IA'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveConsolidatedWithAdjustment}
+                  disabled={isSavingVerdict || isSynthesizingAi}
+                  className="px-3 py-1.5 bg-[#2D2E83] hover:bg-[#232468] text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingVerdict ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>Guardar Dictamen</span>
+                </button>
+              </div>
+            </div>
+
+            {saveFeedback && (
+              <div className={`p-2 rounded-lg text-xs font-bold ${saveFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
+                }`}>
+                {saveFeedback.message}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* KIHON */}
+              <div className="rounded-lg border border-blue-200 bg-blue-50/20 p-3 space-y-2">
+                <div className="flex items-center justify-between font-black text-blue-900 uppercase text-[11px]">
+                  <span>Kihon</span>
+                  <span className="font-mono text-[10px]">{finalKihon !== null ? `${finalKihon}%` : '—'}</span>
+                </div>
+                <div className="space-y-1.5">
+                  {currentKihonBullets.map((bItem, bIdx) => {
+                    const text = extractBulletText(bItem);
+                    const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
+                    const isEditing = editingBullet?.phase === 'kihon' && editingBullet?.index === bIdx;
+                    if (isEditing) {
+                      return (
+                        <div key={bIdx} className="p-1.5 bg-white border border-blue-300 rounded space-y-1">
+                          <textarea
+                            rows={2}
+                            value={editingBullet.text}
+                            onChange={e => setEditingBullet(prev => ({ ...prev, text: e.target.value }))}
+                            className="w-full text-xs p-1 border rounded text-gray-900"
+                            autoFocus
+                          />
+                          <div className="flex justify-end gap-1">
+                            <button type="button" onClick={() => setEditingBullet(null)} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
+                            <button type="button" onClick={() => handleUpdateBullet('kihon', bIdx, editingBullet.text)} className="px-2 py-0.5 bg-blue-600 text-white rounded text-[10px] font-bold">Guardar</button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-blue-100">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="leading-snug block">• {text}</span>
+                          {meta?.sourceLabel && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${meta.sourceType === 'stars'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : meta.sourceType === 'ai'
+                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                }`}
+                            >
+                              <span>{meta.sourceIcon || '•'}</span>
+                              <span>{meta.sourceLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button type="button" onClick={() => setEditingBullet({ phase: 'kihon', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-blue-600"><Edit3 className="w-3 h-3" /></button>
+                          <button type="button" onClick={() => handleDeleteBullet('kihon', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {addingBulletPhase === 'kihon' ? (
+                    <div className="p-1.5 bg-white border border-blue-300 rounded space-y-1">
                       <textarea
                         rows={2}
-                        value={editingBullet.text}
-                        onChange={e => setEditingBullet(prev => ({ ...prev, text: e.target.value }))}
+                        value={newBulletText}
+                        onChange={e => setNewBulletText(e.target.value)}
+                        placeholder="Escriba la corrección para Kihon..."
                         className="w-full text-xs p-1 border rounded text-gray-900"
                         autoFocus
                       />
                       <div className="flex justify-end gap-1">
-                        <button type="button" onClick={() => setEditingBullet(null)} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
-                        <button type="button" onClick={() => handleUpdateBullet('kihon', bIdx, editingBullet.text)} className="px-2 py-0.5 bg-blue-600 text-white rounded text-[10px] font-bold">Guardar</button>
+                        <button type="button" onClick={() => { setAddingBulletPhase(null); setNewBulletText(''); }} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
+                        <button type="button" onClick={() => handleAddBullet('kihon', newBulletText)} className="px-2 py-0.5 bg-blue-600 text-white rounded text-[10px] font-bold">+ Agregar</button>
                       </div>
                     </div>
-                  );
-                }
-                return (
-                  <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-blue-100">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <span className="leading-snug block">• {text}</span>
-                      {meta?.sourceLabel && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                            meta.sourceType === 'stars'
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : meta.sourceType === 'ai'
-                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          <span>{meta.sourceIcon || '•'}</span>
-                          <span>{meta.sourceLabel}</span>
-                        </span>
+                  ) : (
+                    <div className="flex justify-between items-center pt-1 text-[10px]">
+                      <button type="button" onClick={() => { setAddingBulletPhase('kihon'); setNewBulletText(''); }} className="text-blue-700 font-bold hover:underline">+ Agregar punto</button>
+                      {phaseBullets.kihon && (
+                        <button type="button" onClick={() => handleResetPhaseBullets('kihon')} className="text-gray-400 hover:text-gray-600">Restablecer</button>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button type="button" onClick={() => setEditingBullet({ phase: 'kihon', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-blue-600"><Edit3 className="w-3 h-3" /></button>
-                      <button type="button" onClick={() => handleDeleteBullet('kihon', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
-                    </div>
-                  </div>
-                );
-              })}
-              {addingBulletPhase === 'kihon' ? (
-                <div className="p-1.5 bg-white border border-blue-300 rounded space-y-1">
-                  <textarea
-                    rows={2}
-                    value={newBulletText}
-                    onChange={e => setNewBulletText(e.target.value)}
-                    placeholder="Escriba la corrección para Kihon..."
-                    className="w-full text-xs p-1 border rounded text-gray-900"
-                    autoFocus
-                  />
-                  <div className="flex justify-end gap-1">
-                    <button type="button" onClick={() => { setAddingBulletPhase(null); setNewBulletText(''); }} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
-                    <button type="button" onClick={() => handleAddBullet('kihon', newBulletText)} className="px-2 py-0.5 bg-blue-600 text-white rounded text-[10px] font-bold">+ Agregar</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex justify-between items-center pt-1 text-[10px]">
-                  <button type="button" onClick={() => { setAddingBulletPhase('kihon'); setNewBulletText(''); }} className="text-blue-700 font-bold hover:underline">+ Agregar punto</button>
-                  {phaseBullets.kihon && (
-                    <button type="button" onClick={() => handleResetPhaseBullets('kihon')} className="text-gray-400 hover:text-gray-600">Restablecer</button>
                   )}
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
 
-          {/* KATA */}
-          <div className="rounded-lg border border-purple-200 bg-purple-50/20 p-3 space-y-2">
-            <div className="flex items-center justify-between font-black text-purple-900 uppercase text-[11px]">
-              <span>Kata</span>
-              <span className="font-mono text-[10px]">{finalKata !== null ? `${finalKata}%` : '—'}</span>
-            </div>
-            <div className="space-y-1.5">
-              {currentKataBullets.map((bItem, bIdx) => {
-                const text = extractBulletText(bItem);
-                const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
-                const isEditing = editingBullet?.phase === 'kata' && editingBullet?.index === bIdx;
-                if (isEditing) {
-                  return (
-                    <div key={bIdx} className="p-1.5 bg-white border border-purple-300 rounded space-y-1">
+              {/* KATA */}
+              <div className="rounded-lg border border-purple-200 bg-purple-50/20 p-3 space-y-2">
+                <div className="flex items-center justify-between font-black text-purple-900 uppercase text-[11px]">
+                  <span>Kata</span>
+                  <span className="font-mono text-[10px]">{finalKata !== null ? `${finalKata}%` : '—'}</span>
+                </div>
+                <div className="space-y-1.5">
+                  {currentKataBullets.map((bItem, bIdx) => {
+                    const text = extractBulletText(bItem);
+                    const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
+                    const isEditing = editingBullet?.phase === 'kata' && editingBullet?.index === bIdx;
+                    if (isEditing) {
+                      return (
+                        <div key={bIdx} className="p-1.5 bg-white border border-purple-300 rounded space-y-1">
+                          <textarea
+                            rows={2}
+                            value={editingBullet.text}
+                            onChange={e => setEditingBullet(prev => ({ ...prev, text: e.target.value }))}
+                            className="w-full text-xs p-1 border rounded text-gray-900"
+                            autoFocus
+                          />
+                          <div className="flex justify-end gap-1">
+                            <button type="button" onClick={() => setEditingBullet(null)} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
+                            <button type="button" onClick={() => handleUpdateBullet('kata', bIdx, editingBullet.text)} className="px-2 py-0.5 bg-purple-600 text-white rounded text-[10px] font-bold">Guardar</button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-purple-100">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="leading-snug block">• {text}</span>
+                          {meta?.sourceLabel && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${meta.sourceType === 'stars'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : meta.sourceType === 'ai'
+                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                }`}
+                            >
+                              <span>{meta.sourceIcon || '•'}</span>
+                              <span>{meta.sourceLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button type="button" onClick={() => setEditingBullet({ phase: 'kata', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-purple-600"><Edit3 className="w-3 h-3" /></button>
+                          <button type="button" onClick={() => handleDeleteBullet('kata', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {addingBulletPhase === 'kata' ? (
+                    <div className="p-1.5 bg-white border border-purple-300 rounded space-y-1">
                       <textarea
                         rows={2}
-                        value={editingBullet.text}
-                        onChange={e => setEditingBullet(prev => ({ ...prev, text: e.target.value }))}
+                        value={newBulletText}
+                        onChange={e => setNewBulletText(e.target.value)}
+                        placeholder="Escriba la corrección para Kata..."
                         className="w-full text-xs p-1 border rounded text-gray-900"
                         autoFocus
                       />
                       <div className="flex justify-end gap-1">
-                        <button type="button" onClick={() => setEditingBullet(null)} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
-                        <button type="button" onClick={() => handleUpdateBullet('kata', bIdx, editingBullet.text)} className="px-2 py-0.5 bg-purple-600 text-white rounded text-[10px] font-bold">Guardar</button>
+                        <button type="button" onClick={() => { setAddingBulletPhase(null); setNewBulletText(''); }} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
+                        <button type="button" onClick={() => handleAddBullet('kata', newBulletText)} className="px-2 py-0.5 bg-purple-600 text-white rounded text-[10px] font-bold">+ Agregar</button>
                       </div>
                     </div>
-                  );
-                }
-                return (
-                  <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-purple-100">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <span className="leading-snug block">• {text}</span>
-                      {meta?.sourceLabel && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                            meta.sourceType === 'stars'
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : meta.sourceType === 'ai'
-                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          <span>{meta.sourceIcon || '•'}</span>
-                          <span>{meta.sourceLabel}</span>
-                        </span>
+                  ) : (
+                    <div className="flex justify-between items-center pt-1 text-[10px]">
+                      <button type="button" onClick={() => { setAddingBulletPhase('kata'); setNewBulletText(''); }} className="text-purple-700 font-bold hover:underline">+ Agregar punto</button>
+                      {phaseBullets.kata && (
+                        <button type="button" onClick={() => handleResetPhaseBullets('kata')} className="text-gray-400 hover:text-gray-600">Restablecer</button>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button type="button" onClick={() => setEditingBullet({ phase: 'kata', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-purple-600"><Edit3 className="w-3 h-3" /></button>
-                      <button type="button" onClick={() => handleDeleteBullet('kata', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
-                    </div>
-                  </div>
-                );
-              })}
-              {addingBulletPhase === 'kata' ? (
-                <div className="p-1.5 bg-white border border-purple-300 rounded space-y-1">
-                  <textarea
-                    rows={2}
-                    value={newBulletText}
-                    onChange={e => setNewBulletText(e.target.value)}
-                    placeholder="Escriba la corrección para Kata..."
-                    className="w-full text-xs p-1 border rounded text-gray-900"
-                    autoFocus
-                  />
-                  <div className="flex justify-end gap-1">
-                    <button type="button" onClick={() => { setAddingBulletPhase(null); setNewBulletText(''); }} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
-                    <button type="button" onClick={() => handleAddBullet('kata', newBulletText)} className="px-2 py-0.5 bg-purple-600 text-white rounded text-[10px] font-bold">+ Agregar</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex justify-between items-center pt-1 text-[10px]">
-                  <button type="button" onClick={() => { setAddingBulletPhase('kata'); setNewBulletText(''); }} className="text-purple-700 font-bold hover:underline">+ Agregar punto</button>
-                  {phaseBullets.kata && (
-                    <button type="button" onClick={() => handleResetPhaseBullets('kata')} className="text-gray-400 hover:text-gray-600">Restablecer</button>
                   )}
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
 
-          {/* KUMITE */}
-          <div className="rounded-lg border border-amber-200 bg-amber-50/20 p-3 space-y-2">
-            <div className="flex items-center justify-between font-black text-amber-900 uppercase text-[11px]">
-              <span>Kumite</span>
-              <span className="font-mono text-[10px]">{finalKumite !== null ? `${finalKumite}%` : '—'}</span>
-            </div>
-            <div className="space-y-1.5">
-              {currentKumiteBullets.map((bItem, bIdx) => {
-                const text = extractBulletText(bItem);
-                const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
-                const isEditing = editingBullet?.phase === 'kumite' && editingBullet?.index === bIdx;
-                if (isEditing) {
-                  return (
-                    <div key={bIdx} className="p-1.5 bg-white border border-amber-300 rounded space-y-1">
+              {/* KUMITE */}
+              <div className="rounded-lg border border-amber-200 bg-amber-50/20 p-3 space-y-2">
+                <div className="flex items-center justify-between font-black text-amber-900 uppercase text-[11px]">
+                  <span>Kumite</span>
+                  <span className="font-mono text-[10px]">{finalKumite !== null ? `${finalKumite}%` : '—'}</span>
+                </div>
+                <div className="space-y-1.5">
+                  {currentKumiteBullets.map((bItem, bIdx) => {
+                    const text = extractBulletText(bItem);
+                    const meta = typeof bItem === 'object' && bItem !== null ? bItem : null;
+                    const isEditing = editingBullet?.phase === 'kumite' && editingBullet?.index === bIdx;
+                    if (isEditing) {
+                      return (
+                        <div key={bIdx} className="p-1.5 bg-white border border-amber-300 rounded space-y-1">
+                          <textarea
+                            rows={2}
+                            value={editingBullet.text}
+                            onChange={e => setEditingBullet(prev => ({ ...prev, text: e.target.value }))}
+                            className="w-full text-xs p-1 border rounded text-gray-900"
+                            autoFocus
+                          />
+                          <div className="flex justify-end gap-1">
+                            <button type="button" onClick={() => setEditingBullet(null)} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
+                            <button type="button" onClick={() => handleUpdateBullet('kumite', bIdx, editingBullet.text)} className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold">Guardar</button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-amber-100">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="leading-snug block">• {text}</span>
+                          {meta?.sourceLabel && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${meta.sourceType === 'stars'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : meta.sourceType === 'ai'
+                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                }`}
+                            >
+                              <span>{meta.sourceIcon || '•'}</span>
+                              <span>{meta.sourceLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button type="button" onClick={() => setEditingBullet({ phase: 'kumite', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-amber-600"><Edit3 className="w-3 h-3" /></button>
+                          <button type="button" onClick={() => handleDeleteBullet('kumite', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {addingBulletPhase === 'kumite' ? (
+                    <div className="p-1.5 bg-white border border-amber-300 rounded space-y-1">
                       <textarea
                         rows={2}
-                        value={editingBullet.text}
-                        onChange={e => setEditingBullet(prev => ({ ...prev, text: e.target.value }))}
+                        value={newBulletText}
+                        onChange={e => setNewBulletText(e.target.value)}
+                        placeholder="Escriba la corrección para Kumite..."
                         className="w-full text-xs p-1 border rounded text-gray-900"
                         autoFocus
                       />
                       <div className="flex justify-end gap-1">
-                        <button type="button" onClick={() => setEditingBullet(null)} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
-                        <button type="button" onClick={() => handleUpdateBullet('kumite', bIdx, editingBullet.text)} className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold">Guardar</button>
+                        <button type="button" onClick={() => { setAddingBulletPhase(null); setNewBulletText(''); }} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
+                        <button type="button" onClick={() => handleAddBullet('kumite', newBulletText)} className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold">+ Agregar</button>
                       </div>
                     </div>
-                  );
-                }
-                return (
-                  <div key={bIdx} className="flex items-start justify-between gap-1 text-[11px] text-gray-800 bg-white p-2 rounded border border-amber-100">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <span className="leading-snug block">• {text}</span>
-                      {meta?.sourceLabel && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                            meta.sourceType === 'stars'
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : meta.sourceType === 'ai'
-                              ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          <span>{meta.sourceIcon || '•'}</span>
-                          <span>{meta.sourceLabel}</span>
-                        </span>
+                  ) : (
+                    <div className="flex justify-between items-center pt-1 text-[10px]">
+                      <button type="button" onClick={() => { setAddingBulletPhase('kumite'); setNewBulletText(''); }} className="text-amber-700 font-bold hover:underline">+ Agregar punto</button>
+                      {phaseBullets.kumite && (
+                        <button type="button" onClick={() => handleResetPhaseBullets('kumite')} className="text-gray-400 hover:text-gray-600">Restablecer</button>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button type="button" onClick={() => setEditingBullet({ phase: 'kumite', index: bIdx, text })} className="p-0.5 text-gray-400 hover:text-amber-600"><Edit3 className="w-3 h-3" /></button>
-                      <button type="button" onClick={() => handleDeleteBullet('kumite', bIdx)} className="p-0.5 text-gray-400 hover:text-rose-600"><Trash2 className="w-3 h-3" /></button>
-                    </div>
-                  </div>
-                );
-              })}
-              {addingBulletPhase === 'kumite' ? (
-                <div className="p-1.5 bg-white border border-amber-300 rounded space-y-1">
-                  <textarea
-                    rows={2}
-                    value={newBulletText}
-                    onChange={e => setNewBulletText(e.target.value)}
-                    placeholder="Escriba la corrección para Kumite..."
-                    className="w-full text-xs p-1 border rounded text-gray-900"
-                    autoFocus
-                  />
-                  <div className="flex justify-end gap-1">
-                    <button type="button" onClick={() => { setAddingBulletPhase(null); setNewBulletText(''); }} className="px-1.5 py-0.5 text-[10px] text-gray-500">Cancelar</button>
-                    <button type="button" onClick={() => handleAddBullet('kumite', newBulletText)} className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold">+ Agregar</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex justify-between items-center pt-1 text-[10px]">
-                  <button type="button" onClick={() => { setAddingBulletPhase('kumite'); setNewBulletText(''); }} className="text-amber-700 font-bold hover:underline">+ Agregar punto</button>
-                  {phaseBullets.kumite && (
-                    <button type="button" onClick={() => handleResetPhaseBullets('kumite')} className="text-gray-400 hover:text-gray-600">Restablecer</button>
                   )}
                 </div>
-              )}
+              </div>
             </div>
           </div>
-        </div>
-      </div>
-      </>
+        </>
       )}
     </div>
   );
@@ -1341,8 +1385,8 @@ export default function TribunalProgressMonitor({
       const finalScore = cons?.finalGrade !== undefined && cons?.finalGrade !== null
         ? Number(cons.finalGrade)
         : (phaseScoresList.length > 0
-            ? Math.round(phaseScoresList.reduce((a, b) => a + b, 0) / phaseScoresList.length)
-            : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : null));
+          ? Math.round(phaseScoresList.reduce((a, b) => a + b, 0) / phaseScoresList.length)
+          : (totalVals.length ? Math.round(totalVals.reduce((a, b) => a + b, 0) / totalVals.length) : null));
 
       const allSyllabi = progressData?.syllabiSnapshots || progressData?.allSyllabi || call?.syllabusSnapshots || [];
       const studentSyllabus = findSyllabusForStudent(allSyllabi, st);
@@ -1409,13 +1453,13 @@ export default function TribunalProgressMonitor({
       const resolvedKihonNotes = (customKihon && customKihon.length > 0)
         ? customKihon.map(b => extractBulletText(b)).filter(Boolean).join('\n')
         : synthesizePhaseBulletsWithAI({
-            phase: 'kihon',
-            notesList: kihonRawList,
-            techniqueScores: kihonTechScores,
-            aspectScores: pdfKihonAspectScores,
-            phaseAverage: kScore,
-            targetRank
-          }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+          phase: 'kihon',
+          notesList: kihonRawList,
+          techniqueScores: kihonTechScores,
+          aspectScores: pdfKihonAspectScores,
+          phaseAverage: kScore,
+          targetRank
+        }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
 
       let resolvedKataNotes = '';
       let katasPayload = [];
@@ -1482,13 +1526,13 @@ export default function TribunalProgressMonitor({
       const resolvedKumiteNotes = (customKumite && customKumite.length > 0)
         ? customKumite.map(b => extractBulletText(b)).filter(Boolean).join('\n')
         : synthesizePhaseBulletsWithAI({
-            phase: 'kumite',
-            notesList: kumiteRawList,
-            techniqueScores: kumiteTechScores,
-            aspectScores: pdfKumiteAspectScores,
-            phaseAverage: kuScore,
-            targetRank
-          }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
+          phase: 'kumite',
+          notesList: kumiteRawList,
+          techniqueScores: kumiteTechScores,
+          aspectScores: pdfKumiteAspectScores,
+          phaseAverage: kuScore,
+          targetRank
+        }).map(b => extractBulletText(b)).filter(Boolean).join('\n');
 
       const positiveText = (st?.positiveAspects || '').trim();
       const adj = Number(cons?.martialAdjustment) || 0;
@@ -2045,17 +2089,15 @@ export default function TribunalProgressMonitor({
             )}
 
             {/* Banner Global de Estado del Tribunal + Botón Oficial de Cálculo y Grabado */}
-            <div className={`rounded-xl border p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
-              allEvsSynced
+            <div className={`rounded-xl border p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${allEvsSynced
                 ? 'bg-emerald-50/90 border-emerald-300'
                 : 'bg-amber-50/70 border-amber-200'
-            }`}>
+              }`}>
               <div className="flex items-start gap-2.5">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                  allEvsSynced
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${allEvsSynced
                     ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
                     : 'bg-amber-100 border-amber-300 text-amber-700'
-                }`}>
+                  }`}>
                   {allEvsSynced ? <CheckCircle2 className="w-5 h-5" /> : <Database className="w-5 h-5" />}
                 </div>
                 <div>
@@ -2065,11 +2107,10 @@ export default function TribunalProgressMonitor({
                         ? 'Tribunal 100% Sincronizado en Base de Datos'
                         : `Sincronización en Progreso (${syncedEvsCount} de ${totalEvs} Senseis al 100% en BD)`}
                     </h4>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono border ${
-                      allPersisted
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono border ${allPersisted
                         ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                         : 'bg-white text-gray-700 border-gray-300'
-                    }`}>
+                      }`}>
                       {savedConsCount}/{totalAsp} promedios grabados en BD
                     </span>
                   </div>
@@ -2086,11 +2127,10 @@ export default function TribunalProgressMonitor({
                   type="button"
                   onClick={() => handleBatchConsolidateAverages({ allowPartial: false })}
                   disabled={isBatchSavingAverages}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 ${
-                    allEvsSynced
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 ${allEvsSynced
                       ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                       : 'bg-[#2D2E83] hover:bg-[#222368] text-white'
-                  }`}
+                    }`}
                 >
                   {isBatchSavingAverages ? (
                     <>
@@ -2113,13 +2153,12 @@ export default function TribunalProgressMonitor({
 
             {/* Confirmación irrefutable del grabado oficial en MongoDB */}
             {batchSaveFeedback && (
-              <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-start justify-between gap-2 ${
-                batchSaveFeedback.type === 'success'
+              <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-start justify-between gap-2 ${batchSaveFeedback.type === 'success'
                   ? 'bg-emerald-600 text-white border-emerald-500 shadow-md'
                   : batchSaveFeedback.type === 'warning'
-                  ? 'bg-amber-50 text-amber-950 border-amber-300'
-                  : 'bg-rose-50 text-rose-900 border-rose-300'
-              }`}>
+                    ? 'bg-amber-50 text-amber-950 border-amber-300'
+                    : 'bg-rose-50 text-rose-900 border-rose-300'
+                }`}>
                 <div className="flex items-start gap-2">
                   {batchSaveFeedback.type === 'success' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0 mt-0.5" />
@@ -2159,13 +2198,12 @@ export default function TribunalProgressMonitor({
                 return (
                   <div
                     key={item.evaluator?.email || idx}
-                    className={`rounded-xl border p-3 space-y-2 transition-all ${
-                      isDone
+                    className={`rounded-xl border p-3 space-y-2 transition-all ${isDone
                         ? 'bg-emerald-50/70 border-emerald-300'
                         : hasStarted
-                        ? 'bg-blue-50/40 border-blue-200'
-                        : 'bg-gray-50 border-gray-200'
-                    }`}
+                          ? 'bg-blue-50/40 border-blue-200'
+                          : 'bg-gray-50 border-gray-200'
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -2176,22 +2214,20 @@ export default function TribunalProgressMonitor({
                           {item.evaluator?.role || 'Sinodal'}
                         </div>
                       </div>
-                      <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase shrink-0 border ${
-                        isDone
+                      <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase shrink-0 border ${isDone
                           ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                           : hasStarted
-                          ? 'bg-blue-100 text-blue-800 border-blue-200'
-                          : 'bg-gray-100 text-gray-500 border-gray-200'
-                      }`}>
+                            ? 'bg-blue-100 text-blue-800 border-blue-200'
+                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        }`}>
                         {isDone ? '✓ 100% BD' : hasStarted ? `${pct}% BD` : 'Esperando'}
                       </span>
                     </div>
 
                     <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          isDone ? 'bg-emerald-500' : 'bg-[#2D2E83]'
-                        }`}
+                        className={`h-full rounded-full transition-all duration-300 ${isDone ? 'bg-emerald-500' : 'bg-[#2D2E83]'
+                          }`}
                         style={{ width: `${Math.max(hasStarted ? 8 : 0, pct)}%` }}
                       />
                     </div>
@@ -2238,11 +2274,10 @@ export default function TribunalProgressMonitor({
               <button
                 type="button"
                 onClick={() => setSelectedBloqueIndex('all')}
-                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  selectedBloqueIndex === 'all'
+                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedBloqueIndex === 'all'
                     ? 'bg-[#2D2E83] text-white shadow-2xs'
                     : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
+                  }`}
               >
                 Todos ({schedules.length})
               </button>
@@ -2251,11 +2286,10 @@ export default function TribunalProgressMonitor({
                   key={sch.id || sIdx}
                   type="button"
                   onClick={() => setSelectedBloqueIndex(sIdx)}
-                  className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    selectedBloqueIndex === sIdx
+                  className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${selectedBloqueIndex === sIdx
                       ? 'bg-[#2D2E83] text-white shadow-2xs'
                       : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
+                    }`}
                 >
                   {sch.blockName || `Bloque ${sIdx + 1}`} ({sch.studentIds?.length || 0})
                 </button>
@@ -2405,14 +2439,14 @@ export default function TribunalProgressMonitor({
                             const colegiadoAvg = activePhaseAvgs.length > 0
                               ? Math.round(activePhaseAvgs.reduce((a, b) => a + b, 0) / activePhaseAvgs.length)
                               : (() => {
-                                  const grades = evaluatorsProgress
-                                    .map(item => {
-                                      const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
-                                      return rec?.percentage;
-                                    })
-                                    .filter(p => typeof p === 'number' && p > 0);
-                                  return grades.length > 0 ? Math.round(grades.reduce((a, b) => a + b, 0) / grades.length) : null;
-                                })();
+                                const grades = evaluatorsProgress
+                                  .map(item => {
+                                    const rec = item.evaluationsByStudent?.[cleanSId] || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+                                    return rec?.percentage;
+                                  })
+                                  .filter(p => typeof p === 'number' && p > 0);
+                                return grades.length > 0 ? Math.round(grades.reduce((a, b) => a + b, 0) / grades.length) : null;
+                              })();
 
                             const stMinScore = getMinPassingScore(st?.targetRank || st?.currentRank, gradeConfig);
                             const finalVal = cons?.finalGrade || colegiadoAvg;
@@ -2432,9 +2466,8 @@ export default function TribunalProgressMonitor({
                               <React.Fragment key={cleanSId}>
                                 <tr
                                   onClick={() => setExpandedStudentId(prev => prev === cleanSId ? null : cleanSId)}
-                                  className={`transition-colors cursor-pointer ${
-                                    isExpanded ? 'bg-indigo-50/60 border-b border-indigo-200' : 'hover:bg-gray-50/80'
-                                  }`}
+                                  className={`transition-colors cursor-pointer ${isExpanded ? 'bg-indigo-50/60 border-b border-indigo-200' : 'hover:bg-gray-50/80'
+                                    }`}
                                 >
                                   {/* Nombre y toggle */}
                                   <td className="py-2.5 px-3 font-bold text-gray-900">
@@ -2478,29 +2511,41 @@ export default function TribunalProgressMonitor({
                                     const senseiTotal = typeof evRecord?.percentage === 'number' && evRecord.percentage > 0
                                       ? evRecord.percentage
                                       : (() => {
-                                          const phases = [kScore, kaScore, kuScore].filter(v => typeof v === 'number');
-                                          return phases.length > 0 ? Math.round(phases.reduce((a, b) => a + b, 0) / phases.length) : null;
-                                        })();
+                                        const phases = [kScore, kaScore, kuScore].filter(v => typeof v === 'number');
+                                        return phases.length > 0 ? Math.round(phases.reduce((a, b) => a + b, 0) / phases.length) : null;
+                                      })();
+
+                                    const senseiVerdictRow = evaluateTechnicalExamVerdict({
+                                      kihonScore: kScore,
+                                      kataScore: kaScore,
+                                      kumiteScore: kuScore,
+                                      finalScore: senseiTotal,
+                                      targetRank: st?.targetRank || st?.currentRank,
+                                      minPassingScore: stMinScore
+                                    });
 
                                     return (
                                       <td key={evIdx} className="py-2.5 px-3 text-center">
                                         {isRated && senseiTotal !== null ? (
                                           <div className="inline-flex flex-col items-center gap-0.5">
-                                            <span className={`px-2 py-0.5 rounded-md text-xs font-mono font-black ${
-                                              senseiTotal >= stMinScore ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
-                                            }`}>
+                                            <span className={`px-2 py-0.5 rounded-md text-xs font-mono font-black border ${senseiVerdictRow.status === 'aprobado'
+                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                : senseiVerdictRow.status === 'aplazado'
+                                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                  : 'bg-rose-50 text-rose-800 border-rose-300'
+                                              }`}>
                                               {senseiTotal}%
                                             </span>
                                             <div className="flex items-center gap-1 text-[9px] font-mono text-gray-500">
-                                              <span title="Kihon" className={kScore !== null ? 'font-bold text-blue-700' : 'text-gray-300'}>
+                                              <span title={senseiVerdictRow.kihonFailed ? `Kihon bajo mínima (${stMinScore}%)` : 'Kihon'} className={kScore !== null ? (senseiVerdictRow.kihonFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-blue-700') : 'text-gray-300'}>
                                                 K:{kScore !== null ? `${kScore}%` : '—'}
                                               </span>
                                               <span className="text-gray-300">•</span>
-                                              <span title="Kata" className={kaScore !== null ? 'font-bold text-purple-700' : 'text-gray-300'}>
+                                              <span title={senseiVerdictRow.kataFailed ? `Kata bajo mínima (${stMinScore}%)` : 'Kata'} className={kaScore !== null ? (senseiVerdictRow.kataFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-purple-700') : 'text-gray-300'}>
                                                 Ka:{kaScore !== null ? `${kaScore}%` : '—'}
                                               </span>
                                               <span className="text-gray-300">•</span>
-                                              <span title="Kumite" className={kuScore !== null ? 'font-bold text-amber-700' : 'text-gray-300'}>
+                                              <span title={senseiVerdictRow.kumiteFailed ? `Kumite bajo mínima (${stMinScore}%)` : 'Kumite'} className={kuScore !== null ? (senseiVerdictRow.kumiteFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-amber-700') : 'text-gray-300'}>
                                                 Ku:{kuScore !== null ? `${kuScore}%` : '—'}
                                               </span>
                                             </div>
@@ -2533,45 +2578,42 @@ export default function TribunalProgressMonitor({
 
                                       return (
                                         <div className="inline-flex flex-col items-center gap-0.5">
-                                          <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${
-                                            stVerdict.status === 'aprobado'
+                                          <span className={`px-2.5 py-0.5 rounded-md text-xs font-black border ${stVerdict.status === 'aprobado'
                                               ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
                                               : stVerdict.status === 'aplazado'
-                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                              : 'bg-rose-100 text-rose-900 border-rose-300'
-                                          }`}>
+                                                ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                                : 'bg-rose-100 text-rose-900 border-rose-300'
+                                            }`}>
                                             {finalVal}% {stVerdict.status === 'aprobado' ? '✓' : stVerdict.status === 'aplazado' ? 'Aplazado' : '✗'}
                                           </span>
                                           <div className="flex items-center gap-1 text-[9px] font-mono text-gray-500">
-                                            <span title="Kihon Colegiado" className={stPhaseKihon !== null ? (stVerdict.kihonFailed ? 'font-black text-rose-600' : 'font-bold text-blue-700') : 'text-gray-300'}>
+                                            <span title={stVerdict.kihonFailed ? `Kihon Colegiado bajo mínima (${stMinScore}%)` : 'Kihon Colegiado'} className={stPhaseKihon !== null ? (stVerdict.kihonFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-blue-700') : 'text-gray-300'}>
                                               K:{stPhaseKihon !== null ? `${stPhaseKihon}%` : '—'}
                                             </span>
                                             <span className="text-gray-300">•</span>
-                                            <span title="Kata Colegiado" className={stPhaseKata !== null ? (stVerdict.kataFailed ? 'font-black text-rose-600' : 'font-bold text-purple-700') : 'text-gray-300'}>
+                                            <span title={stVerdict.kataFailed ? `Kata Colegiado bajo mínima (${stMinScore}%)` : 'Kata Colegiado'} className={stPhaseKata !== null ? (stVerdict.kataFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-purple-700') : 'text-gray-300'}>
                                               Ka:{stPhaseKata !== null ? `${stPhaseKata}%` : '—'}
                                             </span>
                                             <span className="text-gray-300">•</span>
-                                            <span title="Kumite Colegiado" className={stPhaseKumite !== null ? (stVerdict.kumiteFailed ? 'font-black text-rose-600' : 'font-bold text-amber-700') : 'text-gray-300'}>
+                                            <span title={stVerdict.kumiteFailed ? `Kumite Colegiado bajo mínima (${stMinScore}%)` : 'Kumite Colegiado'} className={stPhaseKumite !== null ? (stVerdict.kumiteFailed ? 'font-black text-rose-700 bg-rose-100 border border-rose-300 px-1 rounded' : 'font-bold text-amber-700') : 'text-gray-300'}>
                                               Ku:{stPhaseKumite !== null ? `${stPhaseKumite}%` : '—'}
                                             </span>
                                           </div>
                                           <div className="flex items-center gap-1 flex-wrap justify-center mt-0.5">
                                             <span
-                                              className={`text-[8.5px] font-sans font-bold px-1.5 py-0.2 rounded border ${
-                                                isAllSenseisForStudent
+                                              className={`text-[8.5px] font-sans font-bold px-1.5 py-0.2 rounded border ${isAllSenseisForStudent
                                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                                   : 'bg-amber-50 text-amber-800 border-amber-200'
-                                              }`}
+                                                }`}
                                               title={`${ratedEvsForRow} de ${totalEvsForRow} Senseis con nota en MongoDB`}
                                             >
                                               {isAllSenseisForStudent ? `${ratedEvsForRow}/${totalEvsForRow} Senseis ✓` : `Parcial ${ratedEvsForRow}/${totalEvsForRow}`}
                                             </span>
                                             <span
-                                              className={`text-[8.5px] font-sans font-black px-1.5 py-0.2 rounded border ${
-                                                isPersistedInDb
+                                              className={`text-[8.5px] font-sans font-black px-1.5 py-0.2 rounded border ${isPersistedInDb
                                                   ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                                                   : 'bg-gray-100 text-gray-500 border-gray-200'
-                                              }`}
+                                                }`}
                                               title={isPersistedInDb ? 'Promedio oficial grabado en MongoDB (TechnicalExamConsolidation)' : 'Aún no grabado como dictamen oficial en MongoDB'}
                                             >
                                               {isPersistedInDb ? '✓ Grabado BD' : 'Sin grabar'}
