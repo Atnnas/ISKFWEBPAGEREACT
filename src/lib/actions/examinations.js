@@ -2288,6 +2288,8 @@ export async function submitStudentExam(data) {
     const processedAnswers = (answers || []).map(ans => {
       const q = questionsMap[ans.questionId];
       if (!q) return ans;
+      // No duplicar imágenes base64 pesadas en cada entrega (se resuelven desde WrittenExam al abrir el detalle)
+      const lightweightImageUrl = (q.imageUrl && !String(q.imageUrl).startsWith('data:')) ? q.imageUrl : '';
 
       // 1. Selección Única: Autocalificado según los puntos configurados
       if (q.type === 'single_choice') {
@@ -2299,7 +2301,7 @@ export async function submitStudentExam(data) {
           questionId: ans.questionId,
           questionType: q.type,
           questionText: q.text,
-          imageUrl: q.imageUrl || '',
+          imageUrl: lightweightImageUrl,
           options: q.options || [],
           correctOptionIndex: q.correctOptionIndex,
           selectedOptionIndex: ans.selectedOptionIndex,
@@ -2328,7 +2330,7 @@ export async function submitStudentExam(data) {
           questionId: ans.questionId,
           questionType: q.type,
           questionText: q.text,
-          imageUrl: q.imageUrl || '',
+          imageUrl: lightweightImageUrl,
           leftTerms: q.leftTerms || [],
           topTerms: q.topTerms || [],
           correctMatches: q.correctMatches || [],
@@ -2347,7 +2349,7 @@ export async function submitStudentExam(data) {
         questionId: ans.questionId,
         questionType: q.type,
         questionText: q.text,
-        imageUrl: q.imageUrl || '',
+        imageUrl: lightweightImageUrl,
         writtenAnswer: ans.writtenAnswer || '',
         isCorrect: null,
         isGraded: false,
@@ -2431,6 +2433,242 @@ export async function submitStudentExam(data) {
   } catch (err) {
     console.error("Error submitting student exam:", err);
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Versión ligera y ultrarrápida para la Bandeja de Entregas / Resultados:
+ * Omite el arreglo pesado `answers` (que puede contener imágenes base64 de cientos de KB por alumno)
+ * y aprovecha el índice { sessionId: 1, submittedAt: -1 } para responder en <500ms.
+ */
+export async function getExamSubmissionsSummary(sessionId) {
+  try {
+    await dbConnect();
+    const rawSessionId = String(sessionId || '').trim();
+    if (!rawSessionId) return [];
+
+    const query = /^[0-9a-fA-F]{24}$/.test(rawSessionId)
+      ? { sessionId: new mongoose.Types.ObjectId(rawSessionId) }
+      : { sessionId: rawSessionId };
+
+    let submissions = await ExamSubmission.find(query)
+      .select('-answers')
+      .sort({ submittedAt: -1 })
+      .lean();
+
+    // Fallback por si algún documento histórico guardó sessionId como string en lugar de ObjectId
+    if (submissions.length === 0 && /^[0-9a-fA-F]{24}$/.test(rawSessionId)) {
+      submissions = await ExamSubmission.find({ sessionId: rawSessionId })
+        .select('-answers')
+        .sort({ submittedAt: -1 })
+        .lean();
+    }
+
+    if (!submissions || submissions.length === 0) return [];
+
+    const writtenExamIds = [...new Set(
+      submissions
+        .map(s => (s.writtenExamId ? String(s.writtenExamId) : ''))
+        .filter(id => /^[0-9a-fA-F]{24}$/.test(id))
+    )];
+    const writtenExams = writtenExamIds.length > 0
+      ? await WrittenExam.find({ _id: { $in: writtenExamIds } })
+          .select('passingPercentage weightPercentage')
+          .lean()
+      : [];
+    const examsMap = {};
+    writtenExams.forEach(we => {
+      examsMap[String(we._id)] = we;
+    });
+
+    const toIsoSafe = (val) => {
+      if (!val) return null;
+      if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString();
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? null : d.toISOString();
+    };
+
+    return submissions.map(s => {
+      const baseExam = s.writtenExamId ? examsMap[String(s.writtenExamId)] : null;
+      const effectiveMaxPossible = Number(s.maxPossibleScore) || 100;
+      const minPassing = Number(baseExam?.passingPercentage) > 0
+        ? Number(baseExam.passingPercentage)
+        : (Number(s.passingPercentage) || 70);
+      const weight = Number(baseExam?.weightPercentage) > 0
+        ? Number(baseExam.weightPercentage)
+        : (Number(s.weightPercentage) || 15);
+      const totalScoreVal = Number(s.totalScore) || 0;
+      const effectivePercentage = effectiveMaxPossible > 0
+        ? Math.min(100, Math.max(0, Math.round((totalScoreVal / effectiveMaxPossible) * 100)))
+        : (Number(s.percentage) || 0);
+      const weightedScore = Math.round((effectivePercentage / 100) * weight * 100) / 100;
+
+      return {
+        id: String(s._id),
+        _id: String(s._id),
+        sessionId: s.sessionId ? String(s.sessionId) : rawSessionId,
+        sessionTitle: String(s.sessionTitle || ''),
+        writtenExamId: s.writtenExamId ? String(s.writtenExamId) : '',
+        studentName: String(s.studentName || 'Aspirante'),
+        studentDojo: String(s.studentDojo || ''),
+        studentRank: String(s.studentRank || ''),
+        answersLoaded: false,
+        answers: [],
+        autoScore: Number(s.autoScore) || 0,
+        manualScore: Number(s.manualScore) || 0,
+        totalScore: totalScoreVal,
+        maxPossibleScore: effectiveMaxPossible,
+        percentage: effectivePercentage,
+        passingPercentage: minPassing,
+        weightPercentage: weight,
+        weightedScore,
+        timeSpentSeconds: Number(s.timeSpentSeconds) || 0,
+        isAutoSubmitted: Boolean(s.isAutoSubmitted),
+        securityViolationsCount: Number(s.securityViolationsCount) || 0,
+        closedBySecurity: Boolean(s.closedBySecurity),
+        securityReport: String(s.securityReport || ''),
+        status: String(s.status || 'submitted'),
+        passed: s.passed ?? null,
+        senseiFeedback: String(s.senseiFeedback || ''),
+        gradedBy: String(s.gradedBy || ''),
+        submittedAt: toIsoSafe(s.submittedAt),
+        gradedAt: toIsoSafe(s.gradedAt)
+      };
+    });
+  } catch (err) {
+    console.error("Error fetching exam submissions summary:", err);
+    throw err;
+  }
+}
+
+/**
+ * Obtiene el detalle completo (con todas las respuestas e imágenes) de UNA sola entrega por _id.
+ * Búsqueda O(1) por clave primaria para abrir el calificador instantáneamente.
+ */
+export async function getExamSubmissionById(submissionId) {
+  try {
+    await dbConnect();
+    const rawId = String(submissionId || '').trim();
+    if (!/^[0-9a-fA-F]{24}$/.test(rawId)) return null;
+
+    const s = await ExamSubmission.findById(rawId).lean();
+    if (!s) return null;
+
+    const baseExam = s.writtenExamId && /^[0-9a-fA-F]{24}$/.test(String(s.writtenExamId))
+      ? await WrittenExam.findById(s.writtenExamId).lean()
+      : null;
+
+    const baseQuestionsMap = {};
+    (baseExam?.questions || []).forEach(q => {
+      if (q?.id) baseQuestionsMap[String(q.id)] = q;
+    });
+
+    const toIsoSafe = (val) => {
+      if (!val) return null;
+      if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString();
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? null : d.toISOString();
+    };
+
+    const sanitizeMatches = (arr) =>
+      Array.isArray(arr)
+        ? arr
+            .filter(m => m && typeof m === 'object')
+            .map(m => ({
+              leftIndex: Number(m.leftIndex),
+              rightIndex: Number(m.rightIndex)
+            }))
+        : [];
+
+    let calculatedMaxPossible = 0;
+    const enrichedAnswers = (s.answers || []).map((ans, ansIdx) => {
+      const qId = String(ans?.questionId || `q-${ansIdx}`);
+      const baseQ = baseQuestionsMap[qId];
+      const qPoints = baseQ
+        ? (baseQ.type === 'matching'
+            ? ((baseQ.leftTerms && baseQ.leftTerms.length > 0) ? baseQ.leftTerms.length : 1)
+            : (Number(baseQ.points) > 0 ? Number(baseQ.points) : 1))
+        : (Number(ans?.maxPoints) > 0 ? Number(ans.maxPoints) : 1);
+      calculatedMaxPossible += qPoints;
+
+      const rawOptions = (Array.isArray(ans?.options) && ans.options.length > 0) ? ans.options : (baseQ?.options || []);
+      const rawLeft = (Array.isArray(ans?.leftTerms) && ans.leftTerms.length > 0) ? ans.leftTerms : (baseQ?.leftTerms || []);
+      const rawTop = (Array.isArray(ans?.topTerms) && ans.topTerms.length > 0) ? ans.topTerms : (baseQ?.topTerms || []);
+      const rawCorrectMatches = (Array.isArray(ans?.correctMatches) && ans.correctMatches.length > 0)
+        ? ans.correctMatches
+        : (baseQ?.correctMatches || []);
+
+      return {
+        questionId: qId,
+        questionType: String(ans?.questionType || baseQ?.type || 'short_answer'),
+        questionText: String(ans?.questionText || baseQ?.text || ''),
+        imageUrl: String(ans?.imageUrl || baseQ?.imageUrl || ''),
+        options: rawOptions.map(o => String(o ?? '')),
+        correctOptionIndex: ans?.correctOptionIndex ?? baseQ?.correctOptionIndex ?? null,
+        selectedOptionIndex: ans?.selectedOptionIndex ?? null,
+        writtenAnswer: String(ans?.writtenAnswer || ''),
+        leftTerms: rawLeft.map(t => String(t ?? '')),
+        topTerms: rawTop.map(t => String(t ?? '')),
+        correctMatches: sanitizeMatches(rawCorrectMatches),
+        matchingMatches: sanitizeMatches(ans?.matchingMatches),
+        isCorrect: ans?.isCorrect ?? null,
+        isGraded: Boolean(
+          ans?.isGraded ||
+          (typeof ans?.earnedPoints === 'number' && (ans.earnedPoints > 0 || ans.isCorrect !== null || Boolean(ans.senseiComments)))
+        ),
+        earnedPoints: typeof ans?.earnedPoints === 'number' ? ans.earnedPoints : 0,
+        maxPoints: qPoints,
+        senseiComments: String(ans?.senseiComments || '')
+      };
+    });
+
+    const effectiveMaxPossible = calculatedMaxPossible > 0 ? calculatedMaxPossible : (Number(s.maxPossibleScore) || s.answers?.length || 100);
+    const minPassing = Number(baseExam?.passingPercentage) > 0
+      ? Number(baseExam.passingPercentage)
+      : (Number(s.passingPercentage) || 70);
+    const weight = Number(baseExam?.weightPercentage) > 0
+      ? Number(baseExam.weightPercentage)
+      : (Number(s.weightPercentage) || 15);
+    const totalScoreVal = Number(s.totalScore) || 0;
+    const effectivePercentage = effectiveMaxPossible > 0
+      ? Math.min(100, Math.max(0, Math.round((totalScoreVal / effectiveMaxPossible) * 100)))
+      : (Number(s.percentage) || 0);
+    const weightedScore = Math.round((effectivePercentage / 100) * weight * 100) / 100;
+
+    return {
+      id: String(s._id),
+      _id: String(s._id),
+      sessionId: s.sessionId ? String(s.sessionId) : '',
+      sessionTitle: String(s.sessionTitle || ''),
+      writtenExamId: s.writtenExamId ? String(s.writtenExamId) : '',
+      studentName: String(s.studentName || 'Aspirante'),
+      studentDojo: String(s.studentDojo || ''),
+      studentRank: String(s.studentRank || ''),
+      answersLoaded: true,
+      answers: enrichedAnswers,
+      autoScore: Number(s.autoScore) || 0,
+      manualScore: Number(s.manualScore) || 0,
+      totalScore: totalScoreVal,
+      maxPossibleScore: effectiveMaxPossible,
+      percentage: effectivePercentage,
+      passingPercentage: minPassing,
+      weightPercentage: weight,
+      weightedScore,
+      timeSpentSeconds: Number(s.timeSpentSeconds) || 0,
+      isAutoSubmitted: Boolean(s.isAutoSubmitted),
+      securityViolationsCount: Number(s.securityViolationsCount) || 0,
+      closedBySecurity: Boolean(s.closedBySecurity),
+      securityReport: String(s.securityReport || ''),
+      status: String(s.status || 'submitted'),
+      passed: s.passed ?? null,
+      senseiFeedback: String(s.senseiFeedback || ''),
+      gradedBy: String(s.gradedBy || ''),
+      submittedAt: toIsoSafe(s.submittedAt),
+      gradedAt: toIsoSafe(s.gradedAt)
+    };
+  } catch (err) {
+    console.error("Error fetching single exam submission:", err);
+    throw err;
   }
 }
 

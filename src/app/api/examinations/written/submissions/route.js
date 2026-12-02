@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { auth } from '../../../../../auth';
-import { getExamSubmissions } from '../../../../../lib/actions/examinations';
+import { getExamSubmissionsSummary } from '../../../../../lib/actions/examinations';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -28,7 +28,7 @@ export async function GET(request) {
       );
     }
 
-    const submissions = await getExamSubmissions(sessionId);
+    const submissions = await getExamSubmissionsSummary(sessionId);
 
     return NextResponse.json(
       {

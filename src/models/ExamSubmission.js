@@ -186,6 +186,9 @@ const ExamSubmissionSchema = new mongoose.Schema({
   collection: 'ExamSubmissions'
 });
 
+ExamSubmissionSchema.index({ sessionId: 1, submittedAt: -1 });
+ExamSubmissionSchema.index({ sessionId: 1, status: 1 });
+
 const ExamSubmission = mongoose.models.ExamSubmission || mongoose.model('ExamSubmission', ExamSubmissionSchema);
 
 export default ExamSubmission;

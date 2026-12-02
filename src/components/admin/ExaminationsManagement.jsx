@@ -64,6 +64,8 @@ import {
   getSessionsSnapshotFromDexie,
   saveSubmissionsSnapshotToDexie,
   getSubmissionsSnapshotFromDexie,
+  saveSubmissionDetailToDexie,
+  getSubmissionDetailFromDexie,
   enqueueWrittenGradeUpdate,
   getGradingDraftFromDexie,
   getWrittenOutboxSummary,
@@ -112,11 +114,14 @@ export default function ExaminationsManagement({
   const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
   const [inboxError, setInboxError] = useState('');
   const [sessionsError, setSessionsError] = useState('');
+  const [isLoadingGradingDetail, setIsLoadingGradingDetail] = useState(false);
+  const [gradingDetailError, setGradingDetailError] = useState('');
   const [restoredDraftNotice, setRestoredDraftNotice] = useState('');
   const [lastCacheUpdateAt, setLastCacheUpdateAt] = useState(null);
 
   // Control de concurrencia y protección contra stale responses
   const inboxRequestIdRef = useRef(0);
+  const gradingRequestIdRef = useRef(0);
   const autoSyncTimerRef = useRef(null);
   const hasHydratedUiRef = useRef(false);
   const hasManualVerdictOverrideRef = useRef(false);
@@ -801,19 +806,27 @@ export default function ExaminationsManagement({
       const draft = draftMap.get(subId);
       if (!draft) return sub;
 
-      const updatedAnswers = (sub.answers || []).map(ans => {
-        const g = (draft.answersGrading || []).find(item => String(item.questionId) === String(ans.questionId));
-        return g
-          ? {
-              ...ans,
-              earnedPoints: typeof g.earnedPoints === 'number' ? g.earnedPoints : ans.earnedPoints,
-              senseiComments: g.senseiComments ?? ans.senseiComments,
-              isGraded: Boolean(g.isGraded)
-            }
-          : ans;
-      });
-      const totalScore = Math.round(updatedAnswers.reduce((acc, a) => acc + (Number(a.earnedPoints) || 0), 0) * 100) / 100;
-      const maxPossible = Number(sub.maxPossibleScore) || updatedAnswers.reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) || 1;
+      const hasLoadedAnswers = Array.isArray(sub.answers) && sub.answers.length > 0;
+      const updatedAnswers = hasLoadedAnswers
+        ? sub.answers.map(ans => {
+            const g = (draft.answersGrading || []).find(item => String(item.questionId) === String(ans.questionId));
+            return g
+              ? {
+                  ...ans,
+                  earnedPoints: typeof g.earnedPoints === 'number' ? g.earnedPoints : ans.earnedPoints,
+                  senseiComments: g.senseiComments ?? ans.senseiComments,
+                  isGraded: Boolean(g.isGraded)
+                }
+              : ans;
+          })
+        : [];
+      const draftPointsTotal = Array.isArray(draft.answersGrading) && draft.answersGrading.length > 0
+        ? Math.round(draft.answersGrading.reduce((acc, g) => acc + (Number(g.earnedPoints) || 0), 0) * 100) / 100
+        : (Number(sub.totalScore) || 0);
+      const totalScore = hasLoadedAnswers
+        ? Math.round(updatedAnswers.reduce((acc, a) => acc + (Number(a.earnedPoints) || 0), 0) * 100) / 100
+        : draftPointsTotal;
+      const maxPossible = Number(sub.maxPossibleScore) || (hasLoadedAnswers ? updatedAnswers.reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) : 100) || 1;
       const pct = Math.min(100, Math.max(0, Math.round((totalScore / maxPossible) * 100)));
       const weight = Number(sub.weightPercentage) || 15;
       const weighted = Math.round((pct / 100) * weight * 100) / 100;
@@ -1079,16 +1092,11 @@ export default function ExaminationsManagement({
     };
   }, []);
 
-  const handleOpenGrading = async (submission) => {
-    const subId = String(submission?.id || submission?._id || '').trim();
-    setSelectedSubmission(submission);
-    setSaveSuccessMessage('');
-    setRestoredDraftNotice('');
+  const hydrateGradingStateFromSubmission = useCallback(async (fullSub) => {
+    const subId = String(fullSub?.id || fullSub?._id || '').trim();
+    const minPass = Number(fullSub.passingPercentage) > 0 ? Number(fullSub.passingPercentage) : 70;
 
-    const minPass = Number(submission.passingPercentage) > 0 ? Number(submission.passingPercentage) : 70;
-
-    // Inicializar estado base desde MongoDB
-    const baseGrading = (submission.answers || []).map(ans => {
+    const baseGrading = (fullSub.answers || []).map(ans => {
       const isAutoComputed = ans.questionType === 'single_choice' || ans.questionType === 'matching';
       const isAlreadyGraded = Boolean(ans.isGraded) || (typeof ans.earnedPoints === 'number' && ans.earnedPoints > 0) || Boolean(ans.senseiComments);
       const isPreGraded = isAutoComputed || isAlreadyGraded;
@@ -1100,7 +1108,6 @@ export default function ExaminationsManagement({
       };
     });
 
-    // Verificar si Dexie tiene un borrador local más reciente sin subir para evitar pérdida de información
     const dexieDraft = await getGradingDraftFromDexie(subId);
     const hasUnsyncedDraft = Boolean(dexieDraft && dexieDraft.localVersion > (dexieDraft.syncedVersion || 0));
 
@@ -1110,21 +1117,86 @@ export default function ExaminationsManagement({
         return d ? { ...item, ...d } : item;
       });
       setAnswersGrading(mergedGrading);
-      setSenseiFeedback(dexieDraft.senseiFeedback ?? submission.senseiFeedback ?? '');
-      hasManualVerdictOverrideRef.current = submission.status === 'graded';
+      setSenseiFeedback(dexieDraft.senseiFeedback ?? fullSub.senseiFeedback ?? '');
+      hasManualVerdictOverrideRef.current = fullSub.status === 'graded';
       const restoredTotal = mergedGrading.reduce((acc, g) => acc + (Number(g.earnedPoints) || 0), 0);
-      const maxP = Number(submission.maxPossibleScore) || (submission.answers || []).reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) || 1;
+      const maxP = Number(fullSub.maxPossibleScore) || (fullSub.answers || []).reduce((acc, a) => acc + (Number(a.maxPoints) || 1), 0) || 1;
       const restoredPct = Math.min(100, Math.round((restoredTotal / maxP) * 100));
       setPassedStatus(typeof dexieDraft.passed === 'boolean' ? dexieDraft.passed : restoredPct >= minPass);
       setRestoredDraftNotice('Se restauró automáticamente tu borrador local guardado en Dexie para evitar pérdida de datos.');
     } else {
       setAnswersGrading(baseGrading);
-      setSenseiFeedback(submission.senseiFeedback || '');
-      hasManualVerdictOverrideRef.current = submission.status === 'graded';
-      setPassedStatus(submission.passed !== null && submission.passed !== undefined ? Boolean(submission.passed) : (submission.percentage >= minPass));
+      setSenseiFeedback(fullSub.senseiFeedback || '');
+      hasManualVerdictOverrideRef.current = fullSub.status === 'graded';
+      setPassedStatus(fullSub.passed !== null && fullSub.passed !== undefined ? Boolean(fullSub.passed) : (fullSub.percentage >= minPass));
+    }
+  }, []);
+
+  const handleOpenGrading = async (submission) => {
+    const subId = String(submission?.id || submission?._id || '').trim();
+    if (!subId) return;
+    const reqId = ++gradingRequestIdRef.current;
+
+    setSelectedSubmission(submission);
+    setSaveSuccessMessage('');
+    setRestoredDraftNotice('');
+    setGradingDetailError('');
+    setActiveView('grading');
+
+    // 1. Si ya trae respuestas completas o existe en caché de Dexie, pintar de inmediato (0ms)
+    let hasImmediateAnswers = Array.isArray(submission.answers) && submission.answers.length > 0;
+    if (hasImmediateAnswers) {
+      await hydrateGradingStateFromSubmission(submission);
+    } else {
+      const cachedDetail = await getSubmissionDetailFromDexie(subId);
+      if (reqId !== gradingRequestIdRef.current) return;
+      if (cachedDetail && Array.isArray(cachedDetail.answers) && cachedDetail.answers.length > 0) {
+        hasImmediateAnswers = true;
+        setSelectedSubmission(cachedDetail);
+        await hydrateGradingStateFromSubmission(cachedDetail);
+      } else {
+        setAnswersGrading([]);
+      }
     }
 
-    setActiveView('grading');
+    // 2. Cargar el detalle fresco de UNA sola entrega por clave primaria (_id) desde MongoDB (~150ms)
+    setIsLoadingGradingDetail(!hasImmediateAnswers);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(`/api/examinations/written/submission?submissionId=${encodeURIComponent(subId)}`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      const data = await response.json().catch(() => null);
+      if (reqId !== gradingRequestIdRef.current) return;
+
+      if (response.ok && data?.success && data.submission) {
+        setSelectedSubmission(data.submission);
+        setGradingDetailError('');
+        await saveSubmissionDetailToDexie(data.submission);
+        await hydrateGradingStateFromSubmission(data.submission);
+      } else if (!hasImmediateAnswers) {
+        setGradingDetailError(data?.error || `No se pudieron cargar las respuestas del alumno (HTTP ${response.status}).`);
+      }
+    } catch (err) {
+      if (reqId !== gradingRequestIdRef.current) return;
+      console.error('Error cargando detalle de entrega:', err);
+      if (!hasImmediateAnswers) {
+        setGradingDetailError(
+          err?.name === 'AbortError'
+            ? 'El servidor tardó demasiado en entregar el detalle del examen.'
+            : 'Error de conexión al cargar las respuestas del alumno.'
+        );
+      }
+    } finally {
+      clearTimeout(timer);
+      if (reqId === gradingRequestIdRef.current) {
+        setIsLoadingGradingDetail(false);
+      }
+    }
   };
 
   // Mantener passedStatus sincronizado automáticamente con el porcentaje calculado salvo que el Sensei lo cambie manualmente
@@ -1232,14 +1304,20 @@ export default function ExaminationsManagement({
         setSubmissions(updatedSubmissions);
         if (sessId) await saveSubmissionsSnapshotToDexie(sessId, updatedSubmissions);
 
-        setSelectedSubmission(prev => ({
-          ...prev,
+        const updatedFullSelected = {
+          ...selectedSubmission,
           status: 'partially_graded',
           totalScore: itemRes.submission.totalScore,
           percentage: itemRes.submission.percentage,
           weightedScore: itemRes.submission.weightedScore,
-          senseiFeedback
-        }));
+          senseiFeedback,
+          answers: (selectedSubmission.answers || []).map(ans => {
+            const updated = answersGrading.find(g => g.questionId === ans.questionId);
+            return updated ? { ...ans, earnedPoints: updated.earnedPoints, senseiComments: updated.senseiComments, isGraded: true } : ans;
+          })
+        };
+        setSelectedSubmission(updatedFullSelected);
+        await saveSubmissionDetailToDexie(updatedFullSelected);
 
         setRestoredDraftNotice('');
         setSaveSuccessMessage('¡Progreso guardado en Dexie y MongoDB! Puedes salir o continuar cuando desees.');
@@ -1309,6 +1387,21 @@ export default function ExaminationsManagement({
           });
           setSubmissions(updatedSubmissions);
           if (sessId) await saveSubmissionsSnapshotToDexie(sessId, updatedSubmissions);
+          await saveSubmissionDetailToDexie({
+            ...selectedSubmission,
+            status: 'graded',
+            totalScore: itemRes.submission.totalScore,
+            percentage: itemRes.submission.percentage,
+            passingPercentage: itemRes.submission.passingPercentage,
+            weightPercentage: itemRes.submission.weightPercentage,
+            weightedScore: itemRes.submission.weightedScore,
+            passed: itemRes.submission.passed,
+            senseiFeedback,
+            answers: (selectedSubmission.answers || []).map(ans => {
+              const updated = answersGrading.find(g => g.questionId === ans.questionId);
+              return updated ? { ...ans, earnedPoints: updated.earnedPoints, senseiComments: updated.senseiComments, isGraded: true } : ans;
+            })
+          });
 
           // Actualizar conteos en la lista de convocatorias
           setSessions(prev => prev.map(sess => {
@@ -2715,6 +2808,28 @@ export default function ExaminationsManagement({
             )}
 
             {/* Lista de Preguntas y Respuestas del Estudiante */}
+            {isLoadingGradingDetail && (selectedSubmission.answers || []).length === 0 && (
+              <div className="bg-white/95 border border-gray-200 rounded-3xl p-12 text-center space-y-3 shadow-sm">
+                <Loader2 className="w-8 h-8 animate-spin text-[#2D2E83] mx-auto" />
+                <p className="text-sm font-bold text-gray-800">Cargando respuestas completas del examen...</p>
+                <p className="text-xs text-gray-500">Consultando entrega individual y guardando copia en Dexie.</p>
+              </div>
+            )}
+
+            {gradingDetailError && (selectedSubmission.answers || []).length === 0 && (
+              <div className="bg-amber-50 border border-amber-300 rounded-3xl p-8 text-center space-y-3">
+                <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
+                <p className="text-sm font-bold text-amber-950">{gradingDetailError}</p>
+                <button
+                  type="button"
+                  onClick={() => handleOpenGrading(selectedSubmission)}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Reintentar carga del examen
+                </button>
+              </div>
+            )}
+
             <div className="space-y-5">
               {(selectedSubmission.answers || []).map((ans, idx) => {
                 const currentGrade = answersGrading.find(g => g.questionId === ans.questionId) || {};

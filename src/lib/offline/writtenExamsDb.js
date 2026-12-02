@@ -16,6 +16,13 @@ function getWrittenExamsDb() {
       gradingOutbox: 'submissionId, sessionId, status, updatedAt',
       uiState: 'key, updatedAt'
     });
+    db.version(2).stores({
+      sessionsCache: 'key, updatedAt',
+      submissionsCache: 'sessionId, updatedAt',
+      submissionDetails: 'submissionId, sessionId, updatedAt',
+      gradingOutbox: 'submissionId, sessionId, status, updatedAt',
+      uiState: 'key, updatedAt'
+    });
     dbInstance = db;
   }
   return dbInstance;
@@ -79,6 +86,37 @@ export async function getSubmissionsSnapshotFromDexie(sessionId) {
     return row ? { submissions: row.submissions || [], updatedAt: row.updatedAt || null } : null;
   } catch (err) {
     console.debug('Error leyendo entregas desde Dexie:', err);
+    return null;
+  }
+}
+
+export async function saveSubmissionDetailToDexie(submission) {
+  const db = getWrittenExamsDb();
+  const safeId = String(submission?.id || submission?._id || '').trim();
+  if (!db || !safeId) return false;
+  try {
+    await db.submissionDetails.put({
+      submissionId: safeId,
+      sessionId: String(submission.sessionId || '').trim(),
+      submission,
+      updatedAt: Date.now()
+    });
+    return true;
+  } catch (err) {
+    console.debug('Error guardando detalle de entrega en Dexie:', err);
+    return false;
+  }
+}
+
+export async function getSubmissionDetailFromDexie(submissionId) {
+  const db = getWrittenExamsDb();
+  const safeId = String(submissionId || '').trim();
+  if (!db || !safeId) return null;
+  try {
+    const row = await db.submissionDetails.get(safeId);
+    return row?.submission || null;
+  } catch (err) {
+    console.debug('Error leyendo detalle de entrega desde Dexie:', err);
     return null;
   }
 }
