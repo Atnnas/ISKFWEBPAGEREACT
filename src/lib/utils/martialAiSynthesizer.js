@@ -130,8 +130,30 @@ export function resolveCriterionMetaFromKey(criterionKey = '', technicalAspects 
 
   const pureLower = pureKey.toLowerCase();
   const idxMatch = pureLower.match(/^(.*)_(\d+)$/);
-  const categoryToken = idxMatch ? idxMatch[1] : pureLower;
+  const rawCategoryToken = idxMatch ? idxMatch[1] : pureLower;
   const pointIndex = idxMatch ? Number(idxMatch[2]) : null;
+
+  // Mapeo de compatibilidad (solo lectura) para llaves legacy por técnica (ej: tech-10-9-k1_dachi_0 -> piernas)
+  const LEGACY_TOKEN_TO_CATEGORY = {
+    dachi: 'piernas',
+    geri: 'piernas',
+    postura: 'piernas',
+    desplazamiento: 'piernas',
+    tsuki: 'brazos',
+    uke: 'brazos',
+    uchi: 'brazos',
+    kime: 'tronco',
+    cadera: 'tronco',
+    velocidad: 'tronco',
+    equilibrio: 'tronco',
+    espiritu: 'estado_fisico_mental',
+    actitud: 'estado_fisico_mental',
+    respiracion: 'estado_fisico_mental',
+    ritmo: 'kata',
+    enbusen: 'kata'
+  };
+  const lastSegment = rawCategoryToken.split('_').pop() || rawCategoryToken;
+  const categoryToken = LEGACY_TOKEN_TO_CATEGORY[lastSegment] || rawCategoryToken;
 
   const findInAspects = (aspectsList = []) => {
     if (!Array.isArray(aspectsList) || aspectsList.length === 0) return null;
@@ -145,8 +167,9 @@ export function resolveCriterionMetaFromKey(criterionKey = '', technicalAspects 
         (cat && (categoryToken === cat || categoryToken.endsWith(`_${cat}`) || cat.includes(categoryToken) || categoryToken.includes(cat))) ||
         (titleNorm && categoryToken && titleNorm.includes(categoryToken.replace(/_/g, ' ')));
 
-      if (catMatches && pointIndex !== null && points[pointIndex] !== undefined) {
-        const txt = extractPointText(points[pointIndex]);
+      if (catMatches) {
+        const safeIdx = pointIndex !== null ? (points[pointIndex] !== undefined ? pointIndex : pointIndex % points.length) : 0;
+        const txt = extractPointText(points[safeIdx]);
         if (txt) {
           return {
             criterionText: txt,
@@ -298,32 +321,44 @@ export function extractAspectScoresFromEvaluations({
     });
   });
 
-  const aspectScores = [];
-  byKey.forEach((bucket) => {
-    if (bucket.starValues.length === 0) return;
-    const avgStars = Math.round((bucket.starValues.reduce((a, b) => a + b, 0) / bucket.starValues.length) * 10) / 10;
-    const minStars = Math.min(...bucket.starValues);
-    if (avgStars >= starThreshold) return;
+  const buildListForThreshold = (threshold) => {
+    const list = [];
+    byKey.forEach((bucket) => {
+      if (bucket.starValues.length === 0) return;
+      const avgStars = Math.round((bucket.starValues.reduce((a, b) => a + b, 0) / bucket.starValues.length) * 10) / 10;
+      const minStars = Math.min(...bucket.starValues);
+      if (avgStars >= threshold) return;
 
-    aspectScores.push({
-      key: bucket.key,
-      phase: bucket.phase,
-      categoryKey: bucket.categoryKey,
-      categoryLabel: bucket.categoryLabel,
-      techniqueId: bucket.techniqueId,
-      techniqueName: bucket.techniqueName,
-      criterion: bucket.criterion,
-      stars: avgStars,
-      avgStars,
-      minStars,
-      score: Math.round(avgStars * 10),
-      evaluatorCount: bucket.evaluators.size,
-      evaluators: Array.from(bucket.evaluators)
+      list.push({
+        key: bucket.key,
+        phase: bucket.phase,
+        categoryKey: bucket.categoryKey,
+        categoryLabel: bucket.categoryLabel,
+        techniqueId: bucket.techniqueId,
+        techniqueName: bucket.techniqueName,
+        criterion: bucket.criterion,
+        stars: avgStars,
+        avgStars,
+        minStars,
+        score: Math.round(avgStars * 10),
+        evaluatorCount: bucket.evaluators.size,
+        evaluators: Array.from(bucket.evaluators)
+      });
     });
-  });
+    return list.sort((a, b) => a.avgStars - b.avgStars || a.minStars - b.minStars);
+  };
 
-  // Ordenar de menor a mayor estrellas (lo más urgente primero)
-  return aspectScores.sort((a, b) => a.avgStars - b.avgStars || a.minStars - b.minStars);
+  // Primero criterios por debajo del umbral principal (< 9★); si el atleta obtuvo ≥9★ en todos,
+  // respaldar con criterios < 10★ (y en última instancia los de menor puntuación) para mantener 100% feedback correctivo.
+  let aspectScores = buildListForThreshold(starThreshold);
+  if (aspectScores.length === 0 && starThreshold < 10) {
+    aspectScores = buildListForThreshold(10);
+  }
+  if (aspectScores.length === 0 && byKey.size > 0) {
+    aspectScores = buildListForThreshold(10.1).slice(0, 2);
+  }
+
+  return aspectScores;
 }
 
 /**
