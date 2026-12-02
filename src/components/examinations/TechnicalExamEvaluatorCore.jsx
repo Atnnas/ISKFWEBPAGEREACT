@@ -442,9 +442,10 @@ export default function TechnicalExamEvaluatorCore({
   // Modal para ver el monitor del tribunal (supervisar a los demás senseis)
   const [showTribunalMonitorModal, setShowTribunalMonitorModal] = useState(false);
 
-  // Modal intersticial de verificación y ajuste de fin de bloque por fase (Kihon, Kata, Kumite)
+  // Modal intersticial de verificación y ajuste de fin de bloque por fase (Kihon, Kata 1, Kata 2, Kumite)
   const [showPhaseReviewModal, setShowPhaseReviewModal] = useState(false);
   const [phaseToReview, setPhaseToReview] = useState('kihon');
+  const [kataIndexToReview, setKataIndexToReview] = useState(null);
   const [tribunalProgress, setTribunalProgress] = useState(null);
   const [isLoadingTribunal, setIsLoadingTribunal] = useState(false);
   const [isConfirmingPhase, setIsConfirmingPhase] = useState(false);
@@ -1346,14 +1347,20 @@ export default function TechnicalExamEvaluatorCore({
       };
     });
 
-    const averageScore = katas.length > 0
-      ? Math.round(katas.reduce((acc, k) => acc + k.score, 0) / katas.length)
+    // Si solo algunos Katas fueron evaluados todavía (ej. Kata 1 = 86%, Kata 2 aún sin iniciar),
+    // promediar únicamente los Katas ya evaluados para no inflar Kata 1 con un 100% sin calificar de Kata 2.
+    const evaluatedKatas = katas.filter((k) => k.isEvaluated);
+    const poolForAverage = evaluatedKatas.length > 0 ? evaluatedKatas : katas;
+
+    const averageScore = poolForAverage.length > 0
+      ? Math.round(poolForAverage.reduce((acc, k) => acc + k.score, 0) / poolForAverage.length)
       : 100;
 
     return {
       katas,
       averageScore,
-      isEvaluated: katas.some((k) => k.isEvaluated),
+      allKatasAverage: katas.length > 0 ? Math.round(katas.reduce((acc, k) => acc + k.score, 0) / katas.length) : 100,
+      isEvaluated: evaluatedKatas.length > 0,
       count: kataCriteria?.length || 0
     };
   }, [evaluationsByStudent, getStudentTechniques, getStudentCriteriaForPhase]);
@@ -1960,10 +1967,14 @@ export default function TechnicalExamEvaluatorCore({
     return { baseScore, adjustment, finalScore, isEvaluated, count: criteria?.length || 0, kataBreakdown: [] };
   }, [evaluationsByStudent, effectivePhase, getStudentCriteriaForPhase, getStudentKataBreakdown]);
 
-  // Al presionar "Revisar <FASE>" o "Fin de <FASE>", tomar SIEMPRE el promedio directo de las estrellas de esa fase
-  // (en Kata con múltiples Katas, promedia automáticamente Kata 1, Kata 2, ... por separado)
-  const handleOpenPhaseReview = useCallback((targetPhase = effectivePhase) => {
+  // Al presionar "Revisar <FASE>" / "Revisar KATA 1" / "Revisar KATA 2", tomar SIEMPRE el promedio directo de las estrellas
+  const handleOpenPhaseReview = useCallback((targetPhase = effectivePhase, explicitKataIdx = null) => {
     const p = (targetPhase || effectivePhase || 'kihon').toLowerCase();
+    const resolvedKataIdx = p === 'kata' && maxTechniquesInPhase > 1
+      ? (explicitKataIdx !== null && explicitKataIdx !== undefined
+          ? Math.max(0, Math.min(maxTechniquesInPhase - 1, Number(explicitKataIdx)))
+          : Math.max(0, Math.min(maxTechniquesInPhase - 1, selectedTechniqueIndex)))
+      : null;
 
     setEvaluationsByStudent(prev => {
       const next = { ...prev };
@@ -1982,8 +1993,10 @@ export default function TechnicalExamEvaluatorCore({
           baseScore = kataBreak.averageScore;
           nextTechAvgs = { ...(ev.techniqueAverages || {}), kata: Number((baseScore / 10).toFixed(1)) };
           kataBreak.katas.forEach((kt) => {
-            nextTechAvgs[kt.id] = Number(kt.starAvg.toFixed(1));
-            nextTechAvgs[kt.prefix] = Number(kt.starAvg.toFixed(1));
+            if (kt.isEvaluated || resolvedKataIdx === null || kt.index <= resolvedKataIdx) {
+              nextTechAvgs[kt.id] = Number(kt.starAvg.toFixed(1));
+              nextTechAvgs[kt.prefix] = Number(kt.starAvg.toFixed(1));
+            }
           });
         } else {
           const criteria = getStudentCriteriaForPhase(student, p);
@@ -2035,9 +2048,10 @@ export default function TechnicalExamEvaluatorCore({
       return prev;
     });
 
+    setKataIndexToReview(resolvedKataIdx);
     setPhaseToReview(p);
     setShowPhaseReviewModal(true);
-  }, [bloqueStudents, effectivePhase, getStudentCriteriaForPhase, getStudentKataBreakdown]);
+  }, [bloqueStudents, effectivePhase, maxTechniquesInPhase, selectedTechniqueIndex, getStudentCriteriaForPhase, getStudentKataBreakdown]);
 
   // Manejador de incremento / decremento con flechas (▲ / ▼) para un karateca en la fase
   // Si se pasa kataIndex (0 = Kata 1, 1 = Kata 2, ...), ajusta únicamente las estrellas de ESE Kata
@@ -2413,6 +2427,12 @@ export default function TechnicalExamEvaluatorCore({
       runOutboxSync();
     }
 
+    // En Kata con 2 o más Katas, abrir el revisor independiente al concluir CADA Kata (Kata 1 aparte y Kata 2 aparte)
+    if (effectivePhase === 'kata' && maxTechniquesInPhase > 1) {
+      handleOpenPhaseReview('kata', Math.min(selectedTechniqueIndex, maxTechniquesInPhase - 1));
+      return;
+    }
+
     // 1. Si no es el último paso de la fase actual, avanzar al siguiente paso
     if (selectedTechniqueIndex < totalPhaseSteps - 1) {
       setSelectedTechniqueIndex(prev => prev + 1);
@@ -2469,7 +2489,40 @@ export default function TechnicalExamEvaluatorCore({
         const sId = String(student._id || student.id);
         const evalData = latestEvaluationsRef.current[sId] || evaluationsByStudent[sId] || {};
         const stSyllabus = getStudentSyllabus(student);
-        const phaseSum = getStudentPhaseSummary(student, phaseToReview);
+        let workingScores = { ...(evalData.scores || {}) };
+        let workingTechAvgs = { ...(evalData.techniqueAverages || {}) };
+
+        // Si estamos confirmando un Kata específico (Kata 1 o Kata 2), materializar sus estrellas (10/10 si no se redujeron)
+        // para que quede registrado oficialmente como evaluado y promedie con exactitud al cerrar el último Kata.
+        if (phaseToReview === 'kata' && kataIndexToReview !== null) {
+          const stKatas = getStudentTechniques(student, 'kata');
+          const kataCriteria = getStudentCriteriaForPhase(student, 'kata');
+          const ktObj = stKatas[kataIndexToReview];
+          if (ktObj && Array.isArray(kataCriteria) && kataCriteria.length > 0) {
+            const prefix = kataIndexToReview === 0 ? 'kata' : `kata${kataIndexToReview + 1}`;
+            kataCriteria.forEach((c) => {
+              const ck = `${prefix}_${c.key}`;
+              if (workingScores[ck] === undefined) {
+                workingScores[ck] = 10;
+              }
+            });
+          }
+          const kb = getStudentKataBreakdown(student, workingScores);
+          workingTechAvgs.kata = Number((kb.averageScore / 10).toFixed(1));
+          kb.katas.forEach((kt) => {
+            if (kt.isEvaluated || kt.index <= kataIndexToReview) {
+              workingTechAvgs[kt.id] = Number(kt.starAvg.toFixed(1));
+              workingTechAvgs[kt.prefix] = Number(kt.starAvg.toFixed(1));
+            }
+          });
+        }
+
+        const phaseSum = phaseToReview === 'kata'
+          ? (() => {
+              const kb = getStudentKataBreakdown(student, workingScores);
+              return { baseScore: kb.averageScore, adjustment: 0, finalScore: kb.averageScore };
+            })()
+          : getStudentPhaseSummary(student, phaseToReview);
 
         const mergedPhaseAverages = {
           ...(evalData.phaseAverages || {}),
@@ -2491,8 +2544,8 @@ export default function TechnicalExamEvaluatorCore({
           syllabusName: String(stSyllabus?.name || 'Temario Oficial ISKF'),
           evalData: {
             ...evalData,
-            scores: evalData.scores || {},
-            techniqueAverages: evalData.techniqueAverages || {},
+            scores: workingScores,
+            techniqueAverages: workingTechAvgs,
             observations: evalData.observations || {},
             percentage: Number(evalData.percentage) || phaseSum.finalScore,
             pointsEarned: Number(evalData.pointsEarned) || 0,
@@ -2560,6 +2613,21 @@ export default function TechnicalExamEvaluatorCore({
 
       // Cerrar modal de revisión de fase
       setShowPhaseReviewModal(false);
+
+      // 0. Si estamos en Kata con múltiples Katas y faltan Katas por evaluar (ej. terminó Kata 1 -> pasar a Kata 2)
+      if (phaseToReview === 'kata' && kataIndexToReview !== null && kataIndexToReview < maxTechniquesInPhase - 1) {
+        const nextKataIdx = kataIndexToReview + 1;
+        setKataIndexToReview(null);
+        setSelectedTechniqueIndex(nextKataIdx);
+        setStudentTechOverrides({});
+        setBloqueToast({
+          title: `¡Kata ${kataIndexToReview + 1} confirmado! Avanzando a Kata ${nextKataIdx + 1}`,
+          desc: `Califica ahora el Kata ${nextKataIdx + 1} por separado; al finalizar se promediará con Kata ${kataIndexToReview + 1}.`
+        });
+        if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setKataIndexToReview(null);
 
       // Calcular la fase actual y la siguiente dentro de las fases oficiales ISKF
       const currentPhaseIdx = availablePhaseKeys.indexOf(phaseToReview || effectivePhase);
@@ -3278,7 +3346,7 @@ export default function TechnicalExamEvaluatorCore({
                                   {studentKataBreak ? (
                                     <div className="flex flex-col items-center text-[9px] font-mono leading-tight text-slate-300">
                                       <span className="text-purple-300 font-bold">
-                                        {studentKataBreak.katas.map((kt, idx) => `K${idx + 1}:${kt.score}%`).join(' • ')}
+                                        {studentKataBreak.katas.map((kt, idx) => `K${idx + 1}:${kt.isEvaluated ? `${kt.score}%` : 'Pend.'}`).join(' • ')}
                                       </span>
                                       <span className="text-amber-300 font-black">
                                         Prom: {studentKataBreak.averageScore}%
@@ -3524,18 +3592,56 @@ export default function TechnicalExamEvaluatorCore({
               </button>
             )}
 
-            {/* Revisar Fase */}
-            <button
-              type="button"
-              onClick={() => handleOpenPhaseReview(effectivePhase)}
-              className="h-10 px-3 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-amber-400/30 shrink-0"
-              title="Verificar y afinar notas del bloque para esta fase"
-            >
-              <span>Revisar <strong>{effectivePhase.toUpperCase()}</strong></span>
-            </button>
+            {/* Revisar Fase (si hay 2+ Katas, mostrar revisores independientes: Revisar KATA 1 y Revisar KATA 2) */}
+            {effectivePhase === 'kata' && maxTechniquesInPhase > 1 ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {Array.from({ length: maxTechniquesInPhase }).map((_, kIdx) => {
+                  const isCurrent = selectedTechniqueIndex === kIdx;
+                  return (
+                    <button
+                      key={`rev-kata-${kIdx}`}
+                      type="button"
+                      onClick={() => handleOpenPhaseReview('kata', kIdx)}
+                      className={`h-10 px-2.5 sm:px-3 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border shrink-0 ${
+                        isCurrent
+                          ? 'bg-purple-950 hover:bg-purple-900 text-amber-300 border-amber-400/60 shadow-xs font-black'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                      }`}
+                      title={`Revisar y afinar únicamente las notas de Kata ${kIdx + 1}`}
+                    >
+                      <span>Revisar <strong>KATA {kIdx + 1}</strong></span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleOpenPhaseReview(effectivePhase)}
+                className="h-10 px-3 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-amber-400/30 shrink-0"
+                title="Verificar y afinar notas del bloque para esta fase"
+              >
+                <span>Revisar <strong>{effectivePhase.toUpperCase()}</strong></span>
+              </button>
+            )}
 
-            {/* Botón Siguiente / Fin de Fase */}
-            {isLastStepInBloque && hasNextBloque ? (
+            {/* Botón Siguiente / Fin de Fase (o Fin de KATA 1 / Fin de KATA 2) */}
+            {effectivePhase === 'kata' && maxTechniquesInPhase > 1 ? (
+              <button
+                type="button"
+                onClick={handleNextTechnique}
+                className={`h-10 px-4 sm:px-5 font-black rounded-xl text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95 shrink-0 ${
+                  selectedTechniqueIndex < maxTechniquesInPhase - 1
+                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                    : hasNextBloque
+                    ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 ring-2 ring-emerald-300'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+                title={`Revisar y confirmar Kata ${selectedTechniqueIndex + 1}`}
+              >
+                <span>Fin de KATA {selectedTechniqueIndex + 1} ►</span>
+              </button>
+            ) : isLastStepInBloque && hasNextBloque ? (
               <button
                 type="button"
                 onClick={handleNextTechnique}
@@ -3863,9 +3969,33 @@ export default function TechnicalExamEvaluatorCore({
                         Evaluando:
                       </span>
                       <span className="text-xl sm:text-2xl lg:text-3xl font-black text-amber-400 tracking-wide uppercase drop-shadow-xs">
-                        {phaseToReview === 'kihon' ? '👊 FASE DE KIHON' : phaseToReview === 'kata' ? '🥋 FASE DE KATA' : phaseToReview === 'kumite' ? '⚔️ FASE DE KUMITE' : `📋 FASE DE ${phaseToReview.toUpperCase()}`}
+                        {phaseToReview === 'kihon'
+                          ? '👊 FASE DE KIHON'
+                          : phaseToReview === 'kata'
+                          ? (kataIndexToReview !== null ? `🥋 REVISIÓN DE KATA ${kataIndexToReview + 1}` : '🥋 FASE DE KATA')
+                          : phaseToReview === 'kumite'
+                          ? '⚔️ FASE DE KUMITE'
+                          : `📋 FASE DE ${phaseToReview.toUpperCase()}`}
                       </span>
                     </div>
+                    {phaseToReview === 'kata' && kataIndexToReview !== null && maxTechniquesInPhase > 1 && (
+                      <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                        {Array.from({ length: maxTechniquesInPhase }).map((_, kIdx) => (
+                          <button
+                            key={`modal-kata-tab-${kIdx}`}
+                            type="button"
+                            onClick={() => handleOpenPhaseReview('kata', kIdx)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all cursor-pointer border ${
+                              kataIndexToReview === kIdx
+                                ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs'
+                                : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700 hover:text-white'
+                            }`}
+                          >
+                            🥋 Revisor Kata {kIdx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -3930,13 +4060,22 @@ export default function TechnicalExamEvaluatorCore({
 
                 const stTarget = student?.targetRank || student?.currentRank;
                 const minPassingGrade = getMinPassingScore(stTarget, gradeConfig);
-                const isPassedPhase = summary.finalScore >= minPassingGrade;
+
+                // Si estamos en el revisor dedicado de Kata 1 o Kata 2, mostrar EXCLUSIVAMENTE la nota de ESE Kata (sin mezclar con el otro Kata)
+                const isSingleKataReviewer = phaseToReview === 'kata' && kataIndexToReview !== null;
+                const activeReviewKata = isSingleKataReviewer ? (summary.kataBreakdown?.[kataIndexToReview] || null) : null;
+                const displayScore = isSingleKataReviewer
+                  ? (activeReviewKata ? activeReviewKata.score : summary.finalScore)
+                  : summary.finalScore;
+                const isPassedPhase = displayScore >= minPassingGrade;
 
                 const peersScores = (tribunalProgress?.progressByEvaluator || [])
                   .map(evItem => {
                     const isCurrent = (evItem.evaluator?.email || '').trim().toLowerCase() === (evaluatorEmail || '').trim().toLowerCase();
                     const stRecord = evItem.evaluationsByStudent?.[sId];
-                    const phaseVal = stRecord?.phaseScores?.[phaseToReview] ?? stRecord?.phaseAverages?.[phaseToReview];
+                    const phaseVal = isSingleKataReviewer && activeReviewKata
+                      ? (stRecord?.techniqueAverages?.[activeReviewKata.id] ?? stRecord?.techniqueAverages?.[activeReviewKata.prefix] ?? stRecord?.phaseScores?.kata)
+                      : (stRecord?.phaseScores?.[phaseToReview] ?? stRecord?.phaseAverages?.[phaseToReview]);
                     return {
                       name: isCurrent ? 'Tú' : (evItem.evaluator?.name || 'Sensei'),
                       isCurrent,
@@ -3972,6 +4111,11 @@ export default function TechnicalExamEvaluatorCore({
                           <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md ${beltBadge.className}`}>
                             {student.currentRank || 'Cinta Blanca'}
                           </span>
+                          {isSingleKataReviewer && activeReviewKata && (
+                            <span className="text-xs font-black px-2.5 py-0.5 rounded-md bg-purple-100 text-purple-900 border border-purple-300">
+                              🥋 Kata {kataIndexToReview + 1}: {activeReviewKata.name}
+                            </span>
+                          )}
                         </div>
 
                         {/* Píldora de Alerta Discrepancia >= 5% en esta fase específica (Fuente Grande) */}
@@ -3997,7 +4141,22 @@ export default function TechnicalExamEvaluatorCore({
                         )}
 
                         <div className="mt-2 text-xs sm:text-sm text-slate-600 font-semibold font-mono">
-                          {summary.adjustment !== 0 ? (
+                          {isSingleKataReviewer && activeReviewKata ? (
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-purple-900 font-bold">
+                                Estrellas Kata {kataIndexToReview + 1} ({activeReviewKata.name}): {activeReviewKata.score}%
+                              </span>
+                              {kataIndexToReview > 0 && summary.kataBreakdown.length > 1 && (
+                                <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black">
+                                  {summary.kataBreakdown.map((kt, idx) => `K${idx + 1}: ${kt.score}%`).join(' • ')} → Prom. Final Kata: {Math.round(summary.kataBreakdown.reduce((a, b) => a + b.score, 0) / summary.kataBreakdown.length)}%
+                                </span>
+                              )}
+                            </div>
+                          ) : isSingleKataReviewer && !activeReviewKata ? (
+                            <span className="text-slate-500 font-medium">
+                              Este grado solo evalúa 1 Kata (Kata 1: {summary.kataBreakdown?.[0]?.score ?? summary.baseScore}%).
+                            </span>
+                          ) : summary.adjustment !== 0 ? (
                             <span className="text-indigo-700 font-black">
                               Promedio estrellas {phaseToReview.toUpperCase()}: {summary.baseScore}% • Ajuste residual: {summary.adjustment > 0 ? `+${summary.adjustment}%` : `${summary.adjustment}%`}
                             </span>
@@ -4024,85 +4183,32 @@ export default function TechnicalExamEvaluatorCore({
                       </div>
                     </div>
 
-                    {/* Stepper Táctil: Si es Kata con 2+ Katas, muestra cada Kata por aparte + promedio final */}
-                    {phaseToReview === 'kata' && Array.isArray(summary.kataBreakdown) && summary.kataBreakdown.length > 1 ? (
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200">
-                        <div className="flex flex-col gap-1.5">
-                          {summary.kataBreakdown.map((kt) => (
-                            <div
-                              key={kt.id || kt.index}
-                              className="flex items-center justify-between gap-2 bg-white border border-purple-200 rounded-xl px-2.5 py-1.5 shadow-2xs"
-                            >
-                              <div className="min-w-0 pr-1">
-                                <div className="text-[10px] font-black uppercase text-purple-800 leading-tight">
-                                  Kata {kt.index + 1}
-                                </div>
-                                <div className="text-[11px] font-bold text-slate-700 truncate max-w-[130px]" title={kt.name}>
-                                  {kt.name}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => handleAdjustStudentPhase(student, 'kata', -1, kt.index)}
-                                  disabled={kt.score <= 0}
-                                  className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-300 hover:bg-slate-200 text-slate-800 text-base font-black flex items-center justify-center cursor-pointer disabled:opacity-30"
-                                  title={`Disminuir Kata ${kt.index + 1} (-1%)`}
-                                >
-                                  ▼
-                                </button>
-                                <span className={`w-12 text-center font-mono text-base font-black ${kt.score >= minPassingGrade ? 'text-purple-900' : 'text-rose-600'}`}>
-                                  {kt.score}%
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAdjustStudentPhase(student, 'kata', 1, kt.index)}
-                                  disabled={kt.score >= 100}
-                                  className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-300 hover:bg-slate-200 text-slate-800 text-base font-black flex items-center justify-center cursor-pointer disabled:opacity-30"
-                                  title={`Aumentar Kata ${kt.index + 1} (+1%)`}
-                                >
-                                  ▲
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Promedio consolidado de los Katas del aspirante */}
-                        <div className="flex flex-col items-center justify-center gap-0.5 min-w-[96px] px-3 py-2 rounded-2xl bg-indigo-50/80 border border-indigo-200">
-                          <span className="text-[9px] font-black uppercase tracking-wider text-indigo-700 text-center">
-                            Prom. Kata ({summary.kataBreakdown.length})
-                          </span>
-                          <div className={`text-center font-mono text-2xl sm:text-3xl font-black select-none tracking-tight ${isPassedPhase ? 'text-[#2D2E83]' : 'text-rose-600'}`}>
-                            {summary.finalScore}%
-                          </div>
-                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${isPassedPhase
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                            : 'bg-rose-100 text-rose-800 border-rose-300 animate-pulse'
-                            }`}>
-                            {isPassedPhase ? 'Aprobado' : `Reprobado (< ${minPassingGrade}%)`}
-                          </span>
-                        </div>
+                    {/* Stepper Táctil: En revisor de Kata 1 o Kata 2 controla EXCLUSIVAMENTE ese Kata */}
+                    {isSingleKataReviewer && !activeReviewKata ? (
+                      <div className="px-4 py-2.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-600 text-center shrink-0">
+                        Solo 1 Kata ({summary.kataBreakdown?.[0]?.score ?? summary.finalScore}%)
                       </div>
                     ) : (
                       <div className="flex items-center justify-end gap-2.5 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200">
                         <button
                           type="button"
-                          onClick={() => handleAdjustStudentPhase(student, phaseToReview, -1)}
-                          disabled={summary.finalScore <= 0}
+                          onClick={() => handleAdjustStudentPhase(student, phaseToReview, -1, isSingleKataReviewer ? kataIndexToReview : null)}
+                          disabled={displayScore <= 0}
                           className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white border-2 border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-2xl font-black flex items-center justify-center cursor-pointer shadow-sm disabled:opacity-30 transition-all select-none"
                           title="Disminuir calificación (-1%)"
                         >
                           ▼
                         </button>
 
-                        <div className="flex flex-col items-center justify-center gap-0.5 min-w-[90px] sm:min-w-[120px]">
+                        <div className="flex flex-col items-center justify-center gap-0.5 min-w-[90px] sm:min-w-[125px]">
                           <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 text-center">
-                            Tu Nota ({evaluator?.name?.split(' ')[0] || 'Evaluador'}):
+                            {isSingleKataReviewer
+                              ? `Kata ${kataIndexToReview + 1} (${evaluator?.name?.split(' ')[0] || 'Sensei'}):`
+                              : `Tu Nota (${evaluator?.name?.split(' ')[0] || 'Evaluador'}):`}
                           </span>
                           <div className={`w-20 sm:w-22 text-center font-mono text-2xl sm:text-3xl font-black select-none tracking-tight ${isPassedPhase ? 'text-[#2D2E83]' : 'text-rose-600'
                             }`}>
-                            {summary.finalScore}%
+                            {displayScore}%
                           </div>
                           <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black uppercase tracking-wider border shadow-2xs ${isPassedPhase
                             ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
@@ -4114,8 +4220,8 @@ export default function TechnicalExamEvaluatorCore({
 
                         <button
                           type="button"
-                          onClick={() => handleAdjustStudentPhase(student, phaseToReview, 1)}
-                          disabled={summary.finalScore >= 100}
+                          onClick={() => handleAdjustStudentPhase(student, phaseToReview, 1, isSingleKataReviewer ? kataIndexToReview : null)}
+                          disabled={displayScore >= 100}
                           className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white border-2 border-slate-300 hover:bg-slate-100 active:bg-slate-200 text-slate-800 text-2xl font-black flex items-center justify-center cursor-pointer shadow-sm disabled:opacity-30 transition-all select-none"
                           title="Aumentar calificación (+1%)"
                         >
@@ -4198,10 +4304,12 @@ export default function TechnicalExamEvaluatorCore({
                     'Verificando y Guardando en Base de Datos...'
                   ) : phaseSyncError ? (
                     '🔄 Reintentar Guardado en Servidor Ahora'
+                  ) : phaseToReview === 'kata' && kataIndexToReview !== null && kataIndexToReview < maxTechniquesInPhase - 1 ? (
+                    <>Aprobar KATA {kataIndexToReview + 1} y Pasar a <span className="text-amber-300 font-black uppercase text-sm sm:text-base ml-1 px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40">KATA {kataIndexToReview + 2}</span> ►</>
                   ) : !isLastPhaseInBloque ? (
-                    <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black uppercase text-sm sm:text-base ml-1 px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40">{availablePhaseKeys[currentPhaseIndex + 1]?.toUpperCase()}</span> ►</>
+                    <>Aprobar {phaseToReview === 'kata' && kataIndexToReview !== null ? `KATA ${kataIndexToReview + 1}` : phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black uppercase text-sm sm:text-base ml-1 px-2 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40">{availablePhaseKeys[currentPhaseIndex + 1]?.toUpperCase()}</span> ►</>
                   ) : hasNextBloque ? (
-                    <>Aprobar {phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black ml-1">Siguiente Bloque</span> ►</>
+                    <>Aprobar {phaseToReview === 'kata' && kataIndexToReview !== null ? `KATA ${kataIndexToReview + 1}` : phaseToReview.toUpperCase()} y Pasar a <span className="text-amber-300 font-black ml-1">Siguiente Bloque</span> ►</>
                   ) : (
                     <>Concluir Examen y Ver <span className="text-amber-300 font-black ml-1">Dictamen Final</span> ►</>
                   )}
