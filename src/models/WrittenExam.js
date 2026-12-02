@@ -93,6 +93,8 @@ const WrittenExamSchema = new mongoose.Schema({
   collection: 'WrittenExams'
 });
 
+WrittenExamSchema.index({ order: 1, name: 1 });
+
 const WrittenExam = mongoose.models.WrittenExam || mongoose.model('WrittenExam', WrittenExamSchema);
 
 export default WrittenExam;

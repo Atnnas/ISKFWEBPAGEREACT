@@ -59,6 +59,9 @@ const ExaminationSessionSchema = new mongoose.Schema({
   collection: 'ExaminationSessions'
 });
 
+ExaminationSessionSchema.index({ status: 1, createdAt: -1 });
+ExaminationSessionSchema.index({ writtenExamId: 1, createdAt: -1 });
+
 const ExaminationSession = mongoose.models.ExaminationSession || mongoose.model('ExaminationSession', ExaminationSessionSchema);
 
 export default ExaminationSession;

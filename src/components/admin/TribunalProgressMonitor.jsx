@@ -26,7 +26,9 @@ import {
   Clock,
   Save,
   X,
-  Sparkles
+  Sparkles,
+  Download,
+  FileSpreadsheet
 } from 'lucide-react';
 import {
   saveConsolidatedVerdict,
@@ -44,7 +46,7 @@ import {
   synthesizePhaseBulletsWithAI,
   extractAspectScoresFromEvaluations
 } from '../../lib/utils/martialAiSynthesizer';
-import { findSyllabusForStudent, getKatasFromSyllabus } from '../../lib/constants/kyuRanks';
+import { findSyllabusForStudent, getKatasFromSyllabus, isKyuExemptFromWrittenExam } from '../../lib/constants/kyuRanks';
 import { formatDateDDMMAAAA } from '../../lib/utils/dateFormatter';
 import { getMinPassingScore, evaluateTechnicalExamVerdict, extractBulletText } from '../../lib/utils/gradeConfigHelper';
 
@@ -1405,34 +1407,32 @@ export default function TribunalProgressMonitor({
   const [expandedStudentId, setExpandedStudentId] = useState(null);
   const [downloadingStudentId, setDownloadingStudentId] = useState(null);
 
-  // Descarga directa del Certificado Oficial en PDF para un estudiante
-  const handleDownloadCertificateForStudent = async (st, evalItems, cons) => {
+  // Construye el payload oficial del Certificado PDF para un estudiante (reutilizado por descarga individual y ZIP masivo)
+  const buildCertificatePayloadForStudent = (st, evalItems, cons) => {
     const sId = String(st._id || st.id);
-    setDownloadingStudentId(sId);
-    try {
-      const studentName = st.name || 'Estudiante';
-      const dojoName = progressData?.dojoName || call?.dojoName || 'Dojo ISKF';
-      const dojoSensei = call?.dojoSensei || 'Sensei David Artavia';
+    const studentName = st.name || 'Estudiante';
+    const dojoName = progressData?.dojoName || call?.dojoName || 'Dojo ISKF';
+    const dojoSensei = call?.dojoSensei || 'Sensei David Artavia';
 
-      const aspirantInfo = (progressData?.aspirants || []).find(a => String(a.studentId) === sId)
-        || (call?.aspirants || []).find(a => String(a.studentId) === sId);
+    const aspirantInfo = (progressData?.aspirants || []).find(a => String(a.studentId) === sId)
+      || (call?.aspirants || []).find(a => String(a.studentId) === sId);
 
-      const currentRank = st.currentRank || aspirantInfo?.currentRank || '10° Kyu (Cinta Blanca)';
-      const targetRank = cons?.promotedRank || st.targetRank || aspirantInfo?.targetRank || currentRank || '9° Kyu (Cinta Amarilla)';
+    const currentRank = st.currentRank || aspirantInfo?.currentRank || '10° Kyu (Cinta Blanca)';
+    const targetRank = cons?.promotedRank || st.targetRank || aspirantInfo?.targetRank || currentRank || '9° Kyu (Cinta Amarilla)';
 
-      const isDay2 = (Number(aspirantInfo?.examDay) === 2);
-      const rawExamDate = (call?.isMultiDay && isDay2 && call?.examEndDate)
-        ? call.examEndDate
-        : (call?.examDate || new Date());
-      const examDate = formatDateDDMMAAAA(rawExamDate);
+    const isDay2 = (Number(aspirantInfo?.examDay) === 2);
+    const rawExamDate = (call?.isMultiDay && isDay2 && call?.examEndDate)
+      ? call.examEndDate
+      : (call?.examDate || new Date());
+    const examDate = formatDateDDMMAAAA(rawExamDate);
 
-      const kihonVals = evalItems.map(e => getPhaseAvgFromEvalRecord(e.evalRecord, 'kihon')).filter(v => typeof v === 'number');
-      const kataVals = evalItems.map(e => getPhaseAvgFromEvalRecord(e.evalRecord, 'kata')).filter(v => typeof v === 'number');
-      const kumiteVals = evalItems.map(e => getPhaseAvgFromEvalRecord(e.evalRecord, 'kumite')).filter(v => typeof v === 'number');
-      const totalVals = evalItems.map(e => e.evalRecord?.percentage).filter(v => typeof v === 'number' && v > 0);
+    const kihonVals = evalItems.map(e => getPhaseAvgFromEvalRecord(e.evalRecord, 'kihon')).filter(v => typeof v === 'number');
+    const kataVals = evalItems.map(e => getPhaseAvgFromEvalRecord(e.evalRecord, 'kata')).filter(v => typeof v === 'number');
+    const kumiteVals = evalItems.map(e => getPhaseAvgFromEvalRecord(e.evalRecord, 'kumite')).filter(v => typeof v === 'number');
+    const totalVals = evalItems.map(e => e.evalRecord?.percentage).filter(v => typeof v === 'number' && v > 0);
 
-      const kScore = cons?.phaseScores?.kihon !== undefined && cons?.phaseScores?.kihon !== null
-        ? Number(cons.phaseScores.kihon)
+    const kScore = cons?.phaseScores?.kihon !== undefined && cons?.phaseScores?.kihon !== null
+      ? Number(cons.phaseScores.kihon)
         : (kihonVals.length ? Math.round(kihonVals.reduce((a, b) => a + b, 0) / kihonVals.length) : null);
       const kaScore = cons?.phaseScores?.kata !== undefined && cons?.phaseScores?.kata !== null
         ? Number(cons.phaseScores.kata)
@@ -1613,9 +1613,9 @@ export default function TribunalProgressMonitor({
         minPassingScore: minPassingGrade
       });
 
-      const { generateTechnicalExamCertificatePDF } = await import('../../lib/pdf/technicalExamCertificateGenerator');
-      await generateTechnicalExamCertificatePDF({
+      return {
         studentName,
+        currentRank,
         dojoName,
         dojoSensei,
         targetRank,
@@ -1629,6 +1629,7 @@ export default function TribunalProgressMonitor({
         martialAdjustment: adj,
         martialAdjustmentReason: cons?.martialAdjustmentReason || '',
         isPassed: pdfVerdict.isPassed,
+        verdictLabel: pdfVerdict.label,
         minPassingScore: minPassingGrade,
         kihonText: resolvedKihonNotes,
         kataText: resolvedKataNotes,
@@ -1641,7 +1642,17 @@ export default function TribunalProgressMonitor({
         finalComments: (cons?.finalComments || '').trim(),
         _generalComment: cons?.observations || 'Seguir las observaciones para pulir su técnica hacia su siguiente grado.',
         evaluators: evalItems.map(e => ({ name: e.evaluator.name, role: e.evaluator.role }))
-      });
+      };
+  };
+
+  // Descarga directa del Certificado Oficial en PDF para un estudiante
+  const handleDownloadCertificateForStudent = async (st, evalItems, cons) => {
+    const sId = String(st._id || st.id);
+    setDownloadingStudentId(sId);
+    try {
+      const payload = buildCertificatePayloadForStudent(st, evalItems, cons);
+      const { generateTechnicalExamCertificatePDF } = await import('../../lib/pdf/technicalExamCertificateGenerator');
+      await generateTechnicalExamCertificatePDF(payload);
     } catch (err) {
       console.error('Error al generar PDF en monitor:', err);
     } finally {
@@ -1654,6 +1665,9 @@ export default function TribunalProgressMonitor({
   const [liveSyncAlerts, setLiveSyncAlerts] = useState([]);
   const [isBatchSavingAverages, setIsBatchSavingAverages] = useState(false);
   const [isBatchSynthesizingAi, setIsBatchSynthesizingAi] = useState(false);
+  const [batchAiProgress, setBatchAiProgress] = useState(null);
+  const [isExportingZip, setIsExportingZip] = useState(false);
+  const [zipProgress, setZipProgress] = useState(null);
   const [batchSaveFeedback, setBatchSaveFeedback] = useState(null);
 
   const fetchProgress = useCallback(async (silent = false) => {
@@ -1821,33 +1835,180 @@ export default function TribunalProgressMonitor({
     }
   };
 
-  const handleBatchSynthesizeComments = async ({ studentIds = null } = {}) => {
+  // Helper para resolver los datos completos de un estudiante y sus evaluaciones del tribunal
+  const buildEvalItemsForStudentId = (cleanSId) => {
+    const rawList = progressData?.progressByEvaluator || [];
+    return rawList.map((item, idx) => {
+      const rec = item.evaluationsByStudent?.[cleanSId]
+        || Object.values(item.evaluationsByStudent || {}).find(e => String(e.studentId || e._id || '').trim() === cleanSId);
+      return {
+        evaluator: item.evaluator,
+        evalRecord: rec || null,
+        key: item.evaluator.email || item.evaluator.token || `ev-${idx}`
+      };
+    });
+  };
+
+  // Helper para obtener todos los estudiantes agrupados por bloque con sus datos completos
+  const getOrderedStudentsWithBlocks = (filterStudentIds = null) => {
+    const filterSet = Array.isArray(filterStudentIds) && filterStudentIds.length > 0
+      ? new Set(filterStudentIds.map(id => String(id).trim()))
+      : null;
+
+    const stMap = new Map();
+    (students || []).forEach(s => {
+      const k = String(s._id || s.id || '').trim();
+      if (k) stMap.set(k, s);
+    });
+    (progressData?.aspirants || []).forEach(a => {
+      const k = String(a.studentId || '').trim();
+      if (k && !stMap.has(k)) {
+        stMap.set(k, {
+          _id: k,
+          id: k,
+          name: a.studentName || 'Estudiante',
+          currentRank: a.currentRank || '10° Kyu (Cinta Blanca)',
+          targetRank: a.targetRank || a.currentRank || '9° Kyu (Cinta Amarilla)',
+          positiveAspects: a.positiveAspects || ''
+        });
+      }
+    });
+
+    const result = [];
+    const seen = new Set();
+    const allBlocks = progressData?.schedules || call?.schedules || [];
+
+    allBlocks.forEach((b, bIdx) => {
+      const blockLabel = b.blockName || `Tanda ${bIdx + 1}`;
+      (b.studentIds || []).forEach(rawId => {
+        const cleanId = String(rawId).trim();
+        if (!cleanId || seen.has(cleanId)) return;
+        if (filterSet && !filterSet.has(cleanId)) return;
+        const stObj = stMap.get(cleanId);
+        if (stObj) {
+          seen.add(cleanId);
+          result.push({ student: stObj, studentId: cleanId, blockName: blockLabel, blockIndex: bIdx + 1 });
+        }
+      });
+    });
+
+    stMap.forEach((stObj, cleanId) => {
+      if (seen.has(cleanId)) return;
+      if (filterSet && !filterSet.has(cleanId)) return;
+      seen.add(cleanId);
+      result.push({ student: stObj, studentId: cleanId, blockName: 'Sin Bloque', blockIndex: allBlocks.length + 1 });
+    });
+
+    return result;
+  };
+
+  // Síntesis masiva inteligente en micro-lotes de 6 aspirantes (anti-timeout en Vercel + barra de progreso)
+  const handleBatchSynthesizeComments = async ({ studentIds = null, label = 'toda la convocatoria' } = {}) => {
     if (!isAdmin || !callId || isBatchSynthesizingAi) return;
     setIsBatchSynthesizingAi(true);
     setBatchSaveFeedback(null);
+
     try {
-      const res = await batchSynthesizeCallCommentsWithAI({
-        callId,
-        studentIds,
-        starThreshold: 9,
-        force: false
+      const targetIds = Array.isArray(studentIds) && studentIds.length > 0
+        ? Array.from(new Set(studentIds.map(id => String(id).trim()).filter(Boolean)))
+        : Array.from(new Set(
+            (progressData?.aspirants || call?.aspirants || [])
+              .map(a => String(a.studentId || '').trim())
+              .filter(Boolean)
+          ));
+
+      if (targetIds.length === 0) {
+        setBatchSaveFeedback({
+          type: 'warning',
+          title: 'Sin aspirantes para revisar',
+          message: 'No hay aspirantes registrados en el alcance seleccionado.'
+        });
+        return;
+      }
+
+      const CHUNK_SIZE = 6;
+      let processed = 0;
+      let totalUpdated = 0;
+      let totalSkipped = 0;
+      let totalNoEvals = 0;
+      let totalFailed = 0;
+      let totalGemini = 0;
+      let lastModel = null;
+      let fatalError = null;
+
+      setBatchAiProgress({
+        processed: 0,
+        total: targetIds.length,
+        updated: 0,
+        skipped: 0,
+        failed: 0,
+        label
       });
 
-      if (res?.success) {
-        const verifiedTime = formatCostaRicaTime(new Date()) || '';
-        setBatchSaveFeedback({
-          type: 'success',
-          title: `Resumen IA de Comentarios Completado (${verifiedTime})`,
-          message: res.message || `Se revisaron ${res.totalChecked} aspirantes: ${res.updatedCount} resumidos con Gemini IA y ${res.skippedCount} sin cambios (conservados intactos).`
+      for (let i = 0; i < targetIds.length; i += CHUNK_SIZE) {
+        const chunk = targetIds.slice(i, i + CHUNK_SIZE);
+        const res = await batchSynthesizeCallCommentsWithAI({
+          callId,
+          studentIds: chunk,
+          starThreshold: 9,
+          force: false
         });
-        await fetchProgress(true);
-      } else {
-        setBatchSaveFeedback({
-          type: 'error',
-          title: 'No se pudo generar el resumen de comentarios IA',
-          message: res?.error || 'Error de conexión con Gemini IA o la base de datos.'
+
+        if (!res?.success) {
+          if (res?.code === 'FORBIDDEN') {
+            fatalError = res.error;
+            break;
+          }
+          totalFailed += chunk.length;
+        } else {
+          totalUpdated += Number(res.updatedCount || 0);
+          totalSkipped += Number(res.skippedCount || 0);
+          totalNoEvals += Number(res.noEvalsCount || 0);
+          totalFailed += Number(res.failedCount || 0);
+          totalGemini += Number(res.geminiCount || 0);
+          if (res.model) lastModel = res.model;
+        }
+
+        processed = Math.min(targetIds.length, i + chunk.length);
+        setBatchAiProgress({
+          processed,
+          total: targetIds.length,
+          updated: totalUpdated,
+          skipped: totalSkipped,
+          failed: totalFailed,
+          label
         });
       }
+
+      if (fatalError) {
+        setBatchSaveFeedback({
+          type: 'error',
+          title: 'Acceso restringido',
+          message: fatalError
+        });
+        return;
+      }
+
+      const verifiedTime = formatCostaRicaTime(new Date()) || '';
+      const parts = [];
+      if (totalUpdated > 0) {
+        const via = totalGemini > 0 ? `Gemini IA (${lastModel || 'gemini-3.5-flash-lite'})` : 'Motor Estrellas ISKF';
+        parts.push(`${totalUpdated} resumido${totalUpdated === 1 ? '' : 's'} con ${via}`);
+      }
+      if (totalSkipped > 0) {
+        parts.push(`${totalSkipped} sin cambios (conservado${totalSkipped === 1 ? '' : 's'} intacto${totalSkipped === 1 ? '' : 's'})`);
+      }
+      if (totalNoEvals > 0) parts.push(`${totalNoEvals} sin evaluaciones`);
+      if (totalFailed > 0) parts.push(`${totalFailed} con error`);
+
+      setBatchSaveFeedback({
+        type: totalFailed > 0 && totalUpdated === 0 ? 'warning' : 'success',
+        title: `Resumen IA Completado (${verifiedTime})`,
+        message: parts.length > 0
+          ? `Se revisaron ${targetIds.length} aspirantes: ${parts.join(' • ')}.`
+          : `Se revisaron ${targetIds.length} aspirantes sin cambios pendientes.`
+      });
+      await fetchProgress(true);
     } catch (err) {
       console.error('Error resumiendo comentarios con IA en lote:', err);
       setBatchSaveFeedback({
@@ -1856,8 +2017,201 @@ export default function TribunalProgressMonitor({
         message: 'No se pudo contactar al servidor para ejecutar el resumen de comentarios IA.'
       });
     } finally {
+      setBatchAiProgress(null);
       setIsBatchSynthesizingAi(false);
     }
+  };
+
+  // Descarga masiva de certificados oficiales PDF empaquetados en un solo archivo ZIP
+  const handleDownloadBulkCertificatesZip = async ({ studentIds = null, label = 'Convocatoria_Completa' } = {}) => {
+    if (isExportingZip) return;
+    const entries = getOrderedStudentsWithBlocks(studentIds);
+    if (entries.length === 0) {
+      setBatchSaveFeedback({
+        type: 'warning',
+        title: 'Sin certificados para descargar',
+        message: 'No hay aspirantes disponibles en el bloque o convocatoria seleccionada.'
+      });
+      return;
+    }
+
+    setIsExportingZip(true);
+    setBatchSaveFeedback(null);
+    setZipProgress({ current: 0, total: entries.length, label });
+
+    try {
+      const [{ generateTechnicalExamCertificatePDF }, { createZipBlob }] = await Promise.all([
+        import('../../lib/pdf/technicalExamCertificateGenerator'),
+        import('../../lib/utils/zipBuilder')
+      ]);
+
+      const consolidationsMap = progressData?.consolidationsByStudent || {};
+      const zipFiles = [];
+      const usedNames = new Set();
+
+      for (let i = 0; i < entries.length; i++) {
+        const { student: st, studentId: cleanSId, blockName, blockIndex } = entries[i];
+        const evalItems = buildEvalItemsForStudentId(cleanSId);
+        const cons = consolidationsMap[cleanSId] || null;
+
+        const payload = buildCertificatePayloadForStudent(st, evalItems, cons);
+        const pdfRes = await generateTechnicalExamCertificatePDF({ ...payload, returnBlob: true });
+
+        const cleanFolder = `${String(blockIndex).padStart(2, '0')}_${String(blockName)
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^_|_$/g, '')
+          .substring(0, 30)}`;
+
+        let entryPath = `${cleanFolder}/${String(i + 1).padStart(2, '0')}_${pdfRes.fileName}`;
+        if (usedNames.has(entryPath)) {
+          entryPath = `${cleanFolder}/${String(i + 1).padStart(2, '0')}_${cleanSId.slice(-4)}_${pdfRes.fileName}`;
+        }
+        usedNames.add(entryPath);
+
+        zipFiles.push({ name: entryPath, data: pdfRes.data });
+        setZipProgress({ current: i + 1, total: entries.length, label });
+
+        // Ceder el hilo principal brevemente para mantener fluida la barra de progreso
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+
+      const zipBlob = createZipBlob(zipFiles);
+      const dojoSlug = String(progressData?.dojoName || call?.dojoName || 'Dojo_ISKF')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '')
+        .substring(0, 25);
+      const labelSlug = String(label)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '')
+        .substring(0, 30);
+
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Certificados_ISKF_${dojoSlug}_${labelSlug}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      setBatchSaveFeedback({
+        type: 'success',
+        title: `ZIP de Certificados Descargado (${zipFiles.length} PDFs)`,
+        message: `Se empaquetaron ${zipFiles.length} boletas oficiales organizadas por tanda/bloque en un solo archivo ZIP.`
+      });
+    } catch (err) {
+      console.error('Error generando ZIP de certificados:', err);
+      setBatchSaveFeedback({
+        type: 'error',
+        title: 'Error al generar el ZIP de certificados',
+        message: err?.message || 'Ocurrió un error al empaquetar las boletas PDF.'
+      });
+    } finally {
+      setZipProgress(null);
+      setIsExportingZip(false);
+    }
+  };
+
+  // Exportación en 1 clic del Acta Oficial consolidada en formato CSV (compatible con Excel con acentos UTF-8 BOM)
+  const handleExportOfficialActaCsv = ({ studentIds = null, label = 'Convocatoria' } = {}) => {
+    const entries = getOrderedStudentsWithBlocks(studentIds);
+    if (entries.length === 0) {
+      setBatchSaveFeedback({
+        type: 'warning',
+        title: 'Sin datos para exportar',
+        message: 'No hay aspirantes disponibles para exportar el acta CSV.'
+      });
+      return;
+    }
+
+    const consolidationsMap = progressData?.consolidationsByStudent || {};
+    const escapeCsv = (val) => {
+      const str = String(val ?? '').replace(/\r?\n/g, ' | ');
+      if (/[",;\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+      return str;
+    };
+
+    const headers = [
+      'Bloque',
+      'Aspirante',
+      'Grado Actual',
+      'Grado Aspirado',
+      'Kihon (%)',
+      'Kata (%)',
+      'Kumite (%)',
+      'Examen Escrito',
+      'Nota Minima (%)',
+      'Promedio Final (%)',
+      'Veredicto Oficial',
+      'Observaciones Kihon',
+      'Observaciones Kata',
+      'Observaciones Kumite'
+    ];
+
+    const rows = entries.map(({ student: st, studentId: cleanSId, blockName }) => {
+      const evalItems = buildEvalItemsForStudentId(cleanSId);
+      const cons = consolidationsMap[cleanSId] || null;
+      const p = buildCertificatePayloadForStudent(st, evalItems, cons);
+      const writtenCell = isKyuExemptFromWrittenExam(p.targetRank) ? '-' : (p.writtenScore ?? '');
+
+      return [
+        blockName,
+        p.studentName,
+        p.currentRank,
+        p.targetRank,
+        p.kihonScore ?? '',
+        p.kataScore ?? '',
+        p.kumiteScore ?? '',
+        writtenCell,
+        p.minPassingScore,
+        p.finalScore ?? '',
+        p.verdictLabel || (p.isPassed ? 'Aprobado' : 'Reprobado'),
+        p.kihonText || '',
+        p.kataText || '',
+        p.kumiteText || ''
+      ].map(escapeCsv).join(',');
+    });
+
+    const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const dojoSlug = String(progressData?.dojoName || call?.dojoName || 'Dojo_ISKF')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '')
+      .substring(0, 25);
+    const labelSlug = String(label)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '')
+      .substring(0, 25);
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Acta_Oficial_ISKF_${dojoSlug}_${labelSlug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+    setBatchSaveFeedback({
+      type: 'success',
+      title: `Acta Oficial CSV Exportada (${rows.length} aspirantes)`,
+      message: 'Archivo CSV listo para abrir directamente en Excel o Google Sheets con tildes, notas mínimas y veredictos oficiales.'
+    });
   };
 
   useEffect(() => {
@@ -2213,6 +2567,22 @@ export default function TribunalProgressMonitor({
                       }`}>
                       {savedConsCount}/{totalAsp} promedios grabados en BD
                     </span>
+                    {isAdmin && (() => {
+                      const pendingAi = progressData?.tribunalSyncSummary?.pendingAiCount ?? 0;
+                      const syncedAi = progressData?.tribunalSyncSummary?.syncedAiCount ?? 0;
+                      if (pendingAi === 0 && syncedAi === 0) return null;
+                      return (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${pendingAi > 0
+                              ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
+                              : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            }`}
+                          title="Estado de síntesis IA respecto a notas y estrellas actuales en MongoDB"
+                        >
+                          {pendingAi > 0 ? `✨ ${pendingAi} pendiente${pendingAi === 1 ? '' : 's'} IA` : `✓ IA al día (${syncedAi})`}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <p className={`text-xs mt-0.5 ${allEvsSynced ? 'text-emerald-800' : 'text-amber-800'}`}>
                     {allEvsSynced
@@ -2226,15 +2596,19 @@ export default function TribunalProgressMonitor({
                 {isAdmin && (
                   <button
                     type="button"
-                    onClick={() => handleBatchSynthesizeComments({ studentIds: null })}
-                    disabled={isBatchSynthesizingAi || isBatchSavingAverages}
-                    className="px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 bg-indigo-600 hover:bg-indigo-700 text-white"
-                    title="Solo Administrador • Sintetiza con Gemini IA comentarios escritos y criterios por estrellas; si un aspirante no tiene cambios nuevos, lo deja igual"
+                    onClick={() => handleBatchSynthesizeComments({ studentIds: null, label: 'toda la convocatoria' })}
+                    disabled={isBatchSynthesizingAi || isBatchSavingAverages || isExportingZip}
+                    className="px-3.5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 bg-indigo-600 hover:bg-indigo-700 text-white"
+                    title="Solo Administrador • Sintetiza por micro-lotes con Gemini IA comentarios escritos y criterios por estrellas; si un aspirante no tiene cambios nuevos, lo deja igual"
                   >
                     {isBatchSynthesizingAi ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Resumiendo con Gemini IA...</span>
+                        <span>
+                          {batchAiProgress
+                            ? `IA ${batchAiProgress.processed}/${batchAiProgress.total}...`
+                            : 'Resumiendo IA...'}
+                        </span>
                       </>
                     ) : (
                       <>
@@ -2246,34 +2620,114 @@ export default function TribunalProgressMonitor({
                 )}
 
                 {!isSenseiSession && (
-                  <button
-                    type="button"
-                    onClick={() => handleBatchConsolidateAverages({ allowPartial: false })}
-                    disabled={isBatchSavingAverages || isBatchSynthesizingAi}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 ${allEvsSynced
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                        : 'bg-[#2D2E83] hover:bg-[#222368] text-white'
-                      }`}
-                  >
-                    {isBatchSavingAverages ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Calculando y Grabando en BD...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save className="w-4 h-4" />
-                        <span>
-                          {allEvsSynced
-                            ? 'Calcular y Grabar Promedios Oficiales en BD'
-                            : 'Calcular y Grabar Promedios en BD'}
-                        </span>
-                      </>
-                    )}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadBulkCertificatesZip({ studentIds: null, label: 'Convocatoria_Completa' })}
+                      disabled={isExportingZip || isBatchSynthesizingAi}
+                      className="px-3 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 bg-rose-600 hover:bg-rose-700 text-white"
+                      title="Descargar todas las boletas oficiales PDF organizadas por bloque en un solo archivo ZIP"
+                    >
+                      {isExportingZip ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>{zipProgress ? `ZIP ${zipProgress.current}/${zipProgress.total}` : 'Generando ZIP...'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-4 h-4" />
+                          <span>Certificados ZIP</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportOfficialActaCsv({ studentIds: null, label: 'Convocatoria_Completa' })}
+                      disabled={isExportingZip}
+                      className="px-3 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300"
+                      title="Exportar sábana oficial en formato CSV lista para abrir en Excel"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                      <span>Acta CSV</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleBatchConsolidateAverages({ allowPartial: false })}
+                      disabled={isBatchSavingAverages || isBatchSynthesizingAi}
+                      className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm shrink-0 active:scale-[0.98] disabled:opacity-60 ${allEvsSynced
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'bg-[#2D2E83] hover:bg-[#222368] text-white'
+                        }`}
+                    >
+                      {isBatchSavingAverages ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Calculando y Grabando en BD...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-4 h-4" />
+                          <span>
+                            {allEvsSynced
+                              ? 'Calcular y Grabar Promedios Oficiales en BD'
+                              : 'Calcular y Grabar Promedios en BD'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
+
+            {/* Barra de progreso en vivo para síntesis masiva IA (anti-timeout en micro-lotes) */}
+            {batchAiProgress && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                    <span>Resumiendo comentarios con Gemini IA ({batchAiProgress.label})...</span>
+                  </span>
+                  <span className="font-mono text-[11px]">
+                    {batchAiProgress.processed}/{batchAiProgress.total} ({Math.round((batchAiProgress.processed / Math.max(1, batchAiProgress.total)) * 100)}%)
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-indigo-200/70 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-600 transition-all duration-300 rounded-full"
+                    style={{ width: `${Math.round((batchAiProgress.processed / Math.max(1, batchAiProgress.total)) * 100)}%` }}
+                  />
+                </div>
+                <div className="text-[11px] text-indigo-800 flex items-center gap-3 flex-wrap">
+                  <span>✨ Actualizados: <strong>{batchAiProgress.updated}</strong></span>
+                  <span>✓ Sin cambios (omitidos): <strong>{batchAiProgress.skipped}</strong></span>
+                  {batchAiProgress.failed > 0 && <span className="text-rose-700">⚠ Errores: <strong>{batchAiProgress.failed}</strong></span>}
+                </div>
+              </div>
+            )}
+
+            {/* Barra de progreso en vivo para empaquetado masivo de certificados PDF en ZIP */}
+            {zipProgress && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-950 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                    <span>Generando certificados PDF y empaquetando ZIP...</span>
+                  </span>
+                  <span className="font-mono text-[11px]">
+                    {zipProgress.current}/{zipProgress.total} ({Math.round((zipProgress.current / Math.max(1, zipProgress.total)) * 100)}%)
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-rose-200/70 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-rose-600 transition-all duration-200 rounded-full"
+                    style={{ width: `${Math.round((zipProgress.current / Math.max(1, zipProgress.total)) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Confirmación irrefutable del grabado oficial en MongoDB */}
             {batchSaveFeedback && (
@@ -2479,9 +2933,10 @@ export default function TribunalProgressMonitor({
                         <button
                           type="button"
                           onClick={() => handleBatchSynthesizeComments({
-                            studentIds: bloqueStudentsList.map(s => String(s._id || s.id))
+                            studentIds: bloqueStudentsList.map(s => String(s._id || s.id)),
+                            label: bloque.blockName || `Bloque ${tIdx + 1}`
                           })}
-                          disabled={isBatchSynthesizingAi || isBatchSavingAverages}
+                          disabled={isBatchSynthesizingAi || isBatchSavingAverages || isExportingZip}
                           className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-50"
                           title="Solo Administrador • Resumir con Gemini IA solo los aspirantes de este bloque que tengan comentarios o estrellas nuevas"
                         >
@@ -2490,19 +2945,34 @@ export default function TribunalProgressMonitor({
                         </button>
                       )}
                       {!isSenseiSession && bloqueStudentsList.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleBatchConsolidateAverages({
-                            studentIds: bloqueStudentsList.map(s => String(s._id || s.id)),
-                            allowPartial: false
-                          })}
-                          disabled={isBatchSavingAverages}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-50"
-                          title="Calcular promedios colegiados y grabar este bloque en MongoDB"
-                        >
-                          {isBatchSavingAverages ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-                          <span>Grabar Bloque en BD</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadBulkCertificatesZip({
+                              studentIds: bloqueStudentsList.map(s => String(s._id || s.id)),
+                              label: bloque.blockName || `Bloque_${tIdx + 1}`
+                            })}
+                            disabled={isExportingZip || isBatchSynthesizingAi}
+                            className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-50"
+                            title="Descargar todos los certificados PDF de este bloque en un ZIP"
+                          >
+                            {isExportingZip ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                            <span>ZIP</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBatchConsolidateAverages({
+                              studentIds: bloqueStudentsList.map(s => String(s._id || s.id)),
+                              allowPartial: false
+                            })}
+                            disabled={isBatchSavingAverages}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer shadow-2xs disabled:opacity-50"
+                            title="Calcular promedios colegiados y grabar este bloque en MongoDB"
+                          >
+                            {isBatchSavingAverages ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                            <span>Grabar Bloque en BD</span>
+                          </button>
+                        </>
                       )}
                       <span className="text-[11px] font-bold text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-md">
                         {bloqueStudentsList.length} karatecas
@@ -2756,6 +3226,23 @@ export default function TribunalProgressMonitor({
                                             >
                                               {isPersistedInDb ? '✓ Grabado BD' : 'Sin grabar'}
                                             </span>
+                                            {isAdmin && (() => {
+                                              const aiStat = progressData?.aiSyncStatusByStudent?.[cleanSId];
+                                              if (!aiStat?.hasEvals) return null;
+                                              return (
+                                                <span
+                                                  className={`text-[8.5px] font-sans font-black px-1.5 py-0.2 rounded border ${aiStat.hasPendingChanges
+                                                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                    }`}
+                                                  title={aiStat.hasPendingChanges
+                                                    ? 'Tiene notas o estrellas nuevas pendientes de resumir con Gemini IA'
+                                                    : 'Comentarios IA sincronizados al día con las notas y estrellas actuales'}
+                                                >
+                                                  {aiStat.hasPendingChanges ? '✨ IA pendiente' : '✓ IA al día'}
+                                                </span>
+                                              );
+                                            })()}
                                           </div>
                                           {cons?.martialAdjustment ? (
                                             <span className="text-[8.5px] font-bold px-1 rounded bg-amber-100 text-amber-900 border border-amber-300 mt-0.5">

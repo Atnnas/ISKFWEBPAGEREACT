@@ -47,7 +47,8 @@ export async function generateTechnicalExamCertificatePDF({
   finalComments = '',
   _generalComment = '',
   minPassingScore = 70,
-  evaluators = []
+  evaluators = [],
+  returnBlob = false
 }) {
   // El promedio colegiado técnico base debe ser estrictamente el promedio entre las tres fases finales: Kihon, Kata y Kumite
   const phaseScores = [kihonScore, kataScore, kumiteScore].filter(v => typeof v === 'number' && v > 0);
@@ -841,16 +842,34 @@ export async function generateTechnicalExamCertificatePDF({
   doc.setTextColor(...COLOR_MUTED);
   doc.text('Documento oficial emitido por el Sistema de Evaluaciones Técnicas ISKF Costa Rica  •  Página 2 de 2', 105, 266.5, { align: 'center' });
 
-  // Guardar documento
-  const cleanFileName = String(studentName).replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 25);
+  // Guardar o retornar documento en memoria (para descarga masiva en ZIP)
+  const cleanFileName = String(studentName)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .substring(0, 40) || 'Estudiante';
+  const fileName = `Boleta_Examen_ISKF_${cleanFileName}.pdf`;
+
+  if (returnBlob) {
+    const arrayBuffer = doc.output('arraybuffer');
+    return {
+      doc,
+      fileName,
+      data: new Uint8Array(arrayBuffer),
+      blob: new Blob([arrayBuffer], { type: 'application/pdf' })
+    };
+  }
+
   if (typeof window !== 'undefined') {
-    doc.save(`Boleta_Examen_ISKF_${cleanFileName}.pdf`);
+    doc.save(fileName);
   } else {
     try {
       const fs = await import('fs');
-      fs.writeFileSync(`scratch/Boleta_Examen_ISKF_${cleanFileName}.pdf`, Buffer.from(doc.output('arraybuffer')));
+      fs.writeFileSync(`scratch/${fileName}`, Buffer.from(doc.output('arraybuffer')));
     } catch {
-      doc.save(`Boleta_Examen_ISKF_${cleanFileName}.pdf`);
+      doc.save(fileName);
     }
   }
 

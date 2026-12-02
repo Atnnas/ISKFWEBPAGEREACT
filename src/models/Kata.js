@@ -42,6 +42,8 @@ const KataSchema = new mongoose.Schema({
     timestamps: true
 });
 
+KataSchema.index({ category: 1, title: 1 });
+
 const Kata = mongoose.models.Kata || mongoose.model('Kata', KataSchema);
 
 export default Kata;

@@ -71,6 +71,8 @@ const DojoSchema = new mongoose.Schema({
     timestamps: true
 });
 
+DojoSchema.index({ province: 1, name: 1 });
+
 const Dojo = mongoose.models.Dojo || mongoose.model('Dojo', DojoSchema);
 
 export default Dojo;

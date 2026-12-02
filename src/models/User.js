@@ -38,4 +38,6 @@ const UserSchema = new mongoose.Schema({
   }
 }, { collection: 'Users' });
 
+UserSchema.index({ role: 1, isActive: 1 });
+
 export default mongoose.models.User || mongoose.model('User', UserSchema);

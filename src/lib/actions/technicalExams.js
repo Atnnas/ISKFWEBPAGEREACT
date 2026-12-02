@@ -4849,6 +4849,46 @@ export async function getTribunalProgressForCall(params) {
     const allEvaluatorsSynced = totalEvaluatorsCount > 0 && fullySyncedEvaluatorsCount === totalEvaluatorsCount;
     const savedConsolidationsCount = uniqueStudentIds.filter(stId => Boolean(consolidationsByStudent[stId])).length;
 
+    // Estado de sincronización IA por estudiante (comparación de huella SHA-256 actual vs aiSourceHash en BD)
+    const aiSyncStatusByStudent = {};
+    let pendingAiCount = 0;
+    let syncedAiCount = 0;
+
+    uniqueStudentIds.forEach(stId => {
+      const studentConvokedEvals = [];
+      progressByEvaluator.forEach(p => {
+        const rec = p.evaluationsByStudent?.[stId];
+        if (rec) {
+          studentConvokedEvals.push({
+            evaluatorEmail: p.evaluator?.email || '',
+            evaluatorName: p.evaluator?.name || '',
+            phaseNotes: rec.phaseNotes || {},
+            observations: rec.observations || {},
+            scores: rec.scores || {}
+          });
+        }
+      });
+
+      const hasEvals = studentConvokedEvals.length > 0;
+      const currentHash = hasEvals ? computeStudentAiSourceHash(studentConvokedEvals) : '';
+      const cons = consolidationsByStudent[stId] || null;
+      const savedHash = cons?.aiSourceHash || '';
+      const hasBullets = hasNonEmptyPhaseBullets(cons?.customPhaseBullets);
+      const hasPendingChanges = hasEvals && (!savedHash || savedHash !== currentHash || !hasBullets);
+
+      if (hasEvals) {
+        if (hasPendingChanges) pendingAiCount += 1;
+        else syncedAiCount += 1;
+      }
+
+      aiSyncStatusByStudent[stId] = {
+        hasEvals,
+        hasBullets,
+        hasPendingChanges,
+        isUpToDate: hasEvals && !hasPendingChanges
+      };
+    });
+
     const progressPayload = {
       success: true,
       callId: call._id.toString(),
@@ -4865,8 +4905,11 @@ export async function getTribunalProgressForCall(params) {
         allEvaluatorsSynced,
         savedConsolidationsCount,
         totalAspirants: uniqueStudentIds.length,
-        allAveragesPersisted: uniqueStudentIds.length > 0 && savedConsolidationsCount >= uniqueStudentIds.length
+        allAveragesPersisted: uniqueStudentIds.length > 0 && savedConsolidationsCount >= uniqueStudentIds.length,
+        pendingAiCount,
+        syncedAiCount
       },
+      aiSyncStatusByStudent,
       syllabusSummary: {
         kihonCount: expectedKihon,
         kataCount: expectedKata,

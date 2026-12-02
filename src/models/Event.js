@@ -52,10 +52,9 @@ const EventSchema = new mongoose.Schema(
     }
 );
 
-// Delete existing model to avoid OverwriteModelError in Next.js during hot-reloads
-if (mongoose.models.Event) {
-    delete mongoose.models.Event;
-}
-const Event = mongoose.model('Event', EventSchema);
+EventSchema.index({ startDate: 1, endDate: 1 });
+EventSchema.index({ type: 1, startDate: 1 });
+
+const Event = mongoose.models.Event || mongoose.model('Event', EventSchema);
 
 export default Event;
